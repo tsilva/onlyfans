@@ -1,4 +1,4 @@
-import {pixelRatio,portraitCache,detailPath,retainPortraits,portraitRequests} from './public/resolution.mjs'
+import {pixelRatio,portraitCache,detailPath,retainPortraits,portraitRequests,portraitFrames,viewConnection} from './public/resolution.mjs'
 import {fanLoop,fanSampleRate,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,motorRate,airflowFor} from './public/fans.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import test from 'node:test'
@@ -1067,4 +1067,69 @@ test('old cookie owners retain messages and progress without adopting any device
   assert.equal(crowd.unread(1),false)
   assert.equal(crowd.visit('0'.repeat(64)).id,0)
   crowd.close()
+})
+
+test('hidden views release streams, including during reconnect and page restore',()=>{
+  let timer=0,opens=0,drops=0
+  const timers=new Map()
+  const schedule=(work,ms)=>{timers.set(++timer,{work,ms});return timer}
+  function fire(ms){
+    const [id,{work,ms:actual}]=[...timers][0]
+    assert.equal(ms,actual)
+    timers.delete(id)
+    work()
+  }
+  let active
+  const view=viewConnection(ready=>{
+    opens++
+    const stream=Object.assign(new EventTarget(),{ready,CLOSED:2,readyState:1,
+      close(){this.closed=true}})
+    return active=stream
+  },()=>drops++,schedule,id=>timers.delete(id))
+  view.visibility(true)
+  assert.equal(opens,0)
+  view.visibility(false)
+  const first=active
+  view.visibility(true)
+  view.visibility(false)
+  assert.equal(timers.size,0)
+  assert.equal(opens,1)
+  view.visibility(true)
+  view.visibility(true)
+  fire(12000)
+  assert.ok(first.closed)
+  assert.equal(drops,1)
+  view.visibility(false)
+  first.dispatchEvent(new Event('error'))
+  assert.equal(opens,2)
+  assert.equal(timers.size,0)
+  active.dispatchEvent(new Event('error'))
+  assert.equal(drops,1)
+  active.readyState=2
+  active.dispatchEvent(new Event('error'))
+  fire(2000)
+  active.ready()
+  active.readyState=2
+  active.dispatchEvent(new Event('error'))
+  view.visibility(true)
+  assert.equal(timers.size,0)
+  view.visibility(false)
+  view.leave()
+  view.leave()
+  assert.ok(active.closed)
+  view.visibility(false)
+  view.visibility(false)
+  assert.equal(opens,5)
+  assert.equal(drops,4)
+})
+
+test('portrait frames preserve metadata and reject incomplete or surplus bytes',async()=>{
+  const packet=Uint8Array.of(1,0,0,0,0,0,1,7,0,0,2,0,0,0,2,123,125,8,9)
+  const [a,b]=portraitFrames(packet.buffer,2)
+  assert.deepEqual([a.flip,a.decoration,b.flip,b.decoration],[true,null,false,{}])
+  assert.deepEqual([...new Uint8Array(await b.blob.arrayBuffer())],[8,9])
+  for(const size of [0,7,8,16,18])assert.throws(()=>portraitFrames(packet.slice(0,size).buffer,2))
+  assert.throws(()=>portraitFrames(packet.buffer,1))
+  packet[0]=4
+  assert.throws(()=>portraitFrames(packet.buffer,2))
 })

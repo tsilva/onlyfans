@@ -10,6 +10,7 @@ import {Pool} from 'pg'
 import {localCatalogue} from '../catalogue.mjs'
 import {artworkReader,createHandler,pulseDelay} from './handler.mjs'
 import {prepare,readContent} from './store.mjs'
+import {portraitFrames} from '../public/resolution.mjs'
 import {sessions} from './session.mjs'
 
 const sample=await localCatalogue(new URL('../sample',import.meta.url).pathname)
@@ -90,6 +91,11 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert(batch.every(r=>r.allowed?Boolean(r.media):r.media===null))
     assert.equal((await access(pools[0],49)).allowed,false)
     assert.equal((await access(pools[1],50)).allowed,true)
+    const packet=stamp=>readContent(pools[1],owner,session.sid,now+stamp,{portraits:[1,2,3,4]})
+    assert.equal((await packet(249)).allowed,false)
+    assert.equal((await packet(250)).allowed,true)
+    assert.equal((await access(pools[0],251)).allowed,false)
+    assert.equal(await packet(120001),undefined)
     assert.equal(await access(pools[0],120001),undefined)
     const paused=await connect()
     await paused('resume')
@@ -245,6 +251,26 @@ test('disposable PostgreSQL register across workers',async t=>{
       assert.deepEqual(JSON.parse(await read(await claim('ok'))),{id:2})
       for(const roster of await Promise.all([register(0),register(1)]))
         assert.deepEqual(roster,{size:3,ids:[1,2]})
+      assert.equal(state.portraitBatch,4)
+      for(const path of ['1','1,1','2,3','1,02','1,2147483648','1,2,3,4,5','1,2/detail'])
+        assert.equal((await get('portraits/'+path)).statusCode,404)
+      assert.equal((await request(0,'/events/'+state.sid+'/portraits/1,2')).statusCode,404)
+      assert.equal((await request(1,'/events/'+randomUUID()+'/portraits/1,2',{headers})).statusCode,404)
+      const group=await get('portraits/2,1')
+      assert.equal(group.statusCode,200)
+      assert.equal(group.headers['cache-control'],'private, no-store')
+      assert.equal(group.headers['cross-origin-resource-policy'],'same-origin')
+      const chunks=portraitFrames(Uint8Array.from(await read(group)).buffer,2)
+      for(const [i,id] of [2,1].entries()){
+        const single=await get('portrait/'+id,0)
+        assert.deepEqual(Buffer.from(await chunks[i].blob.arrayBuffer()),await read(single))
+        assert.equal(chunks[i].flip,Boolean(single.headers['x-flip']))
+        assert.deepEqual(chunks[i].decoration,JSON.parse(single.headers['x-decoration']??'null'))
+      }
+      // The server can stop a detached stream without a socket close signal.
+      assert.equal((await post('close')).statusCode,204)
+      assert.equal((await post('resume')).statusCode,403)
+      await read(events)
       events.destroy()
       await Promise.all(requests)
       // Repeated page loads carry only the cookie, even across workers.

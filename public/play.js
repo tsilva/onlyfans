@@ -2,7 +2,7 @@ import {applicationState,progress,present,roster,presenterFile,mailbox} from './
 import {world,edgeDrive} from './world.mjs'
 import {appliance,overFan,noise,clamp,magnify} from './layout.mjs'
 import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion} from './motion.mjs'
-import {pixelRatio,portraitCache,retainPortraits,portraitRequests} from './resolution.mjs'
+import {pixelRatio,portraitCache,retainPortraits,portraitRequests,portraitFrames,viewConnection} from './resolution.mjs'
 import {facePop,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {messageLimit,messageText,bubblePosition,chatter,autosave} from './speech.mjs'
 
@@ -258,24 +258,52 @@ async function loadPortrait(id,signal){
     image:await createImageBitmap(await response.blob())
   }
 }
-async function requestPortrait(id){
-  if(pending>=4)return
-  pending++
-  const entry={controller:new AbortController()}
-  portraits.set(id,entry)
-  try{
-    const face=await loadPortrait(id,entry.controller.signal)
-    if(portraits.get(id)===entry)Object.assign(entry,face)
-    else face.image.close()
-  }catch{
-    if(!entry.controller.signal.aborted)setTimeout(()=>{
-      if(portraits.get(id)!==entry)return
-      portraits.delete(id)
-    },3000)
-  }finally{
-    delete entry.controller
-    pending--
+let batchEnabled=false
+async function requestPortraits(ids){
+  if(!ids.length)return
+  const path=base,group=new AbortController()
+  pending+=ids.length
+  const entries=ids.map(id=>{
+    const entry={controller:new AbortController()}
+    portraits.set(id,entry)
+    return entry
+  })
+  for(const entry of entries)entry.controller.signal.addEventListener('abort',()=>{
+    if(entries.every(e=>!e.controller||e.controller.signal.aborted))group.abort()
+  },{once:true})
+  const frames=async()=>{
+    if(ids.length===1||!batchEnabled)return
+    const response=await fetch(path+'portraits/'+ids.join(','),{signal:group.signal})
+    // An older rollback may still be serving this session.
+    if(response.status===404){
+      if(base===path)batchEnabled=false
+      return
+    }
+    if(!response.ok)throw Error()
+    return portraitFrames(await response.arrayBuffer(),ids.length)
   }
+  const packet=frames()
+  await Promise.all(entries.map(async(entry,i)=>{
+    const id=ids[i],signal=entry.controller.signal
+    try{
+      const data=await packet
+      if(signal.aborted||path!==base)return
+      let face
+      if(data){
+        const {flip,decoration,blob}=data[i]
+        face={flip,decoration,image:await createImageBitmap(blob)}
+      }else face=await loadPortrait(id,signal)
+      if(portraits.get(id)===entry)Object.assign(entry,face)
+      else face.image.close()
+    }catch{
+      if(!signal.aborted)setTimeout(()=>{
+        if(portraits.get(id)===entry)portraits.delete(id)
+      },3000)
+    }finally{
+      delete entry.controller
+      pending--
+    }
+  }))
 }
 function refreshHeads(reset=false){
   const next=new Map()
@@ -1036,11 +1064,11 @@ let writer
 let listening='',listenTimer,listenPending=false,echoUntil=0
 // Subscribe once the visible seats settle, never once per frame or per face.
 function listenNearby(){
-  if(preview||listenPending)return
+  if(preview||listenPending||!channel)return
   clearTimeout(listenTimer)
   listenTimer=setTimeout(async()=>{
     const ids=[...byId.keys()].join(',')
-    if(!ids||ids===listening)return
+    if(!channel||!ids||ids===listening)return
     const current=channel
     listenPending=true
     try{
@@ -1257,8 +1285,7 @@ function animate(now){
   ink.restore()
   showPortrait(byId.get(selected),now)
   if(drawn.size&&pending<4&&!document.hidden){
-    for(const id of portraitRequests(drawn,portraits,[selected,focusId,myId],4-pending))
-      requestPortrait(id)
+    requestPortraits(portraitRequests(drawn,portraits,[selected,focusId,myId],4-pending))
   }
   large.trim(now)
   const focus=byId.get(focusId)
@@ -1288,24 +1315,33 @@ function start(){
     query.set('preview',preview)
     if(params.has('model'))query.set('model',params.get('model'))
   }
-  join('/events'+(preview?'?'+query:''))
+  const url='/events'+(preview?'?'+query:'')
+  const connection=viewConnection(ready=>join(url,ready),()=>{
+    // A proxy can delay socket close. End only this tab's hosted lease so
+    // the server also exits its loop at the next pulse in that case.
+    if(channel&&batchEnabled&&document.hidden){
+      fetch(base+'close',{method:'POST',headers:{'X-Play':channel},keepalive:true,
+        signal:AbortSignal.timeout(5000)}).catch(()=>{})
+    }
+    channel=undefined
+    clearTimeout(listenTimer)
+    clearTimeout(retrySync)
+  },setTimeout,clearTimeout,()=>notice('Unable to join. Please try again later.'))
+  const syncConnection=()=>connection.visibility(document.hidden)
+  document.addEventListener('visibilitychange',syncConnection)
+  window.addEventListener('pagehide',connection.leave)
+  window.addEventListener('pageshow',syncConnection)
+  syncConnection()
   requestAnimationFrame(animate)
 }
-function join(url,delay=2000){
+function join(url,ready){
   const stream=new EventSource(url)
   stream.onerror=()=>{
-    // Let EventSource handle ordinary disconnects. A refused opening
-    // closes it permanently, so retry across the one-minute join window.
-    if(stream.readyState===EventSource.CLOSED){
-      stream.onerror=null
-      if(delay>32000)return notice('Unable to join. Please try again later.')
-      setTimeout(()=>join(url,delay*2),delay)
-    }
     notice('Reconnecting to the crowd…')
   }
   stream.addEventListener('session',event=>{
     const state=JSON.parse(event.data)
-    delay=2000
+    ready()
     $('#receipt').hidden=true
     if(state.id!==myId){
       writer?.dispose()
@@ -1313,6 +1349,7 @@ function join(url,delay=2000){
       input.blur()
     }
     channel=state.channel
+    batchEnabled=state.portraitBatch===4
     if(!preview){
       messages.clear()
       messages.set(state.id,state.message)
@@ -1383,5 +1420,6 @@ function join(url,delay=2000){
   })
   stream.addEventListener('phrase',event=>showPhrase(JSON.parse(event.data)))
   stream.onmessage=event=>population(Number(event.data))
+  return stream
 }
 start()

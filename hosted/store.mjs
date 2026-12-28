@@ -7,7 +7,7 @@ export const sessionLifetime=120000
 // Lock before computing the token balance so parallel image requests and
 // game transitions cannot spend the same credit or overwrite each other.
 // Only stream/control transitions advance play or renew the session.
-export async function readContent(pool,owner,sid,now,{media,portrait,roster}){
+export async function readContent(pool,owner,sid,now,{media,portrait,roster,portraits}){
   const {rows}=await pool.query(`WITH visitor AS (
     SELECT owner, greatest($3::bigint,(session->>'updated')::bigint) AS stamp,
       least(120,(session->>'credits')::numeric+
@@ -18,8 +18,8 @@ export async function readContent(pool,owner,sid,now,{media,portrait,roster}){
     FOR UPDATE
   ), charged AS (
     UPDATE fan_game.players p SET session=p.session ||
-      jsonb_build_object('credits',v.balance-1,'updated',v.stamp)
-    FROM visitor v WHERE p.owner=v.owner AND v.balance>=1
+      jsonb_build_object('credits',v.balance-$8::int,'updated',v.stamp)
+    FROM visitor v WHERE p.owner=v.owner AND v.balance>=$8::int
     RETURNING p.session#>'{live,assets}' AS assets, p.progress->'messageOffset' AS offset_read
   )
   SELECT c.assets IS NOT NULL AS allowed,
@@ -28,9 +28,12 @@ export async function readContent(pool,owner,sid,now,{media,portrait,roster}){
       (SELECT entry->>1 FROM jsonb_array_elements(c.assets) entry WHERE entry->>0=$5) END AS media,
     CASE WHEN $6::int IS NOT NULL AND c.assets IS NOT NULL THEN
       (SELECT json_build_object('portrait',portrait,'slot',slot) FROM fan_game.claims WHERE id=$6) END AS face,
+    CASE WHEN $9::int[] IS NOT NULL AND c.assets IS NOT NULL THEN
+      (SELECT json_agg(json_build_object('id',id,'portrait',portrait,'slot',slot))
+        FROM fan_game.claims WHERE id=ANY($9::int[])) END AS faces,
     CASE WHEN $7::boolean AND c.assets IS NOT NULL THEN
       ARRAY(SELECT id FROM fan_game.claims WHERE slot IS NOT NULL ORDER BY slot) END AS ids
-  FROM visitor LEFT JOIN charged c ON true`,[owner,sid,now,sessionLifetime,media,portrait,roster])
+  FROM visitor LEFT JOIN charged c ON true`,[owner,sid,now,sessionLifetime,media,portrait,roster,portraits?.length??1,portraits])
   return rows[0]
 }
 

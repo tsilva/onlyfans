@@ -80,3 +80,64 @@ export function portraitRequests(drawn,entries,priority,slots){
   }
   return ids
 }
+
+// A paused tab still holds a server instance while its event stream is open.
+// Keep short switches cheap, but release the stream on a prolonged absence.
+export function viewConnection(connect,drop,schedule=setTimeout,cancel=clearTimeout,exhausted=()=>{}){
+  let active,hidden=true,sleep,retry
+  function close(){
+    cancel(sleep)
+    cancel(retry)
+    sleep=retry=undefined
+    if(!active)return
+    const previous=active
+    active=undefined
+    previous.close()
+    drop()
+  }
+  function open(delay=2000){
+    retry=undefined
+    if(hidden||active)return
+    const stream=active=connect(()=>{
+      if(active===stream)delay=2000
+    })
+    stream.addEventListener('error',()=>{
+      if(active!==stream||stream.readyState!==stream.CLOSED)return
+      close()
+      if(hidden)return
+      if(delay>32000)return exhausted()
+      retry=schedule(()=>open(delay*2),delay)
+    })
+  }
+  return {
+    visibility(background){
+      hidden=background
+      if(!hidden){
+        cancel(sleep)
+        sleep=undefined
+        if(retry===undefined)open()
+      }else if(!active)close()
+      else if(sleep===undefined)sleep=schedule(close,12000)
+    },
+    leave(){hidden=true;close()}
+  }
+}
+
+// Each frame carries a flip flag, two big-endian sizes, optional JSON and a WebP.
+// Validate the whole response before allocating any bitmaps.
+export function portraitFrames(buffer,count){
+  const view=new DataView(buffer),frames=[]
+  let offset=0
+  for(let i=0;i<count;i++){
+    const flags=view.getUint8(offset),meta=view.getUint16(offset+1),length=view.getUint32(offset+3)
+    offset+=7
+    if(flags>1||!length||offset+meta+length>buffer.byteLength)throw Error('Invalid portrait')
+    const decoration=meta?JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,meta))):null
+    offset+=meta
+    frames.push({flip:Boolean(flags),decoration,
+      blob:new Blob([new Uint8Array(buffer,offset,length)],{type:'image/webp'})})
+    offset+=length
+  }
+  if(offset!==buffer.byteLength)throw Error('Unexpected artwork')
+  return frames
+}

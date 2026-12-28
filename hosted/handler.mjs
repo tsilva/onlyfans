@@ -47,7 +47,7 @@ async function stream(res,update,address,cookie){
     res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no',
       'Set-Cookie':'__Host-fan='+cookie+'; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax'})
     res.write('retry: 1500\nid: '+sid+'\n')
-    send('session',state)
+    send('session',{...state,portraitBatch:4})
     send('',initial)
     if(!state.id)send('blown',state.allocation.blown)
     let lastCount=initial,lastMessages='[]',lastBlown=state.allocation?.blown,lastOwn=state.message
@@ -156,12 +156,37 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
           return json(await update(sid,channel,'verified',{challenge,device:input.device}))
         }
         const text=action==='message'||action==='nearby'
-        requireState(text||['start','stop','pause','resume','acknowledge'].includes(action)||/^read\/[1-9]\d{0,15}$/.test(action)||
+        requireState(text||['start','stop','pause','resume','acknowledge','close'].includes(action)||/^read\/[1-9]\d{0,15}$/.test(action)||
           action.startsWith('shown/')&&uuid.test(action.slice(6)))
         await update(sid,channel,action,text?await body(req,action==='message'?320:3000):undefined)
         return finish(204)
       }
       requireState(get,405)
+      // Bound the query and charge one credit per requested seat, including misses.
+      if(action.startsWith('portraits/')){
+        const list=action.slice(10)
+        requireState(/^[1-9]\d{0,9}(?:,[1-9]\d{0,9}){1,3}$/.test(list))
+        const ids=list.split(',').map(Number)
+        requireState(new Set(ids).size===ids.length&&ids.every(id=>id<=2147483647))
+        const result=await readContent(pool,owner,sid,clock(),{portraits:ids})
+        requireState(result)
+        requireState(result.allowed,429)
+        const records=new Map(result.faces?.map(row=>[row.id,row]))
+        const images=await Promise.all(ids.map(async id=>{
+          const row=records.get(id)
+          const face=store.byKey.get(row?.portrait)
+          requireState(face)
+          const bytes=await artwork(face.src)
+          const decoration=Buffer.from(row.slot===null?decorationContent(data,id):'')
+          const header=Buffer.alloc(7)
+          header[0]=face.flip?1:0
+          header.writeUInt16BE(decoration.length,1)
+          header.writeUInt32BE(bytes.length,3)
+          return [header,decoration,bytes]
+        }))
+        res.setHeader('Content-Type','application/octet-stream')
+        return res.end(Buffer.concat(images.flat()))
+      }
       const portrait=/^portrait\/([1-9]\d{0,9})(\/detail|\/profile)?$/.exec(action)
       const media=action.startsWith('media/')&&uuid.test(action.slice(6))
       requireState(media||portrait||action==='roster'||action==='help'||inboxRoute.test(action))
