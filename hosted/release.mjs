@@ -35,16 +35,16 @@ async function probe(url,headers={}){
   return response
 }
 
-export async function verifyRelease(release,manifest){
+export async function verifyRelease(release,manifest,read=probe){
   assert.match(manifest,/^[a-f0-9]{64}$/)
   assert.match(release,/^gha-[1-9]\d*-1$/)
   const headers={Origin:site}
-  const index=await probe(site+'/',{Accept:'text/html'})
+  const index=await read(site+'/',{Accept:'text/html'})
   const html=await index.text()
   if(!html.includes('<meta name="release" content="'+release+'">'))throw Error('Stale game page')
   assert.match(index.headers.get('cache-control')||'',/no-store/i)
   assert(!['HIT','STALE','UPDATING'].includes(index.headers.get('cf-cache-status')))
-  const data=await probe(cdn+'/site-assets/'+manifest+'/publication.json?v='+manifest,headers)
+  const data=await read(cdn+'/site-assets/'+manifest+'/publication.json?v='+manifest,headers)
   const bytes=new Uint8Array(await data.arrayBuffer())
   assert.equal(sha(bytes),manifest)
   const {objects}=JSON.parse(new TextDecoder().decode(bytes))
@@ -53,17 +53,18 @@ export async function verifyRelease(release,manifest){
   assert.match(script.key,/^site-assets\/bundle\/[a-f0-9]{64}\/play\.js$/)
   assert.equal(script.url,cdn+'/'+script.key)
   assert(html.includes('src="'+script.url+'"'))
-  const js=await probe(script.url,headers)
+  const js=await read(script.url,headers)
   assert.equal(js.headers.get('access-control-allow-origin'),site)
   assert.equal(sha(new Uint8Array(await js.arrayBuffer())),script.sha256)
   assert.equal(js.headers.get('cf-cache-status'),'HIT')
   // Verify a fresh anonymous session. Never send a claim or print session data.
-  const stream=await probe(site+'/events',{Accept:'text/event-stream'})
+  const stream=await read(site+'/events',{Accept:'text/event-stream'})
+  assert.match(stream.headers.get('content-type')||'',/^text\/event-stream/)
+  assert.match(stream.headers.get('cache-control')||'',/no-store/)
+  assert(!['HIT','STALE','UPDATING'].includes(stream.headers.get('cf-cache-status')))
+  if(stream.sessionVerified===true)return
   const reader=stream.body.getReader()
   try{
-    assert.match(stream.headers.get('content-type')||'',/^text\/event-stream/)
-    assert.match(stream.headers.get('cache-control')||'',/no-store/)
-    assert(!['HIT','STALE','UPDATING'].includes(stream.headers.get('cf-cache-status')))
     const cookie=stream.headers.get('set-cookie')||''
     if(!/^__Host-fan=[a-f0-9]{64};/.test(cookie)||!cookie.includes('HttpOnly')||
       !cookie.includes('Secure')||!cookie.includes('SameSite=Lax')||!cookie.includes('Path=/'))
@@ -100,13 +101,18 @@ async function main(mode,env){
   assert.equal(mode,'verify')
   assert.equal(env.RELEASE,release)
   assert.match(env.DEPLOYMENT_ID,/^dpl_[a-zA-Z0-9]+$/)
-  for(let attempt=0;;attempt++){
-    try{await verifyRelease(release,env.PUBLIC_MANIFEST);break}
-    catch(error){
-      if(attempt===4)throw error
-      await delay(4000)
+  const {withObserver,observe}=await import('./browser-check.mjs')
+  await withObserver(async runtime=>{
+    for(let attempt=0;;attempt++){
+      try{
+        await observe(runtime,site,cdn,read=>verifyRelease(release,env.PUBLIC_MANIFEST,read))
+        break
+      }catch(error){
+        if(attempt===3)throw error
+        await delay(2000)
+      }
     }
-  }
+  })
   console.log('Verified '+release+' on '+site+' with a fresh game session and cached interface.')
 }
 if(import.meta.main)await main(process.argv[2],process.env)

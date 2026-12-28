@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {measure,validSessionCookie,observe} from './browser-check.mjs'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {browserSettings,verifyRelease} from './release.mjs'
@@ -54,4 +55,51 @@ test('release proof requires current HTML, verified CDN bytes and a private sess
   for(fixture of [{page:'HIT'},{html:'old'},{manifest:'{}'},{js:'other'},{cache:'MISS'},{origin:'*'},
     {stream:'HIT'},{cookie:cookie.replace('Secure','')},{body:'event: other\n\n'}])
     await assert.rejects(verifyRelease(release,digest))
+})
+
+test('browser measurement checks a complete session event without returning its data',async t=>{
+  let value='event: session\ndata: {"message":"fixture"}\n\n'
+  t.mock.method(globalThis,'fetch',async (path,options)=>{
+    assert.equal(options.redirect,'error')
+    assert.equal(options.headers.Accept,'text/event-stream')
+    return new Response(value)
+  })
+  const check=()=>measure({url:'https://example.org/events',accept:'text/event-stream',stream:true})
+  assert.equal(await check(),true)
+  value='event: session\ndata: {}'
+  assert.equal(await check(),false)
+  value='event: other\ndata: {}\n\n'
+  assert.equal(await check(),false)
+  const cookie={name:'__Host-fan',value:'a'.repeat(64),path:'/',domain:'example.org',secure:true,httpOnly:true,sameSite:'Lax'}
+  assert(validSessionCookie([cookie],'https://example.org'))
+  for(const bad of [{httpOnly:false},{secure:false},{path:'/sub'},{sameSite:'None'},{domain:'.example.org'},{value:'short'}])
+    assert(!validSessionCookie([{...cookie,...bad}],'https://example.org'))
+})
+
+test('hosted observation rejects unrelated origins, local cache and missing network evidence',async()=>{
+  const site='https://example.org',cdn='https://cdn.example.org'
+  let observed,closed=false,cached=true,missing=false
+  const page={
+    url:()=>site+'/__release_check__',async setCacheEnabled(value){assert.equal(value,false)},
+    async setRequestInterception(value){assert.equal(value,true)},
+    on(event,fn){if(event==='response')observed=fn},off(){observed=null},
+    async evaluate(fn,{url}){
+      if(!missing)observed({url:()=>url,statusText:()=>'OK',status:()=>200,headers:()=>({}),
+        fromCache:()=>cached,fromServiceWorker:()=>false,buffer:async()=>Buffer.from('test')})
+      return true
+    }
+  }
+  const context={newPage:async()=>page,async close(){closed=true},cookies:async()=>[]}
+  const runtime={browser:{createBrowserContext:async()=>context},navigate:async()=>{}}
+  await observe(runtime,site,cdn,async read=>{
+    await assert.rejects(read('https://unrelated.example/'))
+    await assert.rejects(read(site+'/events/claim'))
+    await assert.rejects(read(site+'/'),/Missing public/)
+    cached=false
+    assert.equal(await (await read(site+'/')).text(),'test')
+    await assert.rejects(read(site+'/events'),/Invalid browser session/)
+    missing=true
+    await assert.rejects(read(site+'/'),/Missing public/)
+  })
+  assert(closed)
 })
