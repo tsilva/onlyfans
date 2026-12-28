@@ -1,0 +1,13 @@
+/.local/
+/node_modules/
+.env*
+/artwork/
+/Artwork.md
+/public/art/*
+!/public/art/sky.webp
+!/public/art/title.webp
+!/public/art/hat.webp
+!/public/art/eye.webp
+!/public/art/soot.webp
+!/public/art/hand.webp
+/.runbox.yaml

@@ -1,0 +1,624 @@
+import {pixelRatio,portraitCache,detailPath} from './public/resolution.mjs'
+import {fanLoop,fanSampleRate,fanPlayer,runningDegreesPerSecond,airflowFor} from './public/fans.mjs'
+import {DatabaseSync} from 'node:sqlite'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {openCrowd} from './crowd.mjs'
+import {arrange,appliance,magnify} from './public/layout.mjs'
+import {chatter,messageText,bubblePosition} from './public/speech.mjs'
+import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset} from './public/motion.mjs'
+
+import {world,seat,fanAt,edgeDrive} from './public/world.mjs'
+import {fanSequence} from './game.mjs'
+import {localCatalogue,portraitFor} from './catalogue.mjs'
+const {data:{portraits,models}}=await localCatalogue('sample')
+const capacity=portraits.length
+const portraitKey=id=>portraitFor(portraits,id).key
+
+test('one permanent number per browser across networks, with no raw address or cookie on disk',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
+  t.after(()=>rmSync(dir,{recursive:true}))
+  const crowd=openCrowd(dir,portraits)
+  const a=crowd.join('192.0.2.1'),b=crowd.join('192.0.2.1')
+  assert.equal(a.id,1)
+  assert.equal(b.id,2)
+  assert.notEqual(a.cookie,b.cookie)
+  const seed=crowd.fanSeed(1)
+  assert.ok(Number.isInteger(seed)&&seed>=0&&seed<=0xffffffff)
+  assert.equal(crowd.join('2001:db8::1',a.cookie).id,1)
+  crowd.close()
+  const reopened=openCrowd(dir,portraits)
+  assert.equal(reopened.join('192.0.2.2',a.cookie).id,1)
+  assert.equal(reopened.fanSeed(1),seed)
+  assert.equal(reopened.join('2001:db8::1',b.cookie).id,2)
+  assert.equal(reopened.join('192.0.2.2','#fan-1').id,3)
+  assert.equal(reopened.total,3)
+  reopened.close()
+  const saved=readFileSync(join(dir,'claims.sqlite'))
+  for(const value of ['192.0.2.1','2001:db8::1','192.0.2.2',a.cookie,b.cookie])assert.ok(!saved.includes(value))
+  assert.ok(saved.toString('latin1').match(/[a-f0-9]{64}/g)?.length>=4)
+})
+
+function head(x,y,d,id=1){
+  return {x,y,d,homeX:x,homeY:y,id,vx:0,vy:0,angle:0,spin:0}
+}
+test('a fan gets one short, printable line, counted after Unicode normalization',()=>{
+  assert.equal(messageText('  Hey   there!  '),'Hey there!')
+  assert.equal(messageText('  '),'')
+  assert.equal(messageText('e\u0301'.repeat(40)),'é'.repeat(40))
+  assert.equal(messageText('🌬'.repeat(41)),null)
+  for(const text of ['a\nb','a\u2028b','\u200b','a\u202eb','\0'])assert.equal(messageText(text),null)
+})
+test('bubbles follow edge portraits, flip under the toolbar and stay on screen',()=>{
+  for(const x of [3,160,319])for(const y of [65,520]){
+    const {left,top,tail,below}=bubblePosition({x,y,d:110},320,568,220,70,50)
+    assert.ok(left>=8&&left+220<=312&&top>=8&&top+70<=560)
+    assert.equal(below,y===65)
+    assert.ok(tail>=20&&tail<=200)
+    if(x===160)assert.equal(left+tail,x)
+  }
+})
+test('idle speech picks only visible speakers and yields immediately to interaction',()=>{
+  const idle=chatter()
+  const heads=[{id:1,x:40,y:20,room:1},{id:2,x:-1,y:20,room:1},
+    {id:3,x:40,y:20,room:0},{id:4,x:60,y:40,room:1}]
+  const messages=new Map([[2,'outside'],[3,'covered'],[4,'hello']])
+  const at=(now,busy=false)=>idle(now,heads,messages,100,100,busy)
+  assert.equal(at(0),0)
+  assert.equal(at(12000),4)
+  assert.equal(at(15400),0)
+  assert.equal(at(28000),4)
+  assert.equal(at(28001,true),0)
+  assert.equal(at(28002),0)
+  messages.delete(4)
+  assert.equal(at(42000),0)
+})
+test('hover zoom fits the viewport without displacing the physical head',()=>{
+  const a=head(1150,40,88)
+  const original={...a}
+  const full=magnify(a,1200,820,1)
+  assert.ok(full.d>a.d)
+  assert.ok(full.x+full.d/2<=1200&&full.y-full.d/2>=0)
+  assert.deepEqual(magnify(a,1200,820,0),{x:a.x,y:a.y,d:a.d})
+  assert.deepEqual(a,original)
+})
+test('hover zoom caps at 320px, scales down for mobile and never shrinks large heads',()=>{
+  assert.equal(magnify(head(500,400,210),1200,820,1).d,320)
+  assert.ok(magnify(head(200,300,120),390,844,1).d<=180)
+  assert.equal(magnify(head(500,400,360),1920,1080,1).d,360)
+})
+test('a widening phrase pushes both ends out and the crowd returns when it shrinks',()=>{
+  const box={x:300,y:150,halfW:180,halfH:16,cos:1,sin:0}
+  const a=head(125,150,40),b=head(475,150,40,2)
+  move([a,b],600,500,null,1/120,0,box)
+  assert.ok(a.x<=98+1e-8&&a.vx<0&&b.x>=502-1e-8&&b.vx>0)
+  box.halfW=70
+  for(let i=0;i<600;i++)move([a,b],600,500,null,1/120,i/120,box)
+  for(const p of [a,b])assert.ok(Math.hypot(p.x-p.homeX,p.y-p.homeY)<3)
+})
+test('a wrapped line clears heads below its tilted edge, including with reduced motion',()=>{
+  const angle=-.15,cos=Math.cos(angle),sin=Math.sin(angle)
+  const box={x:200,y:90,halfW:140,halfH:30,cos,sin}
+  const a=head(200,111,30)
+  pushFromPhrase(a,box,false)
+  assert.ok((a.y-90)*cos-(a.x-200)*sin>=47-1e-8)
+  assert.equal(a.vx,0)
+  assert.equal(a.vy,0)
+  const clear=head(330,125,30)
+  pushFromPhrase(clear,box)
+  assert.deepEqual(clear,head(330,125,30))
+})
+test('a head bounces diagonally off a phrase corner without sticking',()=>{
+  const box={x:200,y:120,halfW:140,halfH:20,cos:1,sin:0}
+  const a=head(350,150,40)
+  a.vx=a.vy=-65
+  pushFromPhrase(a,box)
+  assert.ok(a.vx>0&&a.vy>0)
+  assert.ok(Math.abs(Math.hypot(a.x-340,a.y-140)-22)<1e-7)
+})
+
+test('a moving head transfers momentum to its neighbour',()=>{
+  const a=head(199,200,100),b=head(282,200,100,2)
+  a.vx=250
+  move([a,b],960,600,null,1/120,0)
+  assert.ok(b.vx>200&&a.vx<40)
+  assert.ok(b.x-a.x>82)
+})
+
+for(const [w,h,top] of [[1200,868,192],[579,853,206],[390,844,171],[820,390,93],[1440,720,160]]){
+  const blocks=[
+    {left:w*(w<h?.08:.25),right:w*(w<h?.92:.75),top:0,bottom:top},
+    {left:12,right:120,top:12,bottom:62},
+    {left:w-154,right:w-12,top:12,bottom:62}
+  ]
+  test('crowds fit and shrink at '+w+'x'+h,()=>{
+    let first
+    for(const n of [1,3,16,24,37,64,100,capacity,500,3000]){
+      const fan=appliance(w,h,top)
+      const spots=arrange(w,h,n,fan,blocks)
+      assert.equal(spots.length,n)
+      for(const {x,y,d} of spots){
+        assert.ok(d>0&&Math.min(x,y,w-x,h-y)>=d*.49)
+      }
+      first??=spots[0].d
+      if(n>=64)assert.ok(spots[0].d<first)
+    }
+  })
+  test('direct gust pushes a head completely offscreen and it returns at '+w+'x'+h,()=>{
+    const fan=appliance(w,h,top)
+    const {x,y}=fan
+    const [spot]=arrange(w,h,1,fan,blocks)
+    const a=head(spot.x,spot.y,spot.d)
+    const angle=Math.atan2(a.y-y,a.x-x)
+    const wind={x,y,dx:Math.cos(angle),dy:Math.sin(angle),power:1}
+    let exited=false,returned=false
+    for(let i=0;i<900;i++){
+      move([a],w,h,i<360?wind:null,1/120,i/120)
+      const edge=Math.min(a.x,a.y,w-a.x,h-a.y)
+      assert.ok(edge>=-Math.max(a.d*.78,.1*Math.min(w,h))-1e-6)
+      if(edge<-.51*a.d)exited=true
+      if(exited&&i<360&&edge>.4*a.d)returned=true
+    }
+    assert.ok(exited&&returned)
+    assert.ok(Math.hypot(a.x-spot.x,a.y-spot.y)<.06*a.d)
+  })
+}
+
+test('a chain of collisions can knock an unblown neighbour out and back',()=>{
+  const heads=[head(928,400,110),head(1023,400,110,2),head(1118,400,110,3)]
+  heads[0].vx=1100
+  let leftFrame=false
+  for(let i=0;i<720;i++){
+    move(heads,1200,820,null,1/120,i/120)
+    if(heads[2].x>1255)leftFrame=true
+  }
+  assert.ok(leftFrame)
+  for(const a of heads)assert.ok(Math.hypot(a.x-a.homeX,a.y-a.homeY)<6)
+})
+
+
+test('existing SQLite claims get a seed once and keep their portrait',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
+  t.after(()=>rmSync(dir,{recursive:true}))
+  const database=new DatabaseSync(join(dir,'claims.sqlite'))
+  const salt='c'.repeat(64)
+  const key=createHash('sha256').update(salt+'|192.0.2.9').digest('hex')
+  database.exec(`CREATE TABLE registry(singleton INTEGER PRIMARY KEY,salt TEXT NOT NULL) STRICT;
+    CREATE TABLE claims(id INTEGER PRIMARY KEY,fingerprint TEXT UNIQUE NOT NULL,portrait TEXT UNIQUE NOT NULL) STRICT;`)
+  database.prepare('INSERT INTO registry VALUES (1,?)').run(salt)
+  database.prepare('INSERT INTO claims VALUES (1,?,?)').run(key,portraitKey(1))
+  database.close()
+  const upgraded=openCrowd(dir,portraits)
+  const seed=upgraded.fanSeed(1)
+  assert.ok(Number.isInteger(seed))
+  const first=upgraded.join('192.0.2.9')
+  assert.equal(first.id,1)
+  assert.equal(upgraded.join('192.0.2.9').id,2)
+  upgraded.close()
+  const reopened=openCrowd(dir,portraits)
+  assert.equal(reopened.fanSeed(1),seed)
+  assert.equal(reopened.join('2001:db8::4',first.cookie).id,1)
+  assert.equal(reopened.total,2)
+  reopened.close()
+})
+
+test('original visitor order migrates once and new portraits never displace it',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
+  t.after(()=>rmSync(dir,{recursive:true}))
+  const salt='b'.repeat(64)
+  const fingerprint=ip=>createHash('sha256').update(salt+'|'+ip).digest('hex')
+  const rows=[salt,fingerprint('192.0.2.1'),fingerprint('2001:db8::1')].join('\n')+'\n'
+  writeFileSync(join(dir,'fans.txt'),rows)
+  const first=openCrowd(dir,portraits)
+  const seed=first.fanSeed(2)
+  assert.ok(Number.isInteger(seed))
+  assert.equal(first.join('2001:0db8:0:0::1').id,2)
+  assert.equal(first.join('::ffff:c000:201').id,1)
+  assert.throws(()=>first.join(''))
+  const third=first.join('192.0.2.4')
+  assert.equal(third.id,3)
+  first.close()
+  const restored=openCrowd(dir,portraits)
+  assert.equal(restored.fanSeed(2),seed)
+  assert.equal(restored.join('192.0.2.4',third.cookie).id,3)
+  assert.equal(restored.total,3)
+  restored.close()
+  assert.equal(readFileSync(join(dir,'fans.txt'),'utf8'),rows)
+})
+
+test('founders keep their portraits and later visitors keep unique rosettes past the old limit',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
+  t.after(()=>rmSync(dir,{recursive:true}))
+  const crowd=openCrowd(dir,portraits)
+  const keys=new Set(),sprites=new Set()
+  for(let id=1;id<=capacity;id++){
+    assert.equal(crowd.join('2001:db8::'+id.toString(16)).id,id)
+    keys.add(portraitKey(id));sprites.add(portraitFor(portraits,id).src)
+  }
+  assert.equal(keys.size,capacity)
+  assert.equal(sprites.size,capacity)
+  const newcomer=crowd.join('192.0.2.1')
+  assert.equal(newcomer.id,capacity+1)
+  const decorated=crowd.portrait(newcomer.id)
+  assert.ok(decorated.decoration)
+  assert.notEqual(portraitKey(newcomer.id),portraitKey(2*capacity+1))
+  assert.throws(()=>portraitKey(0))
+  const seed=crowd.fanSeed(newcomer.id)
+  crowd.close()
+  // Extending the catalogue cannot strip an existing visitor's rosette.
+  const extra={...portraits[0],key:'later-edition',index:capacity+1000}
+  const again=openCrowd(dir,[...portraits,extra])
+  assert.equal(again.join('192.0.2.2',newcomer.cookie).id,capacity+1)
+  assert.deepEqual(again.portrait(newcomer.id),decorated)
+  assert.equal(again.fanSeed(capacity+1),seed)
+  assert.equal(again.total,capacity+1)
+  again.close()
+})
+
+test('independent processes admit browsers concurrently and only one inherits the legacy seat',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
+  t.after(()=>rmSync(dir,{recursive:true}))
+  const salt='b'.repeat(64)
+  const key=createHash('sha256').update(salt+'|192.0.2.1').digest('hex')
+  writeFileSync(join(dir,'fans.txt'),[salt,key].join('\n'))
+  const observe=openCrowd(dir,portraits)
+  const child=`
+    import {openCrowd} from '${new URL('./crowd.mjs',import.meta.url).href}'
+    const crowd=openCrowd(process.argv[1],${JSON.stringify(portraits)})
+    const ids=[]
+    for(let i=1;i<=16;i++){
+      const {id}=crowd.join('192.0.2.1')
+      ids.push({id,seed:crowd.fanSeed(id)})
+    }
+    crowd.close()
+    console.log(JSON.stringify(ids))`
+  const groups=await Promise.all([1,2].map(async ()=>{
+    const result=await promisify(execFile)(process.execPath,['--input-type=module','-e',child,dir])
+    return JSON.parse(result.stdout)
+  }))
+  const entries=groups.flat()
+  assert.equal(new Set(entries.map(entry=>entry.id)).size,32)
+  for(const {id,seed} of entries)assert.equal(seed,observe.fanSeed(id))
+  assert.equal(observe.total,32)
+  observe.close()
+})
+
+test('spiral seats are reversible across complete and partial rings',()=>{
+  for(let id=1;id<=50000;id++){
+    const {x,y}=seat(id)
+    assert.equal(fanAt(x,y),id)
+    const side=Math.ceil(Math.sqrt(id))
+    const low=-Math.floor((side-1)/2)
+    assert.ok(x>=low&&y>=low&&x<low+side&&y<low+side)
+  }
+})
+test('travel moves the crowd opposite the camera without moving neighbouring seats on growth',()=>{
+  const fan=appliance(1200,868,180)
+  const initial=world(1200,868,1000000,fan,[])
+  const camera=initial.center(876543)
+  const first=initial.visible(camera)
+  const larger=world(1200,868,1000001,fan,[])
+  assert.deepEqual(larger.visible(camera),first)
+  larger.pan(camera,27,-32)
+  const next=larger.visible(camera)
+  const target=next.find(p=>p.id===876543)
+  const before=first.find(p=>p.id===876543)
+  assert.ok(Math.abs(target.x-before.x+27)<1e-8)
+  assert.ok(Math.abs(target.y-before.y-32)<1e-8)
+  assert.equal(target.d,before.d)
+})
+for(const [w,h] of [[1200,868],[390,844],[844,390]]){
+  test('bounded neighbourhood, direct jumps and seamless wrap at '+w+'x'+h,()=>{
+    const fan=appliance(w,h,h*.22)
+    for(const n of [1,16,17,25,26,37,64,225,226,3000,1000000,1234567890]){
+      const stage=world(w,h,n,fan,[])
+      for(const id of [1,Math.ceil(n/2),n]){
+        const camera=stage.center(id)
+        const first=stage.visible(camera)
+        const target=first.find(p=>p.id===id)
+        assert.ok(target&&target.x>0&&target.x<w&&target.y>0&&target.y<h)
+        const period=stage.small?1:Math.ceil(Math.sqrt(n))
+        stage.pan(camera,stage.sx*period,-stage.sy*period)
+        const again=stage.visible(camera).find(p=>p.id===id)
+        assert.ok(Math.hypot(target.x-again.x,target.y-again.y)<1e-6)
+        for(let i=0;i<30;i++){
+          stage.pan(camera,w*.23,-h*.19)
+          const local=stage.visible(camera)
+          assert.ok(local.length>0&&local.length<90)
+          assert.equal(new Set(local.map(p=>p.id)).size,local.length)
+          assert.ok(local.every(p=>Number.isSafeInteger(p.id)&&p.id>0&&p.id<=n))
+        }
+      }
+    }
+  })
+}
+test('wind travel waits for a steady edge aim, accelerates, coasts and stops',()=>{
+  const drive=edgeDrive()
+  const step=(x,y=400,quiet=false)=>drive.step({x,y},1200,800,.05,quiet)
+  for(let i=0;i<7;i++)assert.equal(step(1190).dx,0)
+  assert.equal(step(600).dx,0)
+  for(let i=0;i<7;i++)assert.equal(step(1190).dx,0)
+  step(1190)
+  const first=step(1190)
+  assert.ok(first.dx>0&&first.dy===0)
+  const faster=step(1200)
+  assert.ok(faster.dx>first.dx)
+  const coast=drive.step(null,1200,800,.05)
+  assert.ok(coast.dx>0&&coast.dx<faster.dx)
+  drive.reset()
+  for(let i=0;i<9;i++)step(0,0,true)
+  const diagonal=step(0,0,true)
+  assert.ok(diagonal.dx<0&&diagonal.dy<0)
+  assert.equal(drive.step(null,1200,800,.05,true).dx,0)
+})
+
+test('a character replays the same shuffled fans without consecutive repeats',()=>{
+  const starts=new Set(),replacements=new Set()
+  for(const seed of [0,1,2,3,42,0xffffffff]){
+    const sequence=fanSequence(models,seed),reload=fanSequence(models,seed)
+    let last
+    for(let round=0;round<10;round++){
+      const seen=new Set()
+      for(let i=0;i<models.length;i++){
+        const model=sequence.next().value
+        assert.equal(model,reload.next().value)
+        assert.notEqual(model,last)
+        if(!round&&i===0)starts.add(model)
+        if(!round&&i===1)replacements.add(model)
+        seen.add(model)
+        last=model
+      }
+      assert.deepEqual(seen,new Set(models))
+    }
+  }
+  assert.ok(starts.size>1&&replacements.size>1)
+})
+
+test('a preview can request any first fan without duplicating it in the shuffle',()=>{
+  for(const first of models){
+    const sequence=fanSequence(models,3,first)
+    const round=models.map(()=>sequence.next().value)
+    assert.equal(round[0],first)
+    assert.deepEqual(new Set(round),new Set(models))
+  }
+})
+
+test('every model has a distinct transparent housing and aligned hub',()=>{
+  const files=new Set()
+  for(const model of models){
+    const data=readFileSync(new URL('./sample/'+model.src,import.meta.url))
+    assert.equal(data.toString('ascii',8,16),'WEBPVP8X',model.name)
+    assert.ok(data[20]&16,model.name)
+    const w=data.readUIntLE(24,3)+1,h=data.readUIntLE(27,3)+1
+    assert.deepEqual([w,h],[model.width,model.width*4/3])
+    assert.ok(Math.abs(parseFloat(model.top)*h/100-model.axis*w)<.01)
+    assert.equal(model.hub.length,4)
+    files.add(createHash('sha256').update(data).digest('hex'))
+  }
+  assert.equal(files.size,models.length)
+})
+
+test('each model has its own rotor with room to turn inside the grille',()=>{
+  assert.equal(new Set(models.map(m=>m.rotor.src)).size,models.length)
+  assert.ok(new Set(models.map(m=>m.blades)).size>1)
+  for(const m of models){
+    const diameter=parseFloat(m.grille)*.009
+    assert.ok(m.span<diameter&&m.span>diameter*.8,m.name)
+  }
+})
+
+test('every housing and rotor have a transparent double-resolution source',()=>{
+  const seen=new Set()
+  for(const model of models)for(const art of [model,model.rotor]){
+    const dimensions=path=>{
+      const data=readFileSync(new URL('./sample/'+path,import.meta.url))
+      assert.equal(data.toString('ascii',8,16),'WEBPVP8X',path)
+      assert.ok(data[20]&16,path)
+      const key=createHash('sha256').update(data).digest('hex')
+      assert.ok(!seen.has(key),path)
+      seen.add(key)
+      return [data.readUIntLE(24,3)+1,data.readUIntLE(27,3)+1]
+    }
+    const [w,h]=dimensions(art.src)
+    assert.deepEqual(dimensions(art.detail),[w*2,h*2],art.detail)
+    assert.equal(art.width,w)
+  }
+})
+
+test('each sample portrait has a separate standard and enlarged image',()=>{
+  const keys=new Set()
+  for(const p of portraits){
+    for(const key of [p.src,p.detail]){
+      const bytes=readFileSync('sample/'+key)
+      assert.equal(bytes.toString('ascii',8,12),'WEBP')
+      keys.add(createHash('sha256').update(bytes).digest('hex'))
+    }
+  }
+  assert.equal(keys.size,2*capacity)
+})
+test('stage and focus scales follow standard, Retina and mobile displays',()=>{
+  assert.equal(pixelRatio(1,1440,900),1)
+  assert.equal(pixelRatio(1.5,1600,1000),1.5)
+  assert.equal(pixelRatio(2,1440,900),2)
+  assert.equal(pixelRatio(3,390,844),3)
+  assert.equal(pixelRatio(3,1920,1080),2)
+  assert.equal(pixelRatio(3),3)
+})
+test('small faces use the base image, larger requests share one decode and fall back on failure',async()=>{
+  const requests=[],base={width:320,height:320},large={width:960,height:960}
+  const cache=portraitCache(async path=>{
+    requests.push(path)
+    if(path===detailPath(4))throw Error('offline')
+    return large
+  })
+  assert.equal(cache.pick(3,base,320,0),base)
+  assert.equal(requests.length,0)
+  assert.equal(cache.pick(3,base,640,1),base)
+  assert.equal(cache.pick(3,base,640,2),base)
+  await Promise.resolve()
+  assert.equal(cache.pick(3,base,640,3),large)
+  assert.equal(cache.pick(4,base,640,3),base)
+  await Promise.resolve()
+  assert.equal(cache.pick(4,base,640,4),base)
+  assert.deepEqual(requests,[detailPath(3),detailPath(4)])
+  cache.pick(4,base,640,30004)
+  assert.equal(requests.length,3)
+})
+test('cache retains visible portraits and only four idle enlargements',async()=>{
+  const base={width:320,height:320},zoom={width:960,height:960}
+  const cache=portraitCache(async()=>zoom)
+  for(let i=0;i<12;i++)cache.pick(i,base,640,i)
+  await Promise.resolve()
+  for(let i=0;i<6;i++)cache.pick(i,base,640,20)
+  cache.trim(20)
+  for(let i=0;i<6;i++)assert.equal(cache.pick(i,base,640,21),zoom)
+  assert.equal(cache.pick(6,base,640,21),base)
+  assert.equal(cache.pick(11,base,640,21),zoom)
+})
+
+test('only visible widgets in the path of a gust flutter',()=>{
+  const wind={x:200,y:400,dx:0,dy:-1,power:1,fan:{d:120}}
+  const box={left:180,top:15,width:40,height:40}
+  assert.equal(widgetFlutter(null,box,0,70),null)
+  assert.equal(widgetFlutter(wind,{...box,width:0},0,70),null)
+  assert.equal(widgetFlutter(wind,{...box,left:500},0,70),null)
+  assert.equal(widgetFlutter({...wind,dy:1},box,0,70),null)
+  const hit=widgetFlutter(wind,box,0,70)
+  assert.ok(hit.y<0)
+  assert.notEqual(hit.turn,widgetFlutter(wind,box,1,70).turn)
+  assert.notEqual(hit.turn,widgetFlutter(wind,box,0,140).turn)
+  assert.equal(hit.turn/2,widgetFlutter({...wind,power:.5},box,0,70).turn)
+  assert.ok(Math.abs(widgetFlutter(wind,{...box,left:280},0,70).turn)<Math.abs(hit.turn))
+})
+
+test('each fan has a distinct, level-matched sound pulsing at the blade-pass rate',()=>{
+  const sounds=new Set()
+  for(const m of models){
+    const samples=fanLoop(m)
+    const turns=samples.length/fanSampleRate*runningDegreesPerSecond/360
+    assert.ok(Math.abs(turns-Math.round(turns))<1e-8)
+    let power=0,peak=0,real=0,imag=0
+    for(let i=0;i<samples.length;i++){
+      const phase=2*Math.PI*turns*m.blades*i/samples.length
+      const energy=samples[i]**2
+      power+=energy
+      peak=Math.max(peak,Math.abs(samples[i]))
+      real+=energy*Math.cos(phase)
+      imag+=energy*Math.sin(phase)
+    }
+    assert.ok(Math.abs(Math.sqrt(power/samples.length)-.04)<.001,m.name)
+    assert.ok(peak<.5,m.name)
+    assert.ok(Math.hypot(real,imag)/power>.12,m.name)
+    assert.ok(Math.abs(samples[0]-samples.at(-1))<.04,m.name)
+    sounds.add(createHash('sha256').update(samples).digest('hex'))
+  }
+  assert.equal(sounds.size,models.length)
+})
+
+test('sound changes with both blade count and shape, even at the same speed',()=>{
+  const thin=models.find(m=>m.name==='thin'),curved=models.find(m=>m.name==='curved')
+  const baseline=fanLoop(thin)
+  assert.equal(thin.blades,curved.blades)
+  for(const m of [curved,{...thin,blades:3}]){
+    const other=fanLoop(m)
+    const difference=baseline.reduce((sum,v,i)=>sum+(v-other[i])**2,0)
+    assert.ok(Math.sqrt(difference/baseline.length)>.015)
+  }
+})
+
+test('the sound switch silences old sources and only reuses the active rotor buffer',()=>{
+  const sources=[]
+  const param={setValueAtTime(){},setTargetAtTime(){}}
+  const ctx={
+    currentTime:1,
+    createBuffer(){return {copyToChannel(){}}},
+    createGain(){return {gain:param,connect(){},disconnect(){}}},
+    createBufferSource(){
+      return {playbackRate:param,connect(node){return node},disconnect(){},
+        start(){sources.push(this)},stop(t){this.stopAt=t}}
+    }
+  }
+  const play=fanPlayer(ctx)
+  play(models[0],false)
+  assert.equal(sources.length,0)
+  play(models[0],true)
+  play(models[0],true)
+  assert.equal(sources.length,1)
+  play(models[0],false)
+  assert.ok(sources[0].stopAt>1&&sources[0].stopAt<1.3)
+  play(models[0],true)
+  assert.equal(sources[1].buffer,sources[0].buffer)
+  play(models[1],true)
+  assert.ok(sources[1].stopAt)
+  assert.notEqual(sources[2].buffer,sources[1].buffer)
+  play(models[1],false)
+  assert.ok(sources[2].stopAt)
+})
+
+function windFor(name,angle=0,step=0,steady=false){
+  const model=models.find(m=>m.name===name)
+  const fan={x:200,y:300,d:200,flow:airflowFor(model),angle}
+  return fanWind(fan,0,1,step,steady)
+}
+
+test('airflow follows blade geometry, including for fans with equal blade counts',()=>{
+  const narrow=windFor('thin'),broad=windFor('wide')
+  assert.ok(windRadius(broad,400)>2*windRadius(narrow,400))
+  assert.ok(windRadius(windFor('curved'),400)>windRadius(narrow,400))
+  assert.ok(windOffset(windFor('wide'),400)<0)
+  assert.ok(windOffset(windFor('curved'),400)>0)
+  assert.equal(windStrength(broad,100,300),0)
+  const target={left:580,top:425,width:40,height:40}
+  assert.equal(widgetFlutter(narrow,target,0,140),null)
+  assert.ok(widgetFlutter(broad,target,0,140))
+  const a=head(600,445,38),b={...a}
+  move([a],1000,600,narrow,1/120,0)
+  move([b],1000,600,broad,1/120,0)
+  assert.ok(Math.abs(a.vx)<1&&b.vx>10)
+})
+
+test('pressure repeats once per blade and stays finite at frame boundaries',()=>{
+  for(const m of models){
+    const flow=airflowFor(m)
+    const pitch=360/m.blades
+    assert.ok(Math.abs(flow.pressure(0,0)-flow.pressure(pitch,0))<.001,m.name)
+    const pressure=Array.from({length:360},(_,i)=>flow.pressure(i,24))
+    assert.ok(pressure.every(p=>Number.isFinite(p)&&p>0&&p<2),m.name)
+    assert.ok(Math.abs(pressure.reduce((sum,p)=>sum+p,0)/360-1)<.01,m.name)
+    assert.equal(windFor(m.name,0,24,true).power,windFor(m.name,135,24,true).power)
+  }
+  const ripple=name=>{
+    const f=windFor(name).fan.flow
+    const values=Array.from({length:360},(_,angle)=>f.pressure(angle,24))
+    return Math.max(...values)-Math.min(...values)
+  }
+  assert.ok(ripple('thin')>2*ripple('wide'))
+})
+
+test('every rotor produces a distinct trajectory and lets the head return',()=>{
+  const trajectories=new Set()
+  for(const model of models){
+    const fan={x:500,y:300,d:200,angle:0,flow:airflowFor(model)}
+    const a=head(740,300,45)
+    let gust=0,exited=false
+    const dt=1/120,step=runningDegreesPerSecond*dt
+    for(let i=0;i<840;i++){
+      const on=i<240
+      gust+=(Number(on)-gust)*(1-Math.exp(-dt*(on?fan.flow.attack:fan.flow.release)))
+      fan.angle+=step
+      const wind=gust>.03?fanWind(fan,0,gust,step):null
+      move([a],1000,600,wind,dt,i*dt)
+      if(i===30)trajectories.add([Math.round(a.x),Math.round(a.y)].join(','))
+      if(a.x>1000+a.d*.51)exited=true
+    }
+    assert.ok(exited,model.name)
+    assert.ok(Math.hypot(a.x-a.homeX,a.y-a.homeY)<3,model.name)
+  }
+  assert.equal(trajectories.size,models.length)
+})

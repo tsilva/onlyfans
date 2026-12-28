@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#97ced2">
+<title>Tiago Silva | OnlyFans</title>
+<meta name="description" content="After more than 20 years in software engineering, it’s time for a career change.">
+<meta property="og:title" content="Tiago Silva | OnlyFans">
+<meta property="og:description" content="My private collection. No subscription required.">
+<meta property="og:url" content="https://onlyfans.tsilva.eu/">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%23bb2915' d='M1 4L60 0L64 61L4 64Z'/%3E%3Ctext x='11' y='51' font-size='55' font-weight='900' font-family='serif' fill='%23fff2d6'%3EF%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/crowd.css">
+</head>
+<body>
+<main>
+<img class="sky" src="/art/sky.webp" alt="">
+<div class="controls fan-tools">
+<div id="count" aria-live="polite"><span></span></div>
+<button class="speak" aria-label="Edit your fan’s message" title="Give your fan a message" aria-haspopup="dialog" disabled><span>
+<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" aria-hidden="true"><path d="M29 14c0 6-5.8 10-13 10l-8 5 1-6.5C5 21 3 18 3 14 3 8 8 4 16 4s13 4 13 10Z"/><path stroke-width="3.6" stroke-linecap="round" d="M10 14h.1m5.9 0h.1m5.9 0h.1"/></svg>
+</span></button>
+<button class="share" aria-label="Share your face" title="Copy a link to your face"><span>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M8 11 17 6M8 13l9 5"/><g fill="currentColor"><circle cx="6" cy="12" r="2.7"/><circle cx="18" cy="5" r="2.7"/><circle cx="18" cy="19" r="2.7"/></g></svg>
+</span></button>
+</div>
+<nav class="controls" aria-label="Fan controls">
+<a class="github" href="https://github.com/tsilva" target="_blank" rel="noopener noreferrer" aria-label="Tiago Silva on GitHub" title="Tiago Silva on GitHub"><span>
+<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.39l-.01-1.49c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.81.06 1.24.83 1.24.83.72 1.23 1.88.88 2.34.67.07-.52.28-.88.51-1.08-1.78-.2-3.65-.89-3.65-3.96 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82A7.6 7.6 0 0 1 8 3.72c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.08-1.88 3.75-3.66 3.95.29.25.54.73.54 1.48l-.01 2.33c0 .22.15.47.55.39A8 8 0 0 0 8 0Z"/></svg>
+</span></a>
+<button class="help" aria-label="Help" aria-haspopup="dialog"><span>?</span></button>
+<button type="button" class="sound" aria-label="Fan sound" aria-pressed="false" title="Turn sound on"><span>
+<svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M1 11h6L16 4v24l-9-7H1z"/><g stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"><path class="mute" d="m21 12 8 8m-8 0 8-8"/><path class="waves" d="M21 10q5 6 0 12M25 5q10 11 0 22"/></g></svg>
+</span></button>
+</nav>
+<div id="receipt" role="status" hidden></div>
+<header><h1><img src="/art/title.webp" width="1500" height="352" style="height:auto" alt="Only Fans"></h1><p class="tag">Hold to blow.</p></header>
+<canvas id="stage" aria-label="Hold and drag to blow. Aim at an edge to travel, or use arrow keys. Press Home to return. Hover or tap to inspect a face."></canvas>
+<canvas id="portrait" hidden aria-hidden="true"></canvas>
+
+<button class="badge" id="you" hidden title="Return to your face"><span></span><small>(you)</small></button>
+<button id="home" hidden title="Return to your face (Home)"></button>
+<div class="badge" id="other" hidden><span></span></div>
+<div id="bubble" hidden><span dir="auto"></span></div>
+<aside id="guest" hidden><div></div><img alt=""></aside>
+<div class="paper"></div>
+<div class="machine" hidden aria-hidden="true">
+<div class="prop">
+<img alt="A vintage desk fan">
+<span class="rotor"><img alt=""></span>
+<svg class="grille" viewBox="-500 -500 1000 1000" aria-hidden="true">
+<defs>
+<linearGradient id="metal" x2="0.35" y2="1"><stop stop-color="#fff3cf"/><stop offset=".18" stop-color="#cd9347"/><stop offset=".39" stop-color="#fff0be"/><stop offset=".52" stop-color="#855725"/><stop offset=".84" stop-color="#ffdc95"/><stop offset="1" stop-color="#805529"/></linearGradient>
+<radialGradient id="hub" cx=".35" cy=".2" r=".74"><stop stop-color="#ef6a3d"/><stop offset=".44" stop-color="#b4210c"/><stop offset=".87" stop-color="#8f1505"/><stop offset="1" stop-color="#4f1404"/></radialGradient>
+<g id="wire"><path d="M0 -450 Q-33 -286 0 -89" stroke="#291c13" stroke-width="10"/><path d="M-1 -450 Q-34 -286 -1 -89" stroke="url(#metal)" stroke-width="4"/></g>
+</defs>
+<g id="spokes" fill="none"></g>
+<g fill="none" stroke="#27170a" stroke-width="13"><circle r="307"/><circle r="180"/></g>
+<g fill="none" stroke="url(#metal)" stroke-width="6" transform="translate(-1,-2)"><circle r="307"/><circle r="180"/></g>
+<circle r="105" fill="url(#metal)" stroke="#251811" stroke-width="8"/>
+<circle r="89" fill="url(#hub)" stroke="#513012" stroke-width="5"/>
+<circle r="78" fill="none" stroke="#fddc8e" stroke-width="3"/>
+<circle r="41" fill="url(#metal)" stroke="#452610" stroke-width="5"/><path d="M-21 7 21 -7" stroke="#432b18" stroke-width="7" stroke-linecap="round"/>
+</svg>
+</div>
+</div>
+<aside class="letter" hidden aria-label="Notice">
+  <button class="fold" aria-label="Put the letter away">×</button>
+  <div class="letterhead"></div>
+  <div class="body"></div>
+  <footer><span class="stamp"></span><span><span class="due"></span> <span id="eta"></span></span></footer>
+</aside>
+</main>
+<dialog id="help" aria-labelledby="formTitle">
+<button class="close" aria-label="Close">×</button>
+<div class="office"></div>
+<h2 id="formTitle"></h2>
+<div class="reference"><span></span><span></span></div>
+<div class="diagram" aria-hidden="true">
+<img src="/art/hand.webp" alt=""><b>→</b><img src="/art/eye.webp" alt=""><b>→</b><img src="/art/hat.webp" alt="">
+</div>
+<div class="fig"></div>
+<div class="body"></div>
+<footer><span class="stamp"></span><button class="dismiss"></button></footer>
+</dialog>
+<dialog id="editor" aria-labelledby="messageTitle">
+<form>
+  <button type="button" class="close" aria-label="Cancel">×</button>
+  <div class="office"></div>
+  <h2 id="messageTitle"><label for="message">Have your say</label></h2>
+  <p id="audience">Anyone can read your message. It appears when people hover or tap your fan, and sometimes on its own.</p>
+  <textarea rows="2" enterkeyhint="done" id="message" dir="auto" autocomplete="off" placeholder="I’m blown away!" aria-describedby="audience length" autofocus></textarea>
+  <div class="feedback"><span role="alert"></span><span id="length"></span></div>
+  <footer><button type="button" class="remove">Remove</button><button type="submit" class="dismiss">Save</button></footer>
+</form>
+</dialog>
+<script type="module" src="/play.js"></script>
+</body></html>

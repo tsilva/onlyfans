@@ -1,0 +1,79 @@
+# Only Fans
+
+Run `npm run dev -- --port auto` with Node.js 24.2 or newer. Open the printed loopback address. The default game uses the [sample catalogue](sample/catalogue.json) and needs no credentials. Run `npm ci` and `npm test` for the full suite, including offline storage tests.
+
+## Visiting the crowd
+
+Each browser gets a permanent fan number, portrait and fan sequence. The server stores a salted fingerprint of a random browser cookie in SQLite. Switching networks keeps the same face. A separate browser or device gets its own. Clearing site data or losing the cookie leaves the original portrait in the crowd but loses access to it. Shared links point to a face without granting ownership.
+
+The first browser returning from an old registered IP address inherits that address’s original number, portrait and fan sequence. Other browsers at the same address get new numbers. Original portraits remain unchanged. After the catalogue runs out, later visitors wear a coloured rosette stamped with their unique number over a reused portrait.
+
+Select the speech bubble beside the count to give your fan one public message of up to 40 characters. Open it again to edit or remove the message from the same browser. Losing the cookie also loses editing access. Sample previews keep edits in the current page only.
+
+Hover or tap a face to read its message. A shared link shows it while pointing out the fan. While the crowd is idle, a random visible fan with a message speaks for a few seconds. Reduced motion turns off these spontaneous bubbles.
+
+## Travelling through the crowd
+
+Hold and drag to aim the central fan. Keep blowing near any edge for 400 milliseconds to start travelling. Aim closer to the edge to speed up or at a corner to move diagonally. Release to coast to a stop. With reduced motion enabled, travel stops immediately on release.
+
+Scroll, drag with two fingers or use arrow keys to travel without running the motor. Press Home or select your yellow number to return. Space aims at your own face. Hover or tap to inspect a face. Use Share beside the counter to send a link to your face. Opening a link such as `#fan-3` frames that visitor and briefly points them out.
+
+Up to 24 fans fit around the machine. Larger crowds grow in a square spiral. Moving past the edge of the occupied area wraps around to the opposite side. Only nearby seats are simulated. The total is shared. Each page has its own movement and collisions.
+
+In sample mode try `?preview=16`, `?preview=64` or `?preview=1000000#fan-876543`. These previews leave the visitor register untouched.
+
+Sound starts muted. Turn on the speaker and hold to blow. Blade shape affects the sound, strength and direction of the wind. Try `?preview=16&model=thin` and `?preview=16&model=wide` to compare the sample machines.
+
+Longer phrases push nearby heads aside as the banner widens, wraps or tilts. Heads drift back as the paper moves away. Blowing wears out the motor. Try holding it down until the sample machine needs a replacement.
+
+## Returning to the game
+
+The browser cookie restores progress with the visitor’s existing number and seed. Play time, motor wear and repair countdowns pause when all tabs are hidden, disconnected or showing Help or the message editor. Multiple visible tabs share a single clock and machine. A preview uses temporary progress and starts over on reload.
+
+The first phrase explains the controls. The other phrases and the machines shuffle independently, without repeats within a round. A reload resumes the current phrase and machine, including a pending repair. The server waits for the browser to display a phrase before timing its turn and for the repair notice to appear before completing a replacement.
+
+Each breakdown draws a repair notice from a separate shuffle. Every notice appears once per round. With multiple notices, the next round starts with a different one. Reloading during a repair keeps the same notice.
+
+The sample catalogue demonstrates guest visits during repairs. Reloading a pending repair keeps the same line. Once the guest appears on a visible page and delivers the final line, that visit is complete.
+
+SQLite stores each fan’s current message separately from progress. The server sends nearby messages and edits over the live connection. Messages are plain text and appear without moderation.
+
+SQLite stores progress with the claim, including cumulative play time, shuffle positions, breakdowns and seen guest IDs. The server saves on transitions, pause and disconnect, and every five seconds during play. Existing claims retain their seed and start tracking from their first visit after the upgrade.
+
+## Content sources
+
+Keep only the interface art listed in [the server](server.mjs) under `public/art`. The client receives the current machine, a live phrase and individual claimed portraits. Help and replacement notices arrive on demand. Treat everything displayed as copyable. The server limits joins and media requests and measures motor use, but cannot prove someone is physically holding a button.
+
+| CATALOGUE_MODE | Content | Visitor register |
+| --- | --- | --- |
+| `sample` (default) | Fictional fixtures in `sample/` | Separate sample database |
+| `local` | Ignored `.local/catalogue/` | Private database |
+| `r2` | Private R2 bucket | Private database |
+
+Only sample mode supports previews. CI runs the tests with fixtures and fake storage. Production mode requires R2. Missing credentials or an invalid source stop startup. The local and R2 modes share the original private register. Use a disposable register for isolated tests.
+
+Use the sample JSON as the schema. Each portrait needs a permanent unique key and numeric index plus two standalone WebPs. Append portraits in assignment order and keep existing keys and indices stable. Model and event images use standard and double-width files. Times are milliseconds. Notes accept `{id}` for the visitor number. The optional `archive` array lists other private WebPs kept for recovery. No HTTP route serves archive entries.
+
+Append new phrases, models, notes and complaints without moving existing entries. They join each visitor’s next shuffle. Supply at least one entry in `notes`. Keep existing model `note` indices for pending repairs in older saves. New models can omit them. Set a unique, stable string `id` on new guest events. Older entries without an ID use `breakdown:<after>` as their permanent key. Keep that key if changing their threshold.
+
+The server picks the first eligible event in catalogue order. One-off events become eligible at `after` and retire when seen. One event can have a `repeat` object. Its opening `caption` plays at `after`, then `repeat.milestones` maps later breakdown numbers to a line or a pair of lines separated by a glance. A pair gives the second line an additional 60% of the event duration. The optional `repeat.switchAt` moves the guest to the left from that breakdown onwards. Supply unique fallback lines in `repeat.complaints`. The sample uses a shortened schedule with a side switch at five and a two-part visit at ten.
+
+Use the optional `repeat.poses` array to change the guest’s appearance as breakdowns accumulate. Give each pose a strictly increasing `after` number later than the opening visit, `src` and `detail` files matching the original dimensions, descriptive `alt` text and a `motion` value of `firm`, `sigh`, `tired` or `still`. Each pose lasts until the next threshold, including during shuffled complaints. Two-part visits start with the original artwork and return to the current pose for the punchline. Reduced motion keeps the artwork changes and skips the animation.
+
+For private editing, keep `catalogue.json` and its images under `.local/catalogue/`. Run `npm run catalogue:check` to verify the files, then `CATALOGUE_MODE=local npm run dev -- --port auto`. Keep source material, authoring scripts, catalogue files, secrets and registers out of Git, CI artifacts and public build directories.
+
+## Private R2
+
+Use a dedicated bucket with public access disabled, no custom domain, no public development URL and no public CDN publication. Verify those settings before any upload. Use separate bucket-scoped identities for publication and serving. Supply configuration through the approved secret delivery mechanism. Never commit credentials or pass them on the command line.
+
+- Both processes need `R2_ACCOUNT_ID` and `R2_PRIVATE_BUCKET`.
+- The publisher uses `R2_PUBLISH_ACCESS_KEY_ID` and `R2_PUBLISH_SECRET_ACCESS_KEY` with object read and write access.
+- The server uses `R2_READ_ACCESS_KEY_ID` and `R2_READ_SECRET_ACCESS_KEY` with object read access only.
+
+Run `npm run catalogue:publish` outside public CI for the first approved upload. Keep the verified revision privately. For an update use `npm run catalogue:publish -- PREVIOUS_REVISION`. The publisher verifies immutable objects by reading them back before conditionally switching the manifest. A conflicting revision blocks replacement. Keep the previous local files for rollback. To restore them, publish that set with the current revision. Restart the server in `CATALOGUE_MODE=r2` to load the new manifest without changing the app build. Missing or corrupt artwork fails closed.
+
+Before serving a revision, run `npm run catalogue:verify -- REVISION` with only the reader binding. This checks the published manifest against the publisher's receipt before and after reading every artwork object, including the archive. It needs no local catalogue. Verify the reader's bucket permissions separately.
+
+## Hosting boundary
+
+This preview uses a single Node process and local disk. It ignores forwarded IP headers. A public deployment needs HTTPS, secure cookies, a trusted visitor address for throttling, durable shared claims and coordinated live sessions. Bypass shared caches for all event and content routes. Keep the register private and out of public assets.

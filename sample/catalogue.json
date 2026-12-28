@@ -1,0 +1,238 @@
+{
+  "version": 1,
+  "phrases": [
+    "Hold to test the breeze.",
+    "Sample breeze",
+    "Try the arrow keys",
+    "A little more air?"
+  ],
+  "portraits": [
+    {
+      "key": "dot-0",
+      "index": 0,
+      "src": "art/dot-0.webp",
+      "detail": "art/dot-0-large.webp"
+    },
+    {
+      "key": "dot-1",
+      "index": 1,
+      "src": "art/dot-1.webp",
+      "detail": "art/dot-1-large.webp"
+    },
+    {
+      "key": "dot-2",
+      "index": 2,
+      "src": "art/dot-2.webp",
+      "detail": "art/dot-2-large.webp"
+    },
+    {
+      "key": "dot-3",
+      "index": 3,
+      "src": "art/dot-3.webp",
+      "detail": "art/dot-3-large.webp"
+    }
+  ],
+  "models": [
+    {
+      "name": "thin",
+      "blades": 2,
+      "rotor": {
+        "src": "art/thin-wheel.webp",
+        "detail": "art/thin-wheel-large.webp",
+        "width": 320,
+        "sizes": "min(44.1vw, 34.2dvh)"
+      },
+      "span": 0.84,
+      "hub": [
+        "#fff",
+        "#ffce46",
+        "#d55748",
+        "#2d2726"
+      ],
+      "finish": "brass",
+      "axis": 0.5,
+      "top": "37.5%",
+      "grille": "102%",
+      "src": "art/thin.webp",
+      "detail": "art/thin-large.webp",
+      "width": 384,
+      "sizes": "min(44.1vw, 34.2dvh)",
+      "profile": [
+        "plain",
+        [
+          0.26,
+          0.32,
+          0.38,
+          0.35,
+          0.29,
+          0.12
+        ],
+        0.05,
+        0,
+        0.7,
+        0.39
+      ],
+      "note": 0
+    },
+    {
+      "name": "wide",
+      "blades": 5,
+      "rotor": {
+        "src": "art/wide-wheel.webp",
+        "detail": "art/wide-wheel-large.webp",
+        "width": 320,
+        "sizes": "min(44.1vw, 34.2dvh)"
+      },
+      "span": 0.84,
+      "hub": [
+        "#fff",
+        "#ffce46",
+        "#6691bf",
+        "#2d2726"
+      ],
+      "finish": "brass",
+      "axis": 0.5,
+      "top": "37.5%",
+      "grille": "102%",
+      "src": "art/wide.webp",
+      "detail": "art/wide-large.webp",
+      "width": 384,
+      "sizes": "min(44.1vw, 34.2dvh)",
+      "profile": [
+        "plain",
+        [
+          0.78,
+          0.74,
+          0.72,
+          0.72,
+          0.72,
+          0.71
+        ],
+        -0.4,
+        0,
+        0.7,
+        0.39
+      ],
+      "note": 1
+    },
+    {
+      "name": "curved",
+      "blades": 2,
+      "rotor": {
+        "src": "art/curved-wheel.webp",
+        "detail": "art/curved-wheel-large.webp",
+        "width": 320,
+        "sizes": "min(44.1vw, 34.2dvh)"
+      },
+      "span": 0.84,
+      "hub": [
+        "#fff",
+        "#ffce46",
+        "#39a88e",
+        "#2d2726"
+      ],
+      "finish": "brass",
+      "axis": 0.5,
+      "top": "37.5%",
+      "grille": "102%",
+      "src": "art/curved.webp",
+      "detail": "art/curved-large.webp",
+      "width": 384,
+      "sizes": "min(44.1vw, 34.2dvh)",
+      "profile": [
+        "plain",
+        [
+          0.38,
+          0.43,
+          0.45,
+          0.48,
+          0.43,
+          0.29
+        ],
+        0.74,
+        0,
+        0.7,
+        0.39
+      ],
+      "note": 0
+    }
+  ],
+  "rules": {
+    "wear": 5000,
+    "wait": 6000,
+    "interval": 4000,
+    "delay": 250
+  },
+  "notes": [
+    {
+      "heading": "Workshop",
+      "lines": [
+        "Hello #{id}",
+        "Time to cool down."
+      ],
+      "stamp": "DEMO",
+      "due": "Ready in"
+    },
+    {
+      "heading": "Workshop",
+      "lines": [
+        "Hello #{id}",
+        "Changing machines."
+      ],
+      "stamp": "DEMO",
+      "due": "Ready in"
+    },
+    {
+      "heading": "Workshop",
+      "lines": [
+        "Hello #{id}",
+        "Spare on the way."
+      ],
+      "stamp": "DEMO",
+      "due": "Ready in"
+    }
+  ],
+  "events": [
+    {
+      "id": "workshop",
+      "after": 2,
+      "duration": 3200,
+      "caption": "Two motors already?",
+      "repeat": {
+        "switchAt": 5,
+        "poses": [
+          {"after": 4, "src": "art/dot-1.webp", "detail": "art/dot-1-large.webp", "alt": "A weary workshop visitor", "motion": "sigh"},
+          {"after": 8, "src": "art/dot-2.webp", "detail": "art/dot-2-large.webp", "alt": "A resting workshop visitor", "motion": "still"}
+        ],
+        "milestones": {
+          "3": "That was the spare!",
+          "5": "Trying the other side.",
+          "10": ["Ten repairs!", "Time for a break."]
+        },
+        "complaints": ["Another one?", "There goes my lunch.", "Back to the workshop."]
+      },
+      "alt": "Sample face",
+      "image": {
+        "key": "dot-0",
+        "index": 0,
+        "src": "art/dot-0.webp",
+        "detail": "art/dot-0-large.webp",
+        "width": 256,
+        "sizes": "23vw"
+      }
+    }
+  ],
+  "help": {
+    "office": "Workshop",
+    "title": "Sample crowd",
+    "reference": "DEMO",
+    "label": "Local edition",
+    "figure": "Try blowing at the paper.",
+    "lines": [
+      "Hold and drag to aim. Try Space to aim at your own face.",
+      "Use the arrow keys to explore and Home to return."
+    ],
+    "stamp": "SAMPLE",
+    "dismiss": "Play"
+  }
+}

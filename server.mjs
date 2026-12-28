@@ -1,0 +1,256 @@
+import http from 'node:http'
+import {randomUUID} from 'node:crypto'
+import fs from 'node:fs'
+import {fileURLToPath} from 'node:url'
+import {isIPv4} from 'node:net'
+import {openCrowd} from './crowd.mjs'
+import {localCatalogue,portraitFor} from './catalogue.mjs'
+import {game} from './game.mjs'
+import {messageText} from './public/speech.mjs'
+
+const root=fileURLToPath(new URL('.',import.meta.url))
+const mime={html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',css:'text/css',webp:'image/webp'}
+const routes=new Set(['index.html','crowd.css','play.js','layout.mjs','world.mjs','motion.mjs','resolution.mjs','fans.mjs','speech.mjs',
+  ...['sky','title','eye','hat','hand','soot'].map(name=>'art/'+name+'.webp')])
+
+export async function source(mode){
+  if(mode==='sample'&&process.env.NODE_ENV!=='production')return localCatalogue(root+'sample')
+  if(!process.env.CI){
+    if(mode==='local'&&process.env.NODE_ENV!=='production')return localCatalogue(root+'.local/catalogue')
+    if(mode==='r2'){
+      const {r2,readR2}=await import('./r2.mjs')
+      return readR2(r2(process.env))
+    }
+  }
+  throw Error('Invalid catalogue mode for this environment')
+}
+
+export function createServer(catalogue,dir,{sample=false,clock=Date.now}={}){
+  const {data}=catalogue
+  const crowd=openCrowd(dir,data.portraits)
+  const sessions=new Map(),visitors=new Map(),limits=new Map()
+  const streams=new Set()
+  const cookieName=sample?'sampleFan':'fan'
+  const cookiePattern=new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)')
+  function send(peer,name,value){
+    peer.res.write('event: '+name+'\ndata: '+JSON.stringify(value)+'\n\n')
+  }
+  function checkpoint(s){
+    if(!s.preview&&s.dirty){
+      crowd.saveProgress(s.play.id,s.play.snapshot())
+      s.dirty=false
+      s.unsaved=0
+    }
+  }
+  // One clock and one motor per claim, even with multiple streams open.
+  // Settle elapsed time before changing a tab's visibility or motor state.
+  function advance(s,now){
+    const ms=Math.max(0,now-s.last)
+    s.last=now
+    const visible=[...s.peers.values()].filter(p=>p.visible)
+    if(!ms||!visible.length)return
+    const changes=s.play.advance(ms,visible.some(p=>p.blowing))
+    s.dirty=true
+    s.unsaved+=ms
+    const updates=Object.entries(changes)
+    if(s.unsaved>=5000||updates.length)checkpoint(s)
+    for(const [name,value] of updates){
+      for(const peer of visible){
+        if(name==='repair')peer.blowing=false
+        send(peer,name,value)
+      }
+    }
+  }
+  function tick(){
+    const now=clock()
+    for(const [address,limit] of limits)if(limit.until<=now)limits.delete(address)
+    for(const [sid,s] of sessions){
+      if(s.peers.size)advance(s,now)
+      else if(s.expires<=now){
+        sessions.delete(sid)
+        if(!s.preview)visitors.delete(s.play.id)
+      }
+    }
+    const total=crowd.total
+    for(const peer of streams){
+      if(!peer.s.preview&&peer.count!==total){
+        peer.count=total
+        peer.res.write('data: '+total+'\n\n')
+      }
+      if(now>=peer.heartbeat){
+        peer.res.write(': heartbeat\n\n')
+        peer.heartbeat=now+25000
+      }
+    }
+  }
+  const timer=setInterval(tick,500).unref()
+  const server=http.createServer(async(req,res)=>{
+    const finish=status=>{res.writeHead(status);res.end()}
+    const json=value=>{
+      res.setHeader('Content-Type','application/json')
+      res.end(JSON.stringify(value))
+    }
+    res.setHeader('Cache-Control','private, no-store')
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('Referrer-Policy','no-referrer')
+    res.setHeader('Cross-Origin-Resource-Policy','same-origin')
+    res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+    const host=server.address().address+':'+server.address().port
+    if(req.headers.host!==host||req.headers.origin&&req.headers.origin!=='http://'+host||
+      req.headers['sec-fetch-site']==='cross-site'&&req.url.startsWith('/events'))return finish(403)
+    const [path,query]=req.url.split('?')
+    const get=req.method==='GET'
+    const file=path==='/'?'index.html':path.slice(1)
+    if(get&&routes.has(file)){
+      res.setHeader('Content-Type',mime[file.split('.').pop()])
+      const stream=fs.createReadStream(root+'public/'+file)
+      stream.on('error',()=>res.headersSent?res.destroy():finish(404))
+      return stream.pipe(res)
+    }
+    const now=clock()
+    const address=req.socket.remoteAddress
+    const cookie=req.headers.cookie?.match(cookiePattern)?.[1]
+    try{
+      if(get&&path==='/events'){
+        const params=new URLSearchParams(query)
+        const preview=Number(params.get('preview'))
+        if(params.size&&(!sample||!Number.isSafeInteger(preview)||preview<1))return finish(404)
+        const active=[...streams].filter(p=>p.address===address).length
+        if(active>=8)return finish(429)
+        let s=sessions.get(req.headers['last-event-id'])
+        if(!s||s.preview!==preview||s.cookie!==(preview?undefined:cookie)){
+          const limit=limits.get(address)
+          if(limit&&limit.until>now){
+            if(++limit.count>12)return finish(429)
+          }else limits.set(address,{count:1,until:now+60000})
+          const visitor=preview?{id:Math.min(3,preview)}:crowd.join(address,cookie)
+          s=!preview&&visitors.get(visitor.id)
+          if(!s){
+            const first=preview?data.models.find(m=>m.name===params.get('model')):undefined
+            const play=game(data,visitor.id,preview||crowd.fanSeed(visitor.id),
+              preview?undefined:crowd.progress(visitor.id),first)
+            s={play,preview,cookie:visitor.cookie,peers:new Map(),last:now,unsaved:0,credits:120,updated:now}
+            sessions.set(play.sid,s)
+            if(!preview)visitors.set(visitor.id,s)
+          }
+        }
+        if(!preview)res.setHeader('Set-Cookie',cookieName+'='+s.cookie+'; Path=/events; Max-Age=34560000; HttpOnly; SameSite=Lax')
+        advance(s,now)
+        const channel=randomUUID()
+        const peer={res,s,address,count:preview||crowd.total,heartbeat:now+25000,visible:false,blowing:false}
+        streams.add(peer)
+        s.peers.set(channel,peer)
+        res.on('close',()=>{
+          const now=clock()
+          advance(s,now)
+          streams.delete(peer)
+          s.peers.delete(channel)
+          checkpoint(s)
+          s.expires=now+120000
+        })
+        res.writeHead(200,{'Content-Type':'text/event-stream','Connection':'keep-alive'})
+        res.write('retry: 1800\nid: '+s.play.sid+'\n')
+        send(peer,'session',{...s.play.state(),channel,message:preview?'':crowd.message(s.play.id)})
+        res.write('data: '+peer.count+'\n\n')
+        tick()
+        return
+      }
+      const route=/^\/events\/([0-9a-f-]{36})\/(.+)$/.exec(path)
+      const s=route&&sessions.get(route[1])
+      if(!s||!s.preview&&(!cookie||cookie!==s.cookie)||query!==undefined)return finish(404)
+      const action=route[2]
+      if(req.method==='POST'&&(action==='message'||action==='nearby')){
+        const channel=req.headers['x-play']
+        const peer=s.peers.get(channel)
+        if(!peer||s.preview)return finish(403)
+        // Bound the body before buffering. Browser string uploads have a known length.
+        const size=Number(req.headers['content-length'])
+        if(!Number.isInteger(size)||size>(action==='message'?320:3000))return finish(413)
+        const chunks=[]
+        for await(const chunk of req)chunks.push(chunk)
+        if(!s.peers.has(channel))return finish(403)
+        let body
+        try{body=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))}
+        catch{return finish(400)}
+        if(action==='nearby'){
+          // A viewport spans at most ten rows and columns plus a one-seat border.
+          const ids=body.split(',').map(Number)
+          if(ids.length>144||ids.some(id=>!Number.isSafeInteger(id)||id<1))return finish(400)
+          if(clock()<peer.nextRead)return finish(429)
+          peer.nextRead=clock()+100
+          peer.nearby=new Set(ids)
+          send(peer,'nearby',crowd.messages(ids))
+        }else{
+          const text=messageText(body)
+          if(text===null)return finish(400)
+          if(clock()<s.nextEdit)return finish(429)
+          s.nextEdit=clock()+1000
+          const id=s.play.id
+          crowd.setMessage(id,text)
+          for(const listener of streams){
+            if(listener.s===s||listener.nearby?.has(id))send(listener,'speech',{id,text})
+          }
+        }
+        return finish(204)
+      }
+      if(req.method==='POST'&&(/^(start|stop|pause|resume|shown\/[0-9a-f-]{36})$/.test(action))){
+        const peer=s.peers.get(req.headers['x-play'])
+        if(!peer)return finish(403)
+        advance(s,now)
+        if(action==='pause'){
+          peer.visible=peer.blowing=false
+          checkpoint(s)
+        }else if(action==='resume'){
+          peer.visible=true
+          send(peer,'sync',s.play.state())
+        }else if(!peer.visible)return finish(409)
+        else if(action.startsWith('shown/')){
+          if(s.play.shown(action.slice(6))){
+            s.dirty=true
+            checkpoint(s)
+          }
+        }else peer.blowing=action==='start'&&!s.play.broken
+        return finish(204)
+      }
+      if(!get)return finish(405)
+      if(action==='help')return json(data.help)
+      const match=/^portrait\/([1-9]\d{0,15})(\/detail)?$/.exec(action)
+      let key
+      if(match){
+        const id=Number(match[1])
+        if(!Number.isSafeInteger(id)||id>(s.preview||crowd.total))return finish(404)
+        const face=s.preview?portraitFor(data.portraits,id):crowd.portrait(id)
+        key=match[2]?face.detail:face.src
+        if(face.flip)res.setHeader('X-Flip','1')
+        if(face.decoration)res.setHeader('X-Decoration','1')
+      }else if(action.startsWith('media/'))key=s.play.assets.get(action.slice(6))
+      if(!key)return finish(404)
+      // Allow a whole viewport to arrive at once, then pace further reads.
+      s.credits=Math.min(120,s.credits+Math.max(0,now-s.updated)/50)
+      s.updated=now
+      if(s.credits<1)return finish(429)
+      s.credits--
+      const bytes=await catalogue.read(key)
+      res.setHeader('Content-Type','image/webp')
+      res.end(bytes)
+    }catch{
+      if(res.headersSent)res.destroy()
+      else finish(503)
+    }
+  })
+  server.on('close',()=>{clearInterval(timer);crowd.close()})
+  return server
+}
+
+if(import.meta.main){
+  const args=process.argv.slice(2)
+  const bind=args[3]??'127.0.0.1'
+  const local=isIPv4(bind)&&/^(127\.0\.0\.1$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(bind)
+  if(!local||args[0]!=='--port'||args[1]!=='auto'||!(args.length===2||args.length===4&&args[2]==='--host')){
+    throw Error('Use npm run dev -- --port auto [--host PRIVATE_IPV4]')
+  }
+  const mode=process.env.CATALOGUE_MODE??'sample'
+  const sample=mode==='sample'
+  const server=createServer(await source(mode),root+(sample?'.local/sample':'.local'),{sample})
+  server.listen(0,bind,()=>console.log('http://'+bind+':'+server.address().port+'/'))
+}

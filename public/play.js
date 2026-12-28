@@ -1,0 +1,1068 @@
+import {world,edgeDrive} from './world.mjs'
+import {appliance,noise,clamp,magnify} from './layout.mjs'
+import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset} from './motion.mjs'
+import {pixelRatio,portraitCache} from './resolution.mjs'
+import {fanPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
+import {messageLimit,messageText,bubblePosition,chatter} from './speech.mjs'
+
+const $=s=>document.querySelector(s)
+const scene=$('main'),canvas=$('#stage'),ink=canvas.getContext('2d')
+const portrait=$('#portrait'),detail=portrait.getContext('2d')
+const quietMotion=matchMedia('(prefers-reduced-motion: reduce)')
+const artwork={}
+const pictures=['eye','hat','soot','hand']
+let base
+let W,H,heads=[],total=0,myId=0
+let held=false,speed=0,aim={x:0,y:0},gust=0,last=0,hover=0,tapped=0
+const sharedNumber=()=>Number(location.hash.match(/^#fan-(\d+)$/)?.[1])||0
+let focusId=sharedNumber()
+const params=new URLSearchParams(location.search)
+const requested=Number(params.get('preview'))
+const preview=Number.isSafeInteger(requested)&&requested>0?requested:0
+let pointingUntil=0,tracking=false
+// Follow the seams between overlapping paper letters in the 1500 by 352 title.
+const title=$('h1'),banner=$('.tag')
+const seams=[
+  [[0,0],[0,352]],
+  [[210,0],[216,36],[247,299],[236,308],[221,311],[230,352]],
+  [[404,0],[405,275],[398,292],[383,296],[389,352]],
+  [[520,0],[530,52],[573,154],[569,274],[563,285],[522,294],[523,352]],
+  [[750,0],[745,352]],
+  [[983,0],[919,284],[923,294],[952,298],[952,352]],
+  [[1098,0],[1102,82],[1115,237],[1112,301],[1104,352]],
+  [[1310,0],[1304,38],[1318,56],[1274,296],[1266,305],[1250,308],[1250,352]],
+  [[1500,0],[1500,352]]
+]
+const letters=seams.slice(1).map((right,i)=>{
+  const el=title.firstElementChild.cloneNode()
+  el.alt=''
+  el.className='letter-cut'
+  const center=(seams[i][0][0]+right[0][0])/3000
+  const points=[...seams[i],...right.slice().reverse()]
+  el.style.clipPath='polygon('+points.map(([x,y])=>x/15+'% '+y/3.52+'%').join(',')+')'
+  el.style.transformOrigin=center*100+'% 82%'
+  title.append(el)
+  return {el,center}
+})
+const widgets=[...document.querySelectorAll('.controls > *')].map(el=>({el,paper:el.firstElementChild}))
+function flutterControls(wind,now){
+  for(const [i,widget] of widgets.entries()){
+    const offset=widgetFlutter(wind,widget.box,i,now)
+    const style=widget.paper.style
+    if(offset){
+      style.translate=offset.x+'px '+offset.y+'px'
+      style.rotate=offset.turn+'deg'
+    }else if(style.translate){
+      style.translate=''
+      style.rotate=''
+    }
+  }
+}
+
+// Keep the paper and its collision box in the same pose without measuring every frame.
+const phrase={}
+function measurePhrase(){
+  phrase.halfW=banner.offsetWidth/2
+  phrase.halfH=banner.offsetHeight/2
+  phrase.x=banner.offsetLeft+phrase.halfW
+  phrase.restY=$('header').getBoundingClientRect().top+banner.offsetTop+phrase.halfH
+}
+function posePhrase(lift,sway){
+  const angle=-2.3+sway
+  phrase.cos=Math.cos(angle*Math.PI/180)
+  phrase.sin=Math.sin(angle*Math.PI/180)
+  phrase.y=phrase.restY-lift
+  banner.style.transform='translateY('+(-lift)+'px) rotate('+angle+'deg)'
+}
+let titleBox,fluttering=false
+function flutter(wind,now){
+  if(!wind||wind.dy>=-.26||quietMotion.matches){
+    if(fluttering){
+      title.classList.remove('flutter')
+      posePhrase(0,0)
+      fluttering=false
+    }
+    return
+  }
+  const {left,width,top,height}=titleBox
+  const t=Math.floor(now/70)*.07
+  const strength=x=>Math.min(1,windStrength(wind,x,top+height*.65,width*.065)*-wind.dy)
+  let peak=0
+  for(const [i,{el,center}] of letters.entries()){
+    const force=strength(left+width*center)
+    peak=Math.max(peak,force)
+    const lift=force*Math.min(top*.72,height*.15)*(.72+.28*Math.sin(t*17+i*4))
+    const turn=force*(Math.sin(t*15+i*2.7)*10+wind.dx*12)
+    el.style.transform='translateY('+(-lift)+'px) rotate('+turn+'deg)'
+  }
+  const sway=peak*(Math.sin(t*12)*3+wind.dx*6)
+  posePhrase(height*.08*peak,sway)
+  fluttering=peak>0
+  title.classList.toggle('flutter',fluttering)
+}
+
+let ctx,setFanSound,sound=false
+function soundLevel(){
+  setFanSound?.(fan.rotorModel,Boolean(sound&&speed&&!fan.broken&&!document.hidden))
+}
+$('.sound').onclick=()=>{
+  if(!ctx){
+    ctx=new AudioContext()
+    setFanSound=fanPlayer(ctx)
+  }
+  ctx.resume()
+  sound=!sound
+  $('.sound').setAttribute('aria-pressed',sound)
+  $('.sound').title=sound?'Mute sound':'Turn sound on'
+  soundLevel()
+}
+document.addEventListener('visibilitychange',soundLevel)
+
+const portraits=new Map()
+const large=portraitCache(async path=>{
+  const image=new Image()
+  image.src=base+path
+  await image.decode()
+  return image
+})
+let stageRatio=1,zoomRatio=1
+function sizeCanvas(){
+  const density=window.devicePixelRatio
+  stageRatio=pixelRatio(density,W,H)
+  zoomRatio=pixelRatio(density)
+  canvas.width=Math.ceil(W*stageRatio)
+  canvas.height=Math.ceil(H*stageRatio)
+  ink.setTransform(canvas.width/W,0,0,canvas.height/H,0,0)
+  ink.imageSmoothingQuality='high'
+}
+// Moving a window between screens need not change its CSS dimensions.
+function watchDensity(){
+  const query=matchMedia('(resolution: '+window.devicePixelRatio+'dppx)')
+  query.addEventListener('change',()=>{
+    if(W&&H)sizeCanvas()
+    watchDensity()
+  },{once:true})
+}
+watchDensity()
+async function loadPicture(name,retry=true){
+  const img=new Image()
+  img.src='/art/'+name+'.webp'
+  try{
+    await img.decode()
+  }catch{
+    if(retry)setTimeout(()=>loadPicture(name,false),1500)
+    else console.warn('Could not load '+img.src)
+    return
+  }
+  artwork[name]=img
+}
+
+const fan={el:$('.machine'),rotor:$('.rotor img'),angle:0,broken:0}
+function loadFanArt(image,art,fallback){
+  image.onerror=()=>{
+    if(image.srcset&&image.currentSrc.endsWith(art.detail)){
+      // Preserve the model if only its large file was unavailable.
+      image.removeAttribute('srcset')
+    }else{
+      image.onerror=null
+      fallback?.()
+    }
+  }
+  image.sizes=art.sizes
+  image.srcset=art.srcset
+  image.src=art.src
+}
+function fitRotor(model){
+  fan.rotorModel=model
+  fan.flow=airflowFor(model)
+  soundLevel()
+}
+function fitModel(model){
+  clearTimeout(fan.retry)
+  fan.model=model
+  fitRotor(model)
+  const prop=$('.prop')
+  prop.classList.toggle('tall',Boolean(model.tall))
+  prop.dataset.finish=model.finish
+  prop.style.setProperty('--motor-top',model.top)
+  prop.style.setProperty('--grille-width',model.grille)
+  prop.style.setProperty('--rotor-width',model.span*100+'%')
+  const retry=()=>{
+    if(fan.model!==model)return
+    clearTimeout(fan.retry)
+    fan.retry=setTimeout(()=>fitModel(model),3000)
+  }
+  loadFanArt(fan.rotor,model.rotor,retry)
+  loadFanArt(prop.firstElementChild,model,retry)
+  $('#hub').querySelectorAll('stop').forEach((stop,i)=>{
+    stop.setAttribute('stop-color',model.hub[i])
+  })
+}
+for(let angle=0;angle<360;angle+=15){
+  const spoke=$('#wire').cloneNode(true)
+  spoke.removeAttribute('id')
+  spoke.setAttribute('transform','rotate('+angle+')')
+  $('#spokes').append(spoke)
+}
+function positionFan(){
+  const top=fan.y-fan.d*fan.model.axis
+  Object.assign(fan.el.style,{top:top+'px',left:fan.x-fan.d/2+'px',width:fan.d+'px'})
+  fan.el.hidden=false
+}
+const drive=edgeDrive()
+const sky=$('.sky'),home=$('#home')
+let map,camera,byId=new Map(),travelled=false,skyX=0,skyY=0
+// Keep at most four base portraits in flight. Re-evaluate the current view
+// after each response so a fast pan never queues the entire route.
+let pending=0,movingUntil=0
+function fillPortraits(){
+  if(pending>=4)return
+  const wanted=id=>byId.has(id)&&!portraits.has(id)
+  for(const id of [focusId,myId])if(wanted(id))requestPortrait(id)
+  for(const visible of [true,false]){
+    for(const a of heads){
+      if(pending>=4)return
+      if(!wanted(a.id))continue
+      const onStage=a.homeX>=0&&a.homeX<=W&&a.homeY>=0&&a.homeY<=H
+      if(onStage===visible)requestPortrait(a.id)
+    }
+  }
+}
+async function requestPortrait(id){
+  if(pending>=4)return
+  pending++
+  const entry={controller:new AbortController()}
+  portraits.set(id,entry)
+  try{
+    const response=await fetch(base+'portrait/'+id,{signal:entry.controller.signal})
+    if(!response.ok)throw Error()
+    entry.flip=response.headers.has('X-Flip')
+    entry.decoration=response.headers.has('X-Decoration')
+    const image=await createImageBitmap(await response.blob())
+    if(portraits.get(id)===entry)entry.image=image
+    else image.close()
+  }catch{
+    if(!entry.controller.signal.aborted)setTimeout(()=>{
+      if(portraits.get(id)!==entry)return
+      portraits.delete(id)
+      fillPortraits()
+    },3000)
+  }finally{
+    delete entry.controller
+    pending--
+    fillPortraits()
+  }
+}
+function releasePortraits(next,spares=16){
+  for(const [id,entry] of portraits){
+    if(next.has(id))continue
+    if(entry.image&&portraits.size<=next.size+spares)continue
+    entry.controller?.abort()
+    entry.image?.close()
+    portraits.delete(id)
+  }
+}
+function refreshHeads(reset=false){
+  const next=new Map()
+  for(const {id,x,y,d} of map.visible(camera)){
+    let a=byId.get(id)
+    // Move the spring anchor and the physical head together. Discard old
+    // impulses when a seat wraps around or we jump to a distant neighbourhood.
+    if(!a||reset||Math.abs(x-a.homeX)>W/2||Math.abs(y-a.homeY)>H/2){
+      a={id,x,y,d,angle:0,spin:0,vx:0,vy:0,skew:noise(id+91)-.5}
+      if(reset&&!quietMotion.matches&&(id===myId||id===focusId))a.arrival=performance.now()
+    }else{
+      a.x+=x-a.homeX;a.y+=y-a.homeY
+    }
+    a.homeX=x;a.homeY=y;a.targetD=d
+    next.set(id,a)
+  }
+  byId=next
+  heads=[...next.values()]
+  listenNearby()
+  releasePortraits(next)
+  fillPortraits()
+}
+function returnTo(id){
+  if(!map)return
+  drive.reset()
+  hover=tapped=pointingUntil=0
+  tracking=false
+  travelled=id!==myId
+  camera=map.center(id)
+  skyX=skyY=0
+  sky.style.translate=''
+  refreshHeads(true)
+  if(id===focusId)pointingUntil=performance.now()+5100
+}
+function travel(dx,dy){
+  if(!map||(!dx&&!dy))return
+  travelled=true
+  movingUntil=performance.now()+140
+  tapped=hover=pointingUntil=0
+  map.pan(camera,dx,dy)
+  refreshHeads()
+  if(!quietMotion.matches){
+    skyX+=dx/W;skyY+=dy/H
+    sky.style.translate=-2*Math.sin(skyX)+'% '+(-1.3*Math.sin(skyY))+'%'
+  }
+}
+function layout(){
+  if(!total)return
+  const w=scene.clientWidth,h=scene.clientHeight
+  if(!w||!h)return
+  const resize=W!==w||H!==h
+  W=w;H=h
+  if(resize)sizeCanvas()
+  titleBox=title.getBoundingClientRect()
+  measurePhrase()
+  posePhrase(0,0)
+  for(const widget of widgets)widget.box=widget.el.getBoundingClientRect()
+  const blocks=[titleBox,$('.fan-tools').getBoundingClientRect(),$('nav').getBoundingClientRect()]
+  // During a resize the header can briefly exceed the whole stage.
+  // Reserve space for the motor so its clipping radius stays positive.
+  const bottom=Math.min(H*.8,$('header').getBoundingClientRect().bottom+7)
+  blocks[0]={left:blocks[0].left-4,right:blocks[0].right+4,top:0,bottom}
+  Object.assign(fan,appliance(W,H,bottom))
+  positionFan()
+  const previous=map
+  map=world(W,H,total,fan,blocks)
+  if(!previous||map.small!==previous.small||resize&&(!travelled||pointingUntil)){
+    returnTo(focusId&&focusId<=total?focusId:myId)
+  }else{
+    // Keep an anchored visitor framed as a growing crowd gains another row.
+    if(!travelled||pointingUntil)camera=map.center(pointingUntil?focusId:myId)
+    refreshHeads(resize)
+  }
+}
+function population(count){
+  if(count===total||!Number.isSafeInteger(count)||count<=0)return
+  total=count
+  const formatted=count.toLocaleString('en-US')+(count===1?' fan':' fans')
+  $('#count span').textContent=count>=100000&&innerWidth<1100?
+    count.toLocaleString('en-US',{notation:'compact'})+' fans':formatted
+  $('#count').setAttribute('aria-label',formatted)
+  $('#count').title=formatted
+  home.textContent='↩ Fan #'+myId
+  layout()
+}
+window.addEventListener('hashchange',()=>{
+  focusId=sharedNumber()
+  returnTo(focusId&&focusId<=total?focusId:myId)
+})
+new ResizeObserver(()=>{
+  measurePhrase()
+  if(!fluttering)posePhrase(0,0)
+}).observe(banner)
+const resizeObserver=new ResizeObserver(layout)
+resizeObserver.observe(scene)
+for(const group of document.querySelectorAll('.controls'))resizeObserver.observe(group)
+function badge(el,id){
+  const head=byId.get(id)
+  const a=head?.view??head
+  if(!a||head.room<.4||a.x<0||a.x>W||a.y<0||a.y>H){el.hidden=true;return}
+  el.hidden=false
+  const label='FAN #'+id
+  if(el.firstElementChild.textContent!==label)el.firstElementChild.textContent=label
+  const x=clamp(a.x,el.offsetWidth*.55,W-el.offsetWidth*.55)
+  const inset=el.offsetHeight/2+el.offsetWidth*.05+3
+  const y=clamp(a.y+a.d*.46,Math.max(22,inset),H-Math.max(18,inset))
+  el.style.left=x+'px';el.style.top=y+'px'
+}
+function pick(x,y){
+  let best=0,dist=Infinity
+  for(const h of heads){
+    const d=Math.hypot(x-h.x,y-h.y)
+    if(h.room>=.4&&d<h.d*.49&&d<dist){best=h.id;dist=d}
+  }
+  return best
+}
+function point(e){
+  tracking=e.pointerType!=='touch'
+  aim.x=e.clientX;aim.y=e.clientY
+  hover=pick(aim.x,aim.y)
+}
+const touches=new Map()
+const arrows=new Set()
+let pointer=null
+canvas.onpointerdown=e=>{
+  if(e.button!==0)return
+  canvas.setPointerCapture(e.pointerId)
+  if(e.pointerType==='touch')touches.set(e.pointerId,{x:e.clientX,y:e.clientY})
+  if(touches.size>1){
+    held=tracking=false
+    pointer=null
+    hover=tapped=0
+    drive.reset()
+    return
+  }
+  if(!e.isPrimary)return
+  pointer=e.pointerId
+  point(e);held=true
+  tapped=e.pointerType==='touch'?performance.now()+2400:0
+}
+canvas.onpointermove=e=>{
+  const finger=touches.get(e.pointerId)
+  if(finger&&touches.size>=2){
+    travel((finger.x-e.clientX)/touches.size,(finger.y-e.clientY)/touches.size)
+    finger.x=e.clientX;finger.y=e.clientY
+  }else if(pointer===e.pointerId||e.pointerType==='mouse'&&!held)point(e)
+}
+canvas.onpointerleave=()=>{tracking=false;if(!tapped)hover=0}
+function stop(){
+  held=false;pointer=null
+  touches.clear();arrows.clear()
+  drive.reset()
+}
+canvas.onpointerup=canvas.onlostpointercapture=canvas.onpointercancel=e=>{
+  touches.delete(e.pointerId)
+  if(pointer===e.pointerId){
+    held=false;pointer=null
+    if(e.type==='pointercancel')drive.reset()
+  }
+}
+canvas.addEventListener('wheel',e=>{
+  if(e.ctrlKey||e.metaKey)return
+  e.preventDefault()
+  const scale=e.deltaMode===1?16:e.deltaMode===2?H:1
+  drive.reset()
+  travel((e.deltaX||(e.shiftKey?e.deltaY:0))*scale,e.shiftKey?0:e.deltaY*scale)
+},{passive:false})
+function goHome(){
+  stop()
+  focusId=0
+  if(sharedNumber())history.replaceState(null,'',location.pathname+location.search)
+  returnTo(myId)
+}
+home.onclick=$('#you').onclick=goHome
+window.addEventListener('blur',stop)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
+window.addEventListener('keydown',e=>{
+  if(!visible()||e.altKey||e.ctrlKey||e.metaKey||!map)return
+  if(e.code==='Home'){e.preventDefault();goHome();return}
+  if(e.code.startsWith('Arrow')){
+    e.preventDefault()
+    if(!e.repeat){
+      arrows.add(e.code)
+      const nudge=Math.min(W,H)*.09
+      travel(nudge*((e.code==='ArrowRight')-(e.code==='ArrowLeft')),
+        nudge*((e.code==='ArrowDown')-(e.code==='ArrowUp')))
+    }
+    return
+  }
+  if(e.code==='Space'&&!e.target.closest('button')){
+    e.preventDefault()
+    if(!e.repeat){
+      if(travelled)goHome()
+      const a=byId.get(myId)
+      if(a){aim={x:a.x,y:a.y};held=true}
+    }
+  }
+})
+window.addEventListener('keyup',e=>{
+  arrows.delete(e.code)
+  if(e.code==='Space')stop()
+})
+function advanceCamera(dt,blowing){
+  const {dx,dy}=drive.step(blowing&&pointer!==null?aim:null,W,H,dt,quietMotion.matches)
+  const distance=dt*Math.min(W,H)*.8
+  travel(dx+distance*(arrows.has('ArrowRight')-arrows.has('ArrowLeft')),
+    dy+distance*(arrows.has('ArrowDown')-arrows.has('ArrowUp')))
+}
+function writeLines(selector,lines){
+  $(selector).replaceChildren(...lines.map(text=>{
+    const p=document.createElement('p')
+    p.textContent=text
+    return p
+  }))
+}
+function notice(text){
+  const el=$('#receipt')
+  el.textContent=text
+  el.hidden=false
+}
+$('.help').onclick=async()=>{
+  stop()
+  if(!base)return
+  try{
+    const response=await fetch(base+'help')
+    if(!response.ok)throw Error()
+    const help=await response.json()
+    $('#help .office').textContent=help.office
+    $('#formTitle').textContent=help.title
+    $('.reference span').textContent=help.reference
+    $('.reference span:last-child').textContent=help.label
+    $('.fig').textContent=help.figure
+    writeLines('#help .body',['Blow at an edge to travel. You can also scroll or drag with two fingers. Select your yellow number to return.',
+      'Use the speech bubble beside the count to give your fan a short message. Hover or tap a face to read theirs.',...help.lines])
+    $('#help .stamp').textContent=help.stamp
+    $('#help .dismiss').textContent=help.dismiss
+    dialog.showModal()
+    visibility()
+  }catch{notice('Could not load help. Try again.')}
+}
+$('#help .dismiss').onclick=$('#help .close').onclick=()=>dialog.close()
+let receiptTimer
+$('.share').onclick=async()=>{
+  if(!myId)return
+  const link=location.origin+'/'+(preview?'?preview='+preview:'')+'#fan-'+myId
+  if(navigator.share){
+    try{await navigator.share({title:'Only Fans',url:link});return}
+    catch(err){if(err.name==='AbortError')return}
+  }
+  try{
+    await navigator.clipboard.writeText(link)
+    const notice=$('#receipt')
+    notice.hidden=false;notice.textContent='Fan link copied!'
+    clearTimeout(receiptTimer);receiptTimer=setTimeout(()=>notice.hidden=true,2300)
+  }catch{window.prompt('Copy your fan link',link)}
+}
+function cutout(img,x,y,w,a=0,pen=ink){
+  if(!img)return
+  const h=w*img.height/img.width
+  pen.save()
+  pen.translate(x,y);pen.rotate(a)
+  pen.drawImage(img,-w/2,-h/2,w,h)
+  pen.restore()
+}
+// Pin a numbered, pleated paper rosette to later editions of the cast.
+// The seal is part of the portrait, including in the magnified view.
+const ribbons=['#ac2e1a','#1a5862','#925116','#6c3251','#284577','#456135']
+function rosette(pen,id,x,y,d){
+  pen.save()
+  pen.translate(x+d*.29,y+d*.27)
+  pen.scale(d*.124,d*.124)
+  pen.fillStyle=ribbons[id%ribbons.length]
+  pen.strokeStyle='#352216';pen.lineWidth=.065
+  pen.beginPath()
+  pen.moveTo(-.52,.25);pen.lineTo(-.8,1.58);pen.lineTo(-.35,1.31)
+  pen.lineTo(-.06,1.61);pen.lineTo(.12,.34);pen.closePath()
+  pen.moveTo(.45,.2);pen.lineTo(1,1.39);pen.lineTo(.56,1.21)
+  pen.lineTo(.36,1.57);pen.lineTo(-.18,.25);pen.closePath()
+  pen.fill();pen.stroke()
+  pen.beginPath()
+  const folds=12+id%6
+  for(let i=0;i<folds*2;i++){
+    const angle=Math.PI*i/folds,r=i%2?.84:1
+    pen.lineTo(r*Math.cos(angle),r*Math.sin(angle))
+  }
+  pen.closePath();pen.fill();pen.stroke()
+  pen.fillStyle='#ffedb9'
+  pen.beginPath();pen.arc(0,0,.73,0,Math.PI*2);pen.fill();pen.stroke()
+  pen.fillStyle='#312017';pen.font='bold 0.62px Georgia'
+  pen.textAlign='center';pen.textBaseline='middle'
+  pen.fillText(String(id),0,.05,1.28)
+  pen.restore()
+}
+// Tuck cutouts behind the fixed paper and motor as the camera passes.
+// Use the physical position for hit testing even while a portrait is enlarged.
+function clearance(a){
+  const dx=Math.abs(a.x-fan.x),dy=a.y-fan.y
+  let gap=Math.min(Math.hypot(dx,dy)-fan.d*.49,
+    Math.max(dx-fan.d*.27,-dy,dy-fan.d*.85),
+    Math.max(titleBox.left-a.x,a.x-titleBox.right,a.y-titleBox.bottom))
+  for(const {box} of widgets){
+    gap=Math.min(gap,Math.max(box.left-a.x,a.x-box.right,box.top-a.y,a.y-box.bottom))
+  }
+  return clamp((gap/a.d+.09)*2.1,0,1)
+}
+function drawHead(h,now,pen=ink){
+  const {x,y,d}=h.view??h
+  if(x<-d*.6||y<-d*.6||x>W+d*.6||y>H+d*.6)return
+  if(pen===ink&&!h.room)return
+  const pixels=Math.ceil(d*(pen===detail?zoomRatio:stageRatio*h.room))
+  const face=portraits.get(h.id)
+  const sprite=now<movingUntil&&pen===ink?face?.image:large.pick(h.id,face?.image,pixels,now)
+  if(!sprite){
+    pen.save()
+    pen.fillStyle='#ffefca'
+    pen.beginPath();pen.arc(x,y,d*.32,0,Math.PI*2);pen.fill()
+    pen.font='bold '+Math.max(8,d*.16)+'px Georgia'
+    pen.textAlign='center';pen.textBaseline='middle'
+    pen.fillStyle='#342719';pen.fillText('#'+h.id,x,y)
+    pen.restore()
+    return
+  }
+  const arrival=clamp((now-(h.arrival??-2000))/680,0,1)
+  const scale=(pen===detail?1:h.room)*(arrival<1?1-Math.pow(1-arrival,3)*Math.cos(arrival*9):1)
+  if(!scale)return
+  const side=h.homeX<W*.5?1:-1
+  const wave=quietMotion.matches?0:Math.sin(Math.floor(now/85)*.12+h.id*3.1)
+  const turn=h.skew*.41+wave*.054+(quietMotion.matches?0:h.angle)
+  pen.save()
+  pen.translate(x,y)
+  pen.rotate(turn);pen.scale(side*scale,scale)
+  const ratio=Math.min(d/sprite.width,d/sprite.height)
+  const w=sprite.width*ratio,b=sprite.height*ratio
+  if(face.flip)pen.scale(-1,1)
+  pen.drawImage(sprite,-w/2,-b/2,w,b)
+  pen.restore()
+  if(face.decoration&&scale>0){
+    rosette(pen,h.id,x,y,d*scale)
+  }
+}
+// Lift the selected face above the grille without moving the wind or crowd.
+function showPortrait(a,now){
+  portrait.hidden=!a
+  if(!a)return
+  const {x,y,d}=a.view??a
+  const size=Math.ceil(Math.max(320,d)*1.6)
+  const pixels=Math.ceil(size*zoomRatio)
+  const ratio=pixels/size
+  if(portrait.width!==pixels){
+    portrait.width=portrait.height=pixels
+    detail.imageSmoothingQuality='high'
+  }
+  if(portrait.style.width!==size+'px')portrait.style.width=size+'px'
+  portrait.style.left=x-size/2+'px'
+  portrait.style.top=y-size/2+'px'
+  detail.setTransform(ratio,0,0,ratio,0,0)
+  detail.clearRect(0,0,size,size)
+  detail.translate(size/2-x,size/2-y)
+  drawHead(a,now,detail)
+}
+
+// Short engraved curls, broad paper streamers and contraband millinery.
+function draught(wind,t){
+  const s=Math.min(W,H)
+  const length=Math.hypot(W,H)
+  const time=quietMotion.matches?0:Math.floor(t*13)/13*wind.fan.flow.travel
+  ink.save()
+  ink.translate(wind.x,wind.y);ink.rotate(Math.atan2(wind.dy,wind.dx))
+  ink.globalAlpha=Math.min(1,wind.gust*1.35)
+  ink.lineCap='round'
+  const curls=Math.round(7+wind.spread*17)
+  for(let i=0;i<curls;i++){
+    const u=(time*(.54+.31*noise(i))+noise(i+31))%1
+    const x=u*length,sign=i%2?1:-1
+    const lane=sign*(.08+noise(i+3)*.78)+Math.sin(time*8+i*12)*.07
+    const y=windOffset(wind,x)+lane*windRadius(wind,x)
+    const r=(.016+noise(i+83)*.035)*s*(.65+wind.spread)
+    if(x<wind.fan.d*.26)continue
+    ink.save()
+    ink.translate(x,y);ink.rotate(wind.bend+lane*wind.spread);ink.scale(1,sign)
+    for(let k=0;k<3;k++){
+      ink.beginPath()
+      ink.moveTo(-r*5,k*3)
+      ink.bezierCurveTo(-3*r,-.6*r+k*3,-1.7*r,1.4*r+k*3,0,r+k*3)
+      for(let j=0;j<=42;j++){
+        const a=Math.PI/2-j*.23,rad=r*(1-j/46)+k*3
+        ink.lineTo(Math.cos(a)*rad,Math.sin(a)*rad)
+      }
+      ink.strokeStyle=k===0?'#523d2d':'#fff4d2';ink.lineWidth=k===0?5:1.55
+      ink.stroke()
+      if(k===0){ink.strokeStyle='#ffefc7';ink.lineWidth=3.2;ink.stroke()}
+    }
+    ink.restore()
+  }
+  for(let i=0;i<9;i++){
+    const progress=(time*.72+i*.37)%1,x=length*progress
+    const y=windOffset(wind,x)+(noise(i+62)-.5)*1.6*windRadius(wind,x)
+    ink.save();ink.translate(x,y);ink.rotate(time*5+i)
+    const w=s*(.01+.017*noise(i+21))
+    ink.fillStyle=['#a82d12','#ffe7a7','#382820'][i%3]
+    ink.fillRect(-w/2,-w*.22,w,w*.44);ink.restore()
+  }
+  const pos=(time*.64)%1
+  const x=length*pos
+  const y=windOffset(wind,x)+Math.sin(pos*12)*windRadius(wind,x)*.55
+  cutout(Math.floor(time*.64)%2?artwork.eye:artwork.hat,x,y,s*.115,pos*7)
+  ink.restore()
+}
+function smoke(m,t){
+  const time=quietMotion.matches?1:Math.floor(t*12)/12
+  for(let i=0;i<7;i++){
+    const u=(time*.54+i/7)%1,side=i%2?1:-1
+    ink.save()
+    ink.globalAlpha=Math.min(1,(1-u)*3)
+    cutout(artwork.soot,m.x+side*m.d*u*.62,m.y-m.d*(.35+u*.85),m.d*(.11+.54*u),side*u*1.8)
+    ink.restore()
+  }
+}
+const letter=$('.letter'),guest=$('#guest'),dialog=$('#help'),editor=$('#editor')
+const visible=()=>!document.hidden&&!dialog.open&&!editor.open
+let channel,queue=Promise.resolve(),repairTimer,guestTimer,asideTimer,folded,retrySync,view=0
+// Serialize visibility, display receipts and motor transitions for this tab.
+function command(action){
+  const current=channel
+  if(!current)return
+  queue=queue.then(async()=>{
+    if(channel!==current)return
+    const response=await fetch(base+action,{
+      method:'POST',headers:{'X-Play':current},keepalive:true,signal:AbortSignal.timeout(5000)
+    })
+    if(!response.ok)throw Error()
+  }).catch(()=>{
+    if(channel===current){
+      stop()
+      notice('Lost contact with the machine. Reconnecting…')
+      // A missed display receipt must not stall a banner or repair forever.
+      clearTimeout(retrySync)
+      retrySync=setTimeout(()=>{
+        if(channel===current)visibility()
+      },1500)
+    }
+  })
+}
+function shown(ticket){
+  // Allow a visible frame to paint before acknowledging the delivery.
+  const current=channel,frame=view
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    if(visible()&&current===channel&&frame===view)command('shown/'+ticket)
+  }))
+}
+function showPhrase({phrase,bannerId}){
+  if(!visible())return
+  banner.textContent=phrase
+  shown(bannerId)
+}
+function clearRepair(){
+  clearTimeout(repairTimer)
+  clearTimeout(guestTimer)
+  clearTimeout(asideTimer)
+  $('#guest img').onload=$('#guest img').onerror=null
+  letter.hidden=guest.hidden=true
+  fan.broken=0
+  fan.ticket=undefined
+  fan.el.style.filter=''
+}
+function showGuest(event,ticket){
+  const image=$('#guest img'),caption=$('#guest div')
+  const duration=event.aside?event.duration*1.6:event.duration
+  guest.classList.toggle('left',event.left)
+  guest.classList.toggle('glance',Boolean(event.aside))
+  guest.style.setProperty('--duration',duration+'ms')
+  caption.textContent=event.caption
+  image.alt=event.alt
+  image.dataset.motion=event.motion??'lecture'
+  image.onload=()=>{
+    if(!visible()||fan.ticket!==ticket)return
+    image.onload=null
+    guest.hidden=false
+    if(event.aside){
+      // Preload the quieter pose without interrupting the opening line.
+      const next=event.asidePose&&new Image()
+      if(next){
+        next.alt=event.asidePose.alt
+        next.dataset.motion=event.asidePose.motion
+        loadFanArt(next,event.asidePose.image)
+      }
+      // Wait for the punchline before acknowledging a two-part visit.
+      asideTimer=setTimeout(()=>{
+        guest.classList.remove('glance')
+        if(next?.naturalWidth)image.replaceWith(next)
+        caption.textContent=event.aside
+        shown(event.ticket)
+      },event.duration)
+    }else shown(event.ticket)
+    guestTimer=setTimeout(()=>guest.hidden=true,duration)
+  }
+  function load(){
+    loadFanArt(image,event.image,()=>{
+      if(visible()&&fan.ticket===ticket)guestTimer=setTimeout(load,1500)
+    })
+  }
+  load()
+}
+$('.fold').onclick=()=>{folded=fan.ticket;letter.hidden=true}
+function showRepair({ticket,model,note,event,wait,delay}){
+  clearRepair()
+  fan.ticket=ticket
+  fan.broken=performance.now()+wait
+  stop()
+  speed=gust=0
+  soundLevel()
+  fan.el.style.filter='grayscale(.74)'
+  loadFanArt(new Image(),model)
+  loadFanArt(new Image(),model.rotor)
+  $('.letterhead').textContent=note.heading
+  writeLines('.letter .body',note.lines)
+  $('.letter .stamp').textContent=note.stamp
+  $('.due').textContent=note.due
+  repairTimer=setTimeout(()=>{
+    if(!visible()||fan.ticket!==ticket)return
+    letter.hidden=folded===ticket
+    shown(ticket)
+    if(event)showGuest(event,ticket)
+  },delay)
+}
+function visibility(){
+  view++
+  clearTimeout(retrySync)
+  if(!visible()){
+    stop()
+    speed=gust=0
+    soundLevel()
+    clearRepair()
+    command('pause')
+  }else command('resume')
+}
+document.addEventListener('visibilitychange',visibility)
+dialog.addEventListener('close',visibility)
+editor.addEventListener('close',visibility)
+
+const messages=new Map(),idleSpeaker=chatter()
+const bubble=$('#bubble'),input=$('#message'),save=$('#editor .dismiss'),remove=$('.remove')
+const feedback=$('#editor [role=alert]')
+let listening='',listenTimer,listenPending=false,echoUntil=0
+// Subscribe once the visible seats settle, never once per frame or per face.
+function listenNearby(){
+  if(preview||listenPending)return
+  clearTimeout(listenTimer)
+  listenTimer=setTimeout(async()=>{
+    const ids=[...byId.keys()].join(',')
+    if(!ids||ids===listening)return
+    const current=channel
+    listenPending=true
+    try{
+      const response=await fetch(base+'nearby',{
+        method:'POST',headers:{'X-Play':current},body:ids,signal:AbortSignal.timeout(5000)
+      })
+      if(response.ok&&current===channel)listening=ids
+    }catch{/* Retry the current neighbourhood after a connection loss. */}
+    finally{
+      listenPending=false
+      if(current!==channel||ids!==[...byId.keys()].join(','))listenNearby()
+      else if(listening!==ids)listenTimer=setTimeout(listenNearby,2000)
+    }
+  },160)
+}
+function showSpeech(indicated,now){
+  const busy=held||!visible()||now<movingUntil||!letter.hidden||!guest.hidden
+  const direct=indicated||(now<echoUntil?myId:0)
+  const random=idleSpeaker(now,heads,messages,W,H,busy||direct||quietMotion.matches)
+  const id=direct||random,a=byId.get(id),text=messages.get(id)
+  const face=a?.view??a
+  if(busy||!text||!face||a.room<.4||face.x<0||face.x>W||face.y<0||face.y>H){
+    bubble.hidden=true
+    return
+  }
+  if(bubble.firstElementChild.textContent!==text)bubble.firstElementChild.textContent=text
+  bubble.hidden=false
+  const {left,top,below,tail}=bubblePosition(face,W,H,bubble.offsetWidth,bubble.offsetHeight,widgets[0].box.bottom)
+  bubble.classList.toggle('below',below)
+  bubble.style.setProperty('--tail',tail+'px')
+  bubble.style.left=left+'px'
+  bubble.style.top=top+'px'
+}
+function countMessage(){
+  const length=[...input.value.normalize('NFC').trim()].length
+  const text=messageText(input.value)
+  $('#length').textContent=length+'/'+messageLimit
+  feedback.textContent=length>messageLimit?'Too long':text===null?'Use plain text on one line.':''
+  save.disabled=!text||text===messages.get(myId)
+}
+input.oninput=countMessage
+input.onkeydown=e=>{
+  if(e.key==='Enter'&&!e.isComposing){
+    e.preventDefault()
+    if(!save.disabled)input.form.requestSubmit()
+  }
+}
+$('.speak').onclick=()=>{
+  stop()
+  $('#editor .office').textContent='Fan #'+myId
+  if(preview)$('#audience').textContent='Only you can see this preview. It resets on reload.'
+  input.value=messages.get(myId)||''
+  remove.hidden=!input.value
+  countMessage()
+  editor.showModal()
+  visibility()
+}
+$('#editor .close').onclick=()=>editor.close()
+editor.oncancel=e=>{if(input.disabled)e.preventDefault()}
+async function saveMessage(text){
+  if(text===null||input.disabled)return
+  const current=channel
+  for(const control of input.form.elements)control.disabled=true
+  try{
+    if(!preview){
+      const response=await fetch(base+'message',{
+        method:'POST',headers:{'X-Play':current},body:text,signal:AbortSignal.timeout(5000)
+      })
+      if(response.status===429){feedback.textContent='Wait a second and try again.';return}
+      if(!response.ok||current!==channel)throw Error()
+    }
+    if(preview)messages.set(myId,text)
+    editor.close()
+    if(text){
+      goHome()
+      echoUntil=performance.now()+3600
+    }
+  }catch{feedback.textContent='Could not save. Try again.'}
+  finally{
+    for(const control of input.form.elements)control.disabled=false
+    save.disabled=!messageText(input.value)
+  }
+}
+$('#editor form').onsubmit=e=>{
+  e.preventDefault()
+  if(!save.disabled)saveMessage(messageText(input.value))
+}
+remove.onclick=()=>saveMessage('')
+
+function replaceFan(model){
+  stop()
+  clearRepair()
+  fitModel(model)
+  positionFan()
+  if(!quietMotion.matches)fan.el.animate([{translate:'0 -100vh',rotate:'11deg'},{translate:'0 0',rotate:'0deg'}],{duration:480,easing:'steps(8)'})
+}
+let heading=0
+function animate(now){
+  const elapsed=Math.max(0,(now-last)/1000)
+  const dt=Math.min(.066,elapsed)
+  last=now
+  if(!heads.length){requestAnimationFrame(animate);return}
+  ink.clearRect(0,0,W,H)
+  if(fan.broken){
+    const eta='00:'+String(Math.max(0,Math.ceil((fan.broken-now)/1000))).padStart(2,'0')
+    if($('#eta').textContent!==eta)$('#eta').textContent=eta
+    smoke(fan,now/1000)
+  }
+  const blowing=held&&!fan.broken&&visible()
+  if(speed!==Number(blowing)){speed=Number(blowing);soundLevel();command(blowing?'start':'stop')}
+  gust+=(speed-gust)*(1-Math.exp(-dt*(speed?fan.flow.attack:fan.flow.release)))
+  if(blowing){
+    const x=aim.x-fan.x,y=aim.y-fan.y
+    if(Math.hypot(x,y)>12)heading=Math.atan2(y,x)
+    else heading=now*.0026
+  }
+  advanceCamera(dt,blowing&&!fan.broken)
+  const swept=dt*(blowing?runningDegreesPerSecond:92)
+  if(!fan.broken&&!quietMotion.matches){
+    fan.angle+=swept
+    fan.rotor.style.transform='rotate('+fan.angle+'deg)'
+  }
+  const wind=!fan.broken&&gust>.03?fanWind(fan,heading,gust,swept,quietMotion.matches):null
+  flutter(wind,now)
+  flutterControls(quietMotion.matches?null:wind,now)
+  if(wind)draught(wind,now/1000)
+  if(heads.length<=2&&!wind){
+    const space=W>H?Math.min(W*.185,H*.265):W*.31
+    cutout(artwork.eye,W*.826,H*(total===1?.44:.235),space*.78,quietMotion.matches?0:Math.sin(now*.0018)*.16)
+    cutout(artwork.hat,W*.79,H*.756,space*.48,-.4)
+  }
+  for(const a of heads)a.d+=(a.targetD-a.d)*Math.min(1,dt*9)
+  if(!quietMotion.matches||wind){
+    const steps=Math.ceil(dt*90)
+    for(let i=0;i<steps;i++)move(heads,W,H,wind,dt/steps,now/1000,phrase)
+  }else for(const a of heads){
+    a.x=a.homeX;a.y=a.homeY
+    pushFromPhrase(a,phrase,false)
+  }
+  for(const a of heads)a.room=clearance(a)
+  if(tapped&&now>tapped){tapped=0;hover=0}
+  if(tracking&&!held&&now>=movingUntil)hover=pick(aim.x,aim.y)
+  const selected=held?0:hover
+  // The cutouts pass behind the appliance. Keep the grille transparent
+  // to the sky without making faces on either side look translucent.
+  ink.save()
+  ink.beginPath()
+  ink.rect(0,0,W,H)
+  ink.moveTo(fan.x+fan.d*.486,fan.y)
+  ink.arc(fan.x,fan.y,fan.d*.486,0,Math.PI*2)
+  ink.clip('evenodd')
+  const ease=quietMotion.matches?1:1-Math.exp(-dt*20)
+  for(const a of heads){
+    const target=Number(a.id===selected)
+    if(target||a.zoom){
+      a.zoom=(a.zoom||0)*(1-ease)+target*ease
+      if(Math.abs(target-a.zoom)<.005)a.zoom=target
+    }
+    a.view=a.zoom?magnify(a,W,H,a.zoom):null
+    if(a.id!==myId&&a.id!==selected)drawHead(a,now)
+  }
+  const mine=byId.get(myId)
+  if(mine&&selected!==myId)drawHead(mine,now)
+  ink.restore()
+  showPortrait(byId.get(selected),now)
+  large.trim(now)
+  const focus=byId.get(focusId)
+  if(focus&&now<pointingUntil&&!held){
+    const a=focus.view??focus
+    const width=clamp(a.d*.72,48,W*.18)
+    const nudge=quietMotion.matches?0:Math.sin(Math.floor(now/85)*.65)*width*.08
+    ink.save()
+    ink.translate(a.x,a.y)
+    if(a.x<W/2)ink.scale(-1,1)
+    cutout(artwork.hand,-a.d*.41-width*.5+nudge,width*.12,width,.17)
+    ink.restore()
+  }
+  badge($('#you'),myId)
+  home.hidden=!travelled||!$('#you').hidden
+  const indicated=selected||(now<pointingUntil&&!held?focusId:0)
+  badge($('#other'),indicated!==myId?indicated:0)
+  showSpeech(indicated,now)
+  requestAnimationFrame(animate)
+}
+function start(){
+  for(const name of pictures)loadPicture(name)
+  const query=new URLSearchParams()
+  if(preview){
+    query.set('preview',preview)
+    if(params.has('model'))query.set('model',params.get('model'))
+  }
+  const stream=new EventSource('/events'+(preview?'?'+query:''))
+  stream.onerror=()=>notice(stream.readyState===EventSource.CLOSED?'Unable to join. Refresh the page.':'Reconnecting to the crowd…')
+  stream.addEventListener('session',event=>{
+    const state=JSON.parse(event.data)
+    $('#receipt').hidden=true
+    if(editor.open&&state.id!==myId)editor.close()
+    channel=state.channel
+    $('.speak').disabled=false
+    if(!preview){
+      messages.clear()
+      messages.set(state.id,state.message)
+      listening=''
+      listenNearby()
+    }
+    const path='/events/'+state.sid+'/'
+    if(base!==path){
+      base=path
+      myId=state.id
+      total=0
+      map=null
+      byId.clear()
+      releasePortraits(byId,0)
+      clearRepair()
+      fitModel(state.model)
+    }
+    visibility()
+  })
+  stream.addEventListener('nearby',event=>{
+    const own=messages.get(myId)
+    messages.clear()
+    messages.set(myId,own)
+    for(const {id,text} of JSON.parse(event.data))messages.set(id,text)
+  })
+  stream.addEventListener('speech',event=>{
+    const {id,text}=JSON.parse(event.data)
+    messages.set(id,text)
+  })
+  stream.addEventListener('sync',event=>{
+    if(!visible())return
+    const state=JSON.parse(event.data)
+    $('#receipt').hidden=true
+    showPhrase(state)
+    if(fan.model.src!==state.model.src){
+      fitModel(state.model)
+      if(map)positionFan()
+    }
+    if(state.repair)showRepair(state.repair)
+    else{
+      clearRepair()
+      if(speed)command('start')
+    }
+  })
+  stream.addEventListener('repair',event=>{
+    if(visible())showRepair(JSON.parse(event.data))
+  })
+  stream.addEventListener('ready',event=>{
+    if(visible())replaceFan(JSON.parse(event.data))
+  })
+  stream.addEventListener('phrase',event=>showPhrase(JSON.parse(event.data)))
+  stream.onmessage=event=>population(Number(event.data))
+  requestAnimationFrame(animate)
+}
+start()

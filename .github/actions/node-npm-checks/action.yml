@@ -1,0 +1,10 @@
+name: Repository checks
+description: Run tests
+runs:
+  using: composite
+  steps:
+    - name: Test with the sample catalogue
+      shell: bash
+      env:
+        CATALOGUE_MODE: sample
+      run: npm test
