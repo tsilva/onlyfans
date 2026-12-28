@@ -966,6 +966,12 @@ function placeBubble(face){
   bubble.style.left=left+'px'
   bubble.style.top=(top+offset)+'px'
 }
+let feedbackTimer
+function showFeedback(status=''){
+  clearTimeout(feedbackTimer)
+  feedback.textContent=status||(preview?'Preview only':'')
+  if(status==='Saved'||status==='Removed')feedbackTimer=setTimeout(()=>showFeedback(),1600)
+}
 function messageWriter(id){
   return autosave(async text=>{
     if(preview)return 204
@@ -979,7 +985,7 @@ function messageWriter(id){
       if(writer.draft!==text)return
       if(editor.hidden&&text)echoUntil=performance.now()+3600
     }
-    if(!editor.hidden)feedback.textContent=preview?'Preview only':status
+    if(!editor.hidden)showFeedback(preview?'Preview only':status)
     else if(status==='Not saved')notice('Message not saved. Reopen the bubble to retry.')
   })
 }
@@ -987,8 +993,7 @@ function updateDraft(composing=false){
   const length=[...input.value.normalize('NFC').trim()].length
   const text=messageText(input.value)
   $('#length').textContent=length+'/'+messageLimit
-  feedback.textContent=length>messageLimit?'Too long':text===null?'One line only':
-    preview?'Preview only':'Public · Autosaves'
+  showFeedback(length>messageLimit?'Too long':text===null?'One line only':'')
   writer.edit(composing?null:text)
 }
 input.oninput=e=>updateDraft(e.isComposing)
@@ -1018,7 +1023,7 @@ function editMessage(){
   writer??=messageWriter(myId)
   input.value=writer.draft??messages.get(myId)??''
   $('#length').textContent=[...input.value].length+'/'+messageLimit
-  feedback.textContent=preview?'Preview only':'Public · Autosaves'
+  showFeedback()
   $('#you').setAttribute('aria-expanded','true')
   bubble.firstElementChild.hidden=true
   bubble.classList.add('editing')
