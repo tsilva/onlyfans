@@ -24,7 +24,7 @@ jobs:
       github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
       (github.event_name == 'schedule' ||
        (github.event_name == 'workflow_dispatch' && github.actor_id == '26742' && github.triggering_actor == 'tsilva'))
-    uses: tsilva/.github/.github/workflows/cache-contract.yml@6961c3c2c9d5b780b4c51f45f5dbee548060819a
+    uses: tsilva/.github/.github/workflows/cache-contract.yml@cbc84570984d3ba3920cc2432f95222eba693910
     with:
       audit: ${{ github.event_name == 'schedule' || inputs.cache_audit }}
 
@@ -36,14 +36,14 @@ jobs:
       github.triggering_actor == 'tsilva' && github.run_attempt == '1'
     permissions:
       contents: read
-    uses: tsilva/.github/.github/workflows/secret-scanning.yml@6961c3c2c9d5b780b4c51f45f5dbee548060819a
+    uses: tsilva/.github/.github/workflows/secret-scanning.yml@cbc84570984d3ba3920cc2432f95222eba693910
     with:
       current_files: true
 
   sync:
     needs: scan
     if: needs.scan.outputs.verified == 'true'
-    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@6961c3c2c9d5b780b4c51f45f5dbee548060819a
+    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@cbc84570984d3ba3920cc2432f95222eba693910
     with:
       operation: sync
 
