@@ -69,7 +69,10 @@
     <div class="feedback"><span id="save-state" role="status"></span><span id="length"></span></div>
   </div>
 </div>
-<aside id="guest" hidden><div></div><img alt=""></aside>
+<aside id="guest" hidden>
+  <div id="guest-tip" role="tooltip" aria-live="polite"></div>
+  <button type="button" aria-describedby="guest-tip"><img alt=""></button>
+</aside>
 <div class="paper"></div>
 <div class="machine" hidden aria-hidden="true">
 <div class="prop">
@@ -96,18 +99,33 @@
   <div class="letterhead"></div>
   <div class="body"></div>
   <footer>
-    <span class="stamp"></span>
-    <div class="delivery" aria-hidden="true">
-      <i></i><i></i><i></i><i></i><i></i>
-      <svg class="truck" viewBox="-18 4 36 29" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
-        <path fill="#ad311b" d="M-17 7H3V12H10L14 19L17 20V26H-17Z"/>
-        <path fill="none" d="M3 12V24H-17"/>
-        <path fill="#ffe9b7" d="M5 15H9L11 19H5Z"/>
-        <path fill="#ffe9b7" stroke="none" d="M-7 9Q-6 14-1 15Q-6 16-7 21Q-8 16-13 15Q-8 14-7 9"/>
-        <g fill="#ffe9b7" stroke-width="3"><circle cx="-10" cy="26" r="3.5"/><circle cx="10" cy="26" r="3.5"/></g>
+    <div class="delivery">
+      <ol aria-label="Delivery progress">
+        <li>Ordered</li><li>Packed</li><li>Shipped</li><li>Out for<br>delivery</li><li>Delivered</li>
+      </ol>
+      <svg class="truck" aria-hidden="true" viewBox="0 0 112 72" fill="#382318" stroke="#382318" stroke-width="2.5" stroke-linejoin="round">
+        <defs>
+          <g id="spoked-wheel">
+            <circle r="14" fill="#fbe6b7" stroke-width="4"/>
+            <path d="M-13 0H13M0-13V13M-9-9 9 9M-9 9 9-9" stroke-width="1.8"/>
+            <circle r="4" fill="#dca752"/>
+          </g>
+        </defs>
+        <path d="M4 13Q28 1 57 12H76L79 16H5Z"/>
+        <path fill="#9e301b" d="M8 16H55V47H8Z"/>
+        <path fill="none" stroke="#edba67" stroke-width="1.6" d="M13 21H50V41H13Z"/>
+        <path fill="#ffdfa0" stroke="none" d="M31 22Q33 29 42 31Q33 33 31 40Q29 33 20 31Q29 29 31 22"/>
+        <path d="M55 17V37H76L73 16M5 49H105" fill="none" stroke-width="4"/>
+        <path d="M60 22H72M62 22V16H69V22M61 36Q60 28 65 28L72 34H76" fill="none" stroke-width="3"/>
+        <circle cx="66" cy="26" r="3"/>
+        <path fill="#b53a1e" d="M55 33H76L80 28H98L101 46H55Z"/>
+        <path d="M83 29V11L80 6H93L90 11V29ZM58 44H72V40H58Z"/>
+        <path stroke="#e9b65a" d="M82 12H91M81 33H97"/>
+        <circle cx="101" cy="30" r="4" fill="#ffe6a3"/>
+        <use href="#spoked-wheel" x="27" y="54"/>
+        <use href="#spoked-wheel" transform="translate(88 56) scale(.8)"/>
       </svg>
     </div>
-    <span><span class="due"></span> <span id="eta"></span></span>
   </footer>
 </aside>
 </main>

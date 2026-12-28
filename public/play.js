@@ -822,12 +822,25 @@ function clearRepair(){
   fan.ticket=undefined
   fan.el.style.filter=''
 }
+const speaker=$('#guest button'),caption=$('#guest-tip')
+// The first reading is automatic. Keep the line available for the rest of the visit.
+guest.onpointerenter=e=>{if(e.pointerType!=='touch')caption.hidden=false}
+guest.onpointerleave=e=>{
+  if(e.pointerType!=='touch'&&!speaker.matches(':focus-visible'))caption.hidden=true
+}
+speaker.onfocus=()=>{if(speaker.matches(':focus-visible'))caption.hidden=false}
+speaker.onblur=()=>{if(!guest.matches(':hover'))caption.hidden=true}
+speaker.onclick=e=>caption.hidden=e.pointerType==='mouse'?false:!caption.hidden
+window.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!guest.hidden)caption.hidden=true
+})
 function showGuest(event,ticket){
-  const image=$('#guest img'),caption=$('#guest div')
+  const image=$('#guest img')
   const duration=event.aside?event.duration*1.6:event.duration
   guest.classList.toggle('left',event.left)
   guest.classList.toggle('glance',Boolean(event.aside))
   guest.style.setProperty('--duration',duration+'ms')
+  caption.hidden=false
   caption.textContent=event.caption
   image.alt=event.alt
   image.dataset.motion=event.motion??'lecture'
@@ -848,6 +861,7 @@ function showGuest(event,ticket){
       asideTimer=setTimeout(()=>{
         guest.classList.remove('glance')
         if(next?.naturalWidth)image.replaceWith(next)
+        caption.hidden=false
         caption.textContent=event.aside
         shown(event.ticket)
       },event.duration)
@@ -862,13 +876,17 @@ function showGuest(event,ticket){
   load()
 }
 $('.fold').onclick=()=>{folded=fan.ticket;letter.hidden=true}
-const truck=$('.truck'),milestones=[...document.querySelectorAll('.delivery i')]
+const truck=$('.truck'),milestones=[...document.querySelectorAll('.delivery li')]
 function deliveryProgress(remaining){
   const progress=clamp(1-remaining/fan.deliveryMs,0,1)
   const stop=Math.floor(progress*(milestones.length-1))
   if(fan.milestone!==stop){
     fan.milestone=stop
-    for(const [i,mark] of milestones.entries())mark.classList.toggle('passed',i<=stop)
+    for(const [i,mark] of milestones.entries()){
+      mark.classList.toggle('passed',i<=stop)
+      if(i===stop)mark.setAttribute('aria-current','step')
+      else mark.removeAttribute('aria-current')
+    }
   }
   const position=quietMotion.matches?stop/(milestones.length-1):progress
   truck.style.left=position*100+'%'
@@ -887,8 +905,6 @@ function showRepair({ticket,model,note,event,wait,delay,deliveryMs}){
   loadFanArt(new Image(),model.rotor)
   $('.letterhead').textContent=note.heading
   writeLines('.letter .body',note.lines)
-  $('.letter .stamp').textContent=note.stamp
-  $('.due').textContent=note.due
   repairTimer=setTimeout(()=>{
     if(!visible()||fan.ticket!==ticket)return
     letter.hidden=folded===ticket
@@ -1063,8 +1079,6 @@ function animate(now){
   if(fan.broken){
     const remaining=Math.max(0,fan.broken-now)
     if(!letter.hidden)deliveryProgress(remaining)
-    const eta='00:'+String(Math.ceil(remaining/1000)).padStart(2,'0')
-    if($('#eta').textContent!==eta)$('#eta').textContent=eta
     smoke(fan,now/1000)
   }
   if(press&&now-press.start>=180)blow()

@@ -52,9 +52,9 @@ The browser cookie restores progress with the visitor’s existing number and se
 
 The first phrase explains the controls. The other phrases and the machines shuffle independently, without repeats within a round. A reload resumes the current phrase and machine, including a pending repair. The server waits for the browser to display a phrase before timing its turn and for the repair notice to appear before completing a replacement.
 
-Each breakdown draws a repair notice from a separate shuffle. A delivery truck passes the milestones in the footer as the replacement countdown runs. Every notice appears once per round. With multiple notices, the next round starts with a different one. Reloading during a repair keeps the same notice.
+Each breakdown draws a repair notice from a separate shuffle. Once it appears, the notice stays until the replacement fan arrives, even if you switch tabs or open Help. A steam wagon tracks the replacement through five delivery stages in the footer. The game prepares the new motor sound during delivery so it can play on the first press. Every notice appears once per round. With multiple notices, the next round starts with a different one. Reloading during a repair keeps the same notice.
 
-The sample catalogue demonstrates guest visits during repairs. Reloading a pending repair keeps the same line. A guest with a voice cue plays it once on arrival when sound is enabled. The second line of a visit stays silent. Once the guest appears on a visible page and delivers the final line, that visit is complete.
+The sample catalogue demonstrates guest visits during repairs. Each line appears in a tooltip on arrival. Press Escape to hide it. Hover over, focus or tap the guest to read it again during the visit. Reloading a pending repair keeps the same line. A guest with a voice cue plays it once on arrival when sound is enabled. The second line of a visit stays silent. Once the guest appears on a visible page and delivers the final line, that visit is complete.
 
 SQLite stores each fan’s current message separately from progress. The server sends nearby messages and edits over the live connection. Messages are plain text and appear without moderation.
 
