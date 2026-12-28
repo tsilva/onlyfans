@@ -62,14 +62,19 @@ export async function verifyR2(store,revision){
   if(!current||digest(current.bytes)!==revision)throw Error('Catalogue changed during verification')
 }
 
-// A failed upload cannot activate a partial set. Replacements require the
-// operator's previous revision and the ETag observed before uploading.
-export async function publish(catalogue,store,previous){
-  const current=await store(active)
+export async function manifest(catalogue){
   const media={}
   for(const key of validate(catalogue.data))media[key]=digest(await catalogue.read(key))
   const bytes=Buffer.from(JSON.stringify({data:catalogue.data,media}))
-  const revision=digest(bytes)
+  return {media,bytes,revision:digest(bytes)}
+}
+
+// A failed upload cannot activate a partial set. Replacements require the
+// operator's previous revision and the ETag observed before uploading.
+export async function publish(catalogue,store,previous,expected){
+  const current=await store(active)
+  const {media,bytes,revision}=await manifest(catalogue)
+  if(expected!==undefined&&expected!==revision)throw Error('Local catalogue changed before upload')
   const unchanged=current&&digest(current.bytes)===revision
   if(!unchanged&&(current?(!current.etag||previous!==digest(current.bytes)):previous!==undefined))
     throw Error('Unexpected active catalogue revision')

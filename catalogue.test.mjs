@@ -1,13 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync,rmSync} from 'node:fs'
+import {cpSync,existsSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs'
+import {spawnSync} from 'node:child_process'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {once} from 'node:events'
 import {DatabaseSync} from 'node:sqlite'
 import {localCatalogue,checkArt,validate} from './catalogue.mjs'
 import {createServer,source} from './server.mjs'
-import {publish,r2,readR2,verifyR2} from './r2.mjs'
+import {manifest,publish,r2,readR2,verifyR2} from './r2.mjs'
+import {sync} from './scripts/sync-catalogue.mjs'
 import {game} from './game.mjs'
 
 const sample=await localCatalogue('sample')
@@ -23,6 +25,77 @@ test('CI loads the sample catalogue and blocks private sources',async t=>{
   for(const mode of ['local','r2']){
     await assert.rejects(source(mode),/Invalid catalogue mode/)
   }
+  const result=spawnSync(process.execPath,['scripts/sync-catalogue.mjs'],{encoding:'utf8'})
+  assert.notEqual(result.status,0)
+  assert.match(result.stderr,/Private sync is disabled in CI/)
+})
+
+test('sync publishes only listed artwork and records independently verified revisions',async t=>{
+  const local=realpathSync(mkdtempSync(join(tmpdir(),'sample-sync-')))
+  t.after(()=>rmSync(local,{recursive:true,force:true}))
+  const root=join(local,'catalogue'),receipt=join(local,'catalogue.revision')
+  cpSync('sample',root,{recursive:true})
+  const files=new Map()
+  let writes=0,privateBucket=true,canRead=true
+  const store=async(key,bytes,etag)=>{
+    if(!bytes)return files.get(key)??null
+    assert.equal(etag,files.get(key)?.etag)
+    files.set(key,{bytes,etag:String(++writes)})
+  }
+  const execute=async(op,target,previous)=>{
+    if(op==='privacy')return privateBucket?'private':'conflict'
+    if(op==='publish')return publish(await localCatalogue(root),store,previous,target)
+    assert.equal(op,'verify')
+    if(!canRead)return 'failed'
+    await verifyR2(key=>store(key),target)
+    return 'verified'
+  }
+  writeFileSync(receipt+'.lock','busy')
+  await assert.rejects(sync(local,execute),{code:'EEXIST'})
+  assert.equal(readFileSync(receipt+'.lock','utf8'),'busy')
+  rmSync(receipt+'.lock')
+  writeFileSync(receipt,'bad receipt')
+  await assert.rejects(sync(local,execute),/Invalid catalogue receipt/)
+  rmSync(receipt)
+  privateBucket=false
+  await assert.rejects(sync(local,execute),/Private bucket/)
+  assert.equal(writes,0)
+  privateBucket=true
+  await sync(local,execute)
+  const first=(await manifest(sample)).revision
+  assert.equal(readFileSync(receipt,'utf8').trim(),first)
+  const initial=writes
+  await sync(local,execute)
+  assert.equal(writes,initial)
+  const draft=join(root,'extra.webp')
+  cpSync(join(root,sample.data.portraits[0].src),draft)
+  await assert.rejects(sync(local,execute),/Unlisted WebP/)
+  rmSync(draft)
+  const data=structuredClone(sample.data)
+  data.phrases.push('An extra sample line')
+  writeFileSync(join(root,'catalogue.json'),JSON.stringify(data))
+  const updated=await localCatalogue(root)
+  await assert.rejects(publish(updated,store,first,first),/changed before upload/)
+  assert.equal(writes,initial)
+  canRead=false
+  await assert.rejects(sync(local,execute),/Independent verification/)
+  assert.equal(readFileSync(receipt,'utf8').trim(),first)
+  assert.equal(writes,initial+1)
+  canRead=true
+  let checks=0
+  await assert.rejects(sync(local,(op,...args)=>{
+    if(op==='privacy'&&++checks===2)return 'conflict'
+    return execute(op,...args)
+  }),/Private bucket/)
+  assert.equal(readFileSync(receipt,'utf8').trim(),first)
+  await sync(local,execute)
+  const next=(await manifest(updated)).revision
+  assert.equal(readFileSync(receipt,'utf8').trim(),next)
+  assert.equal(writes,initial+1)
+  await publish(sample,store,next)
+  await assert.rejects(sync(local,execute),/Unexpected active/)
+  assert.equal(readFileSync(receipt,'utf8').trim(),next)
+  assert(!existsSync(receipt+'.lock'))
 })
 
 // Keep first-repair and legacy save tests independent of the demo schedule.

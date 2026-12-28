@@ -62,6 +62,22 @@ Use the optional `repeat.poses` array to change the guest’s appearance as brea
 
 For private editing, keep `catalogue.json` and its images under `.local/catalogue/`. Run `npm run catalogue:check` to verify the files, then `CATALOGUE_MODE=local npm run dev -- --port auto`. Keep source material, authoring scripts, catalogue files, secrets and registers out of Git, CI artifacts and public build directories.
 
+## Syncing private content
+
+The private working copy lives in `.local/catalogue/`. A sync publishes a snapshot to R2. It never downloads over local edits or deletes old objects. Include each finished WebP in the catalogue or its `archive` list. Keep drafts and working documents outside the media directories. Only the manifest and referenced WebPs are uploaded.
+
+On a configured authoring host, use its trusted sync launcher. The portable command is `npm run catalogue:sync -- --executor /absolute/path/to/trusted-executor`. The executor is supplied explicitly and runs each operation separately. It must exit unsuccessfully on failure and print only the indicated result on success.
+
+| Executor arguments | Required result |
+| --- | --- |
+| `privacy` | Check the target bucket and return `private` only when public access is disabled. |
+| `publish TARGET [PREVIOUS]` | Check the local snapshot against TARGET, publish conditionally and return its SHA-256 revision. |
+| `verify TARGET` | Use the independent reader to verify the complete revision and return `verified`. |
+
+Sync checks privacy before publication and after verification. It saves the verified revision atomically in `.local/catalogue.revision`. Without a receipt it can initialize an empty bucket or verify an identical snapshot. A different remote revision blocks replacement. Compare the edits with the last verified copy and reconcile them before proceeding.
+
+Repeat the same command after an interruption with the same content. It checks existing objects and uploads missing ones. If a process was killed and left `.local/catalogue.revision.lock`, first verify that no sync is active before removing that lock. Never delete the receipt to resolve a conflict. Restart an R2-backed server to load the new manifest.
+
 ## Private R2
 
 Use a dedicated bucket with public access disabled, no custom domain, no public development URL and no public CDN publication. Verify those settings before any upload. Use separate bucket-scoped identities for publication and serving. Supply configuration through the approved secret delivery mechanism. Never commit credentials or pass them on the command line.

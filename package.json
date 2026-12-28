@@ -7,6 +7,7 @@
     "dev": "node server.mjs",
     "test": "node --check public/play.js && node --test test.mjs catalogue.test.mjs",
     "catalogue:check": "node scripts/catalogue.mjs check",
+    "catalogue:sync": "node scripts/sync-catalogue.mjs",
     "catalogue:verify": "node scripts/catalogue.mjs verify",
     "catalogue:publish": "node scripts/catalogue.mjs publish"
   },
