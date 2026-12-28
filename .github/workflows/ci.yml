@@ -7,6 +7,6 @@ permissions:
   contents: read
 jobs:
   checks:
-    uses: tsilva/.github/.github/workflows/node-npm-ci.yml@1564d4b45c69902a016628cadfd9bba1c3f699ff
+    uses: tsilva/.github/.github/workflows/node-npm-ci.yml@13e95f41a078f108891f3950c62a08ec11ca48eb
     with:
       node-version: "24"
