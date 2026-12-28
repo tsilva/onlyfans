@@ -1,0 +1,193 @@
+name: Publish the verified game
+on:
+  workflow_call:
+permissions:
+  actions: read
+  contents: read
+  id-token: write
+
+jobs:
+  settings:
+    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@623bff50d789a446da2c4dfe18c9252e52af13af
+    with:
+      operation: settings
+
+  build:
+    needs: settings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    outputs:
+      package: ${{ steps.package.outputs.artifact-id }}
+      assets: ${{ steps.assets.outputs.artifact-id }}
+      maps: ${{ steps.maps.outputs.artifact-id }}
+      manifest: ${{ steps.bundle.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: tsilva/.github
+          ref: 623bff50d789a446da2c4dfe18c9252e52af13af
+          path: delivery
+          persist-credentials: false
+          sparse-checkout: .github/actions/production-delivery
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install locked dependencies and validate public configuration
+        env:
+          SETTINGS: ${{ needs.settings.outputs.settings }}
+        run: |
+          npm ci --ignore-scripts --min-release-age=1
+          npm ci --prefix hosted --ignore-scripts --min-release-age=1
+          node hosted/release.mjs settings
+      - uses: tsilva/.github/.github/actions/sentry-browser-assets@623bff50d789a446da2c4dfe18c9252e52af13af
+        with:
+          browser-sources: '["public/play.js","public/allocation.mjs","public/fans.mjs","public/layout.mjs","public/motion.mjs","public/resolution.mjs","public/speech.mjs","public/world.mjs"]'
+          handoff: 'true'
+        env:
+          APP_ROOT: ${{ github.workspace }}
+          VERCEL_PROJECT_NAME: onlyfans
+          PRODUCTION_DOMAINS: '["onlyfans.tsilva.eu"]'
+      - id: bundle
+        name: Build once and seal private source maps
+        run: |
+          node hosted/release.mjs build
+          tools=delivery/.github/actions/production-delivery
+          bash "$tools/sentry_age.sh"
+          PYTHONPATH="$tools" python3 -B - <<'PY'
+          import os, sentry_bundle
+          from pathlib import Path
+          tmp = Path(os.environ["RUNNER_TEMP"])
+          sentry_bundle.pack(tmp/"sentry-browser-assets", Path(".vercel/output"), tmp, prepared=True)
+          PY
+          tar -C .vercel/output -czf "$RUNNER_TEMP/prebuilt-$GITHUB_RUN_ID-1.tgz" .
+      - id: package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ runner.temp }}/prebuilt-${{ github.run_id }}-1.tgz
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+      - id: maps
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ runner.temp }}/sentry-maps-${{ github.run_id }}-1.age
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+      - id: assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: public-interface
+          path: ${{ runner.temp }}/interface/
+          if-no-files-found: error
+          retention-days: 1
+
+  upload:
+    needs: build
+    uses: tsilva/.github/.github/workflows/production-sentry-upload.yml@623bff50d789a446da2c4dfe18c9252e52af13af
+    with:
+      artifact_id: ${{ needs.build.outputs.maps }}
+
+  publish-assets:
+    needs: build
+    uses: tsilva/.github/.github/workflows/onlyfans-assets.yml@623bff50d789a446da2c4dfe18c9252e52af13af
+    with:
+      artifact: ${{ needs.build.outputs.assets }}
+      manifest: ${{ needs.build.outputs.manifest }}
+
+  receipts:
+    needs: [build, publish-assets, upload]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      - id: check
+        name: Require this release's full publisher receipt
+        env:
+          EXPECTED: ${{ needs.build.outputs.manifest }}
+          VERIFIED: ${{ needs.publish-assets.outputs.verified }}
+          MAPS: ${{ needs.build.outputs.maps }}
+          ASSETS: ${{ needs.build.outputs.assets }}
+        run: |
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ && "$EXPECTED" == "$VERIFIED" ]] || exit 1
+          [[ "$MAPS" =~ ^[1-9][0-9]*$ && "$ASSETS" =~ ^[1-9][0-9]*$ ]] || exit 1
+          echo "release=gha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  verified-stage:
+    needs: [settings, build, receipts]
+    if: needs.settings.outputs.previous != ''
+    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@623bff50d789a446da2c4dfe18c9252e52af13af
+    with:
+      operation: stage
+      package: ${{ needs.build.outputs.package }}
+      manifest: ${{ needs.build.outputs.manifest }}
+      previous: ${{ needs.settings.outputs.previous }}
+
+  verify:
+    needs: verified-stage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require the broker's verified deployment and package digest
+        env:
+          DEPLOYMENT: ${{ needs.verified-stage.outputs.deployment }}
+          DIGEST: ${{ needs.verified-stage.outputs.digest }}
+        run: '[[ "$DEPLOYMENT" =~ ^dpl_[a-zA-Z0-9]+$ && "$DIGEST" =~ ^[a-f0-9]{64}$ ]]'
+
+  promotion:
+    needs: [settings, build, verified-stage, verify, receipts, upload]
+    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@623bff50d789a446da2c4dfe18c9252e52af13af
+    with:
+      operation: promote
+      previous: ${{ needs.settings.outputs.previous }}
+      deployment: ${{ needs.verified-stage.outputs.deployment }}
+      digest: ${{ needs.verified-stage.outputs.digest }}
+      manifest: ${{ needs.build.outputs.manifest }}
+
+  promote:
+    needs: [promotion, receipts]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      release: ${{ steps.confirm.outputs.release }}
+    steps:
+      - id: confirm
+        env:
+          RELEASE: ${{ needs.receipts.outputs.release }}
+        run: |
+          test "$RELEASE" = "gha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+
+  verify-pages:
+    needs: [promote, verified-stage, build]
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: hosted
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check the original promotion through Cloudflare
+        run: node hosted/release.mjs verify
+        env:
+          DEPLOYMENT_ID: ${{ needs.verified-stage.outputs.deployment }}
+          PUBLIC_MANIFEST: ${{ needs.build.outputs.manifest }}
+          RELEASE: ${{ needs.promote.outputs.release }}

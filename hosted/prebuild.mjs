@@ -24,10 +24,11 @@ async function put(file,bytes){
 }
 
 // Build a fresh Vercel output and separate, immutable public asset package.
-// This step has no production settings, upload access or deployment capability.
-export async function build({output,publication,cdn,release}){
+// Only public browser settings enter this step. It has no upload or deployment access.
+export async function build({output,publication,cdn,release,sentry}){
   assert.match(release,/^gha-[1-9]\d*-[1-9]\d*$/)
   assert.match(cdn,/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/)
+  if(sentry)assert.match(sentry,/^https:\/\/o\d+\.ingest(?:\.(?:us|de))?\.sentry\.io$/)
   await mkdir(output)
   await mkdir(publication)
   const files=new Map()
@@ -66,11 +67,13 @@ export async function build({output,publication,cdn,release}){
     shouldAddHelpers:false,supportsResponseStreaming:true,maxDuration:270
   }))
   const challenge='https://challenges.cloudflare.com'
+  const tags=sentry?' https://www.googletagmanager.com':''
+  const metrics=sentry?' '+sentry+' https://*.google-analytics.com https://*.analytics.google.com'+tags:''
   const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',
     'X-Content-Type-Options':'nosniff','Link':'<'+cdn+'>; rel=preconnect; crossorigin',
     'Content-Security-Policy':"default-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'; "+
-      "script-src 'self' "+cdn+' '+challenge+"; frame-src "+challenge+"; img-src 'self' data: "+cdn+
-      "; style-src 'self' 'unsafe-inline' "+cdn}
+      "script-src 'self' "+cdn+' '+challenge+tags+"; frame-src "+challenge+"; img-src 'self' data: blob: "+cdn+metrics+
+      "; connect-src 'self' "+challenge+metrics+"; style-src 'self' 'unsafe-inline' "+cdn}
   await put(join(output,'config.json'),JSON.stringify({version:3,routes:[
     {src:'^/(?:index[.]html)?$',headers,dest:'/index.html'},
     {src:'^/events(?:/.*)?$',dest:'/game'},

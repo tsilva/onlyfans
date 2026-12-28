@@ -232,3 +232,5 @@ footer{padding-top:.7em;border-top:3px double}
   86%{translate:0;scale:1.04;rotate:7deg}
 }
 @keyframes stamp-in{from{opacity:0;scale:1.12}to{opacity:1;scale:1}}
+#help .site-analytics-preference{display:block;margin:1.2em auto;padding:.45em .7em;border:1px solid;font:inherit;font-size:.8em}
+#help .site-analytics-preference[aria-pressed="true"]::before{content:"✓ "}

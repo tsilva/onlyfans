@@ -7,6 +7,13 @@ import {facePop,fanPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {messageLimit,messageText,bubblePosition,chatter} from './speech.mjs'
 
 const $=s=>document.querySelector(s)
+// The shared opt-in control defaults to the first footer. Keep it in Help.
+function placePreference(){
+  const choice=$('.site-analytics-preference')
+  if(choice)$('#help footer').before(choice)
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',placePreference,{once:true})
+else placePreference()
 const scene=$('main'),canvas=$('#stage'),ink=canvas.getContext('2d')
 const portrait=$('#portrait'),detail=portrait.getContext('2d')
 const quietMotion=matchMedia('(prefers-reduced-motion: reduce)')

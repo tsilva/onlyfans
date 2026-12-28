@@ -1,4 +1,4 @@
-name: Production runtime settings
+name: Production delivery
 on:
   workflow_dispatch:
 permissions:
@@ -8,12 +8,26 @@ permissions:
 concurrency:
   group: onlyfans-production
   cancel-in-progress: false
+
 jobs:
-  sync:
+  scan:
     if: >-
       github.repository == 'tsilva/onlyfans' && github.repository_id == '1514899483' &&
       github.ref == 'refs/heads/main' && github.actor_id == '26742' &&
       github.triggering_actor == 'tsilva' && github.run_attempt == '1'
-    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@0c2079e5f61155dd87859f698f69308cd576c4b3
+    permissions:
+      contents: read
+    uses: tsilva/.github/.github/workflows/secret-scanning.yml@623bff50d789a446da2c4dfe18c9252e52af13af
+    with:
+      current_files: true
+
+  sync:
+    needs: scan
+    if: needs.scan.outputs.verified == 'true'
+    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@623bff50d789a446da2c4dfe18c9252e52af13af
     with:
       operation: sync
+
+  publish:
+    needs: sync
+    uses: ./.github/workflows/prebuilt-delivery.yml

@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict'
+import {appendFile,mkdir,readFile} from 'node:fs/promises'
+import {createHash} from 'node:crypto'
+import {join} from 'node:path'
+import {setTimeout as delay} from 'node:timers/promises'
+
+const site='https://onlyfans.tsilva.eu'
+const cdn='https://assets-onlyfans.tsilva.eu'
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
+
+export function browserSettings(encoded){
+  let values
+  try{values=JSON.parse(Buffer.from(encoded,'base64').toString('utf8')).public}
+  catch{throw Error('Missing or unreadable public configuration')}
+  if(!values||Object.keys(values).length!==2||!Object.hasOwn(values,'PUBLIC_GA_MEASUREMENT_ID')||
+    !Object.hasOwn(values,'PUBLIC_SENTRY_DSN'))
+    throw Error('Unexpected public configuration keys')
+  const {PUBLIC_GA_MEASUREMENT_ID:id,PUBLIC_SENTRY_DSN:dsn}=values
+  if(typeof id!=='string'||!/^G-[A-Z0-9]{8,16}$/.test(id)||
+    typeof dsn!=='string'||!/^https:\/\/[a-f0-9]{32}@o\d+\.ingest(?:\.(?:us|de))?\.sentry\.io\/\d+$/.test(dsn))
+    throw Error('Invalid public browser settings')
+  return 'PUBLIC_GA_MEASUREMENT_ID='+id+'\nPUBLIC_SENTRY_DSN='+dsn+'\n'
+}
+
+async function probe(url,opts={}){
+  const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000),...opts})
+  if(response.status!==200)throw Error('Release check returned HTTP '+response.status)
+  return response
+}
+
+export async function verifyRelease(release,manifest){
+  assert.match(manifest,/^[a-f0-9]{64}$/)
+  assert.match(release,/^gha-[1-9]\d*-1$/)
+  const headers={Origin:site}
+  const index=await probe(site+'/')
+  const html=await index.text()
+  if(!html.includes('<meta name="release" content="'+release+'">'))throw Error('Stale game page')
+  assert.match(index.headers.get('cache-control')||'',/no-store/i)
+  assert(!['HIT','STALE','UPDATING'].includes(index.headers.get('cf-cache-status')))
+  const data=await probe(cdn+'/site-assets/'+manifest+'/publication.json?v='+manifest,{headers})
+  const bytes=new Uint8Array(await data.arrayBuffer())
+  assert.equal(sha(bytes),manifest)
+  const {objects}=JSON.parse(new TextDecoder().decode(bytes))
+  assert.equal(objects.length,16)
+  const script=objects.find(o=>o.key.endsWith('/play.js'))
+  assert.match(script.key,/^site-assets\/bundle\/[a-f0-9]{64}\/play\.js$/)
+  assert.equal(script.url,cdn+'/'+script.key)
+  assert(html.includes('src="'+script.url+'"'))
+  const js=await probe(script.url,{headers})
+  assert.equal(js.headers.get('access-control-allow-origin'),site)
+  assert.equal(sha(new Uint8Array(await js.arrayBuffer())),script.sha256)
+  assert.equal(js.headers.get('cf-cache-status'),'HIT')
+  // Verify a fresh anonymous session. Never send a claim or print session data.
+  const stream=await probe(site+'/events',{headers:{Accept:'text/event-stream'}})
+  const reader=stream.body.getReader()
+  try{
+    assert.match(stream.headers.get('content-type')||'',/^text\/event-stream/)
+    assert.match(stream.headers.get('cache-control')||'',/no-store/)
+    assert(!['HIT','STALE','UPDATING'].includes(stream.headers.get('cf-cache-status')))
+    const cookie=stream.headers.get('set-cookie')||''
+    if(!/^__Host-fan=[a-f0-9]{64};/.test(cookie)||!cookie.includes('HttpOnly')||
+      !cookie.includes('Secure')||!cookie.includes('SameSite=Lax')||!cookie.includes('Path=/'))
+      throw Error('Missing secure session cookie')
+    let block=''
+    while(!block.includes('\n\n')&&block.length<65536){
+      const next=await reader.read()
+      if(next.done)break
+      block+=new TextDecoder().decode(next.value)
+    }
+    if(!block.includes('event: session\n')||!block.includes('\n\n'))throw Error('No session established')
+  }finally{await reader.cancel()}
+}
+
+async function main(mode,env){
+  assert.equal(env.GITHUB_REPOSITORY,'tsilva/onlyfans')
+  assert.equal(env.GITHUB_EVENT_NAME,'workflow_dispatch')
+  assert.equal(env.GITHUB_REF,'refs/heads/main')
+  assert.equal(env.GITHUB_RUN_ATTEMPT,'1')
+  const release='gha-'+env.GITHUB_RUN_ID+'-1'
+  if(mode==='settings')return appendFile(env.GITHUB_ENV,browserSettings(env.SETTINGS))
+  if(mode==='build'){
+    const {build}=await import('./prebuild.mjs')
+    await mkdir('.vercel',{recursive:true})
+    const publication=join(env.RUNNER_TEMP,'interface')
+    const manifest=await build({output:'.vercel/output',publication,cdn,release,sentry:new URL(env.PUBLIC_SENTRY_DSN).origin})
+    const {objects}=JSON.parse(await readFile(join(publication,'publication.json')))
+    const play=objects.find(o=>o.key.endsWith('/play.js'))
+    const entry=await readFile(join(publication,play.key),'utf8')
+    if(!entry.includes(env.PUBLIC_GA_MEASUREMENT_ID)||!entry.includes(env.PUBLIC_SENTRY_DSN)||!entry.includes('//# debugId='))
+      throw Error('Incomplete browser instrumentation')
+    return appendFile(env.GITHUB_OUTPUT,'manifest='+manifest+'\n')
+  }
+  assert.equal(mode,'verify')
+  assert.equal(env.RELEASE,release)
+  assert.match(env.DEPLOYMENT_ID,/^dpl_[a-zA-Z0-9]+$/)
+  for(let attempt=0;;attempt++){
+    try{await verifyRelease(release,env.PUBLIC_MANIFEST);break}
+    catch(error){
+      if(attempt===4)throw error
+      await delay(4000)
+    }
+  }
+  console.log('Verified '+release+' on '+site+' with a fresh game session and cached interface.')
+}
+if(import.meta.main)await main(process.argv[2],process.env)
