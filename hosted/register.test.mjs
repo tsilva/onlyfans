@@ -47,6 +47,10 @@ test('disposable PostgreSQL register across workers',async t=>{
   pg('pg_ctl','-D',cluster,'-l',join(root,'pg.log'),'-o',"-c listen_addresses='' -k "+root,'-w','start')
   running=true
   const pools=[1,2].map(()=>new Pool({host:root,user:'fixture',database:'postgres',port:5432}))
+  // Pool.end() may resolve while idle clients are still closing their sockets.
+  // Wait for the driver to finish before the disposable cluster is stopped.
+  const closed=[]
+  for(const pool of pools)pool.on('connect',client=>closed.push(once(client,'end')))
   const stores=await Promise.all(pools.map(p=>prepare(p,data)))
   let now=1000
   const [a,b]=pools.map((p,i)=>sessions(p,data,stores[i],guard,()=>now))
@@ -108,8 +112,10 @@ test('disposable PostgreSQL register across workers',async t=>{
     now+=20000
     assert.equal((await idle('pulse')).blown,6000)
     await assert.rejects(idle('claim'),{status:409})
+    const requests=[]
     const servers=await Promise.all(pools.map(async pool=>{
-      const server=http.createServer(await createHandler({pool,guard,hostname,catalogue:{...sample,data},clock:()=>now}))
+      const handle=await createHandler({pool,guard,hostname,catalogue:{...sample,data},clock:()=>now})
+      const server=http.createServer((req,res)=>requests.push(handle(req,res)))
       server.listen(0,'127.0.0.1')
       await once(server,'listening')
       return server
@@ -174,6 +180,11 @@ test('disposable PostgreSQL register across workers',async t=>{
         server.closeAllConnections()
         await new Promise(resolve=>server.close(resolve))
       }
+      // The event stream records its disconnect after the HTTP socket closes.
+      await Promise.all(requests)
     }
-  }finally{await Promise.all(pools.map(p=>p.end()))}
+  }finally{
+    await Promise.all(pools.map(p=>p.end()))
+    await Promise.all(closed)
+  }
 })
