@@ -1,5 +1,5 @@
 import test from 'node:test'
-import {measure,validSessionCookie,observe} from './browser-check.mjs'
+import {permitRequest,validSessionCookie,observe} from './browser-check.mjs'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {browserSettings,verifyRelease} from './release.mjs'
@@ -57,19 +57,17 @@ test('release proof requires current HTML, verified CDN bytes and a private sess
     await assert.rejects(verifyRelease(release,digest))
 })
 
-test('browser measurement checks a complete session event without returning its data',async t=>{
-  let value='event: session\ndata: {"message":"fixture"}\n\n'
-  t.mock.method(globalThis,'fetch',async (path,options)=>{
-    assert.equal(options.redirect,'error')
-    assert.equal(options.headers.Accept,'text/event-stream')
-    return new Response(value)
-  })
-  const check=()=>measure({url:'https://example.org/events',accept:'text/event-stream',stream:true})
-  assert.equal(await check(),true)
-  value='event: session\ndata: {}'
-  assert.equal(await check(),false)
-  value='event: other\ndata: {}\n\n'
-  assert.equal(await check(),false)
+test('hosted checks allow public reads and idle session controls but never a face claim',()=>{
+  const site='https://example.org',cdn='https://cdn.example.org'
+  const permitted=(url,method='GET')=>permitRequest(site,cdn,url,method)
+  assert(permitted(site+'/'))
+  assert(permitted(site+'/events'))
+  assert(permitted(cdn+'/site-assets/bundle/a/play.js'))
+  assert(permitted(site+'/events/'+'a'.repeat(36)+'/resume','POST'))
+  assert(!permitted(site+'/events/'+'a'.repeat(36)+'/claim','POST'))
+  assert(!permitted(site+'/events/'+'a'.repeat(36)+'/start','POST'))
+  assert(!permitted(cdn+'/site-assets/file','POST'))
+  assert(!permitted('https://unrelated.example/'))
   const cookie={name:'__Host-fan',value:'a'.repeat(64),path:'/',domain:'example.org',secure:true,httpOnly:true,sameSite:'Lax'}
   assert(validSessionCookie([cookie],'https://example.org'))
   for(const bad of [{httpOnly:false},{secure:false},{path:'/sub'},{sameSite:'None'},{domain:'.example.org'},{value:'short'}])
@@ -78,28 +76,26 @@ test('browser measurement checks a complete session event without returning its 
 
 test('hosted observation rejects unrelated origins, local cache and missing network evidence',async()=>{
   const site='https://example.org',cdn='https://cdn.example.org'
-  let observed,closed=false,cached=true,missing=false
+  let record,closed=false,cached=true
   const page={
-    url:()=>site+'/__release_check__',async setCacheEnabled(value){assert.equal(value,false)},
+    url:()=>site+'/',async setCacheEnabled(value){assert.equal(value,false)},
     async setRequestInterception(value){assert.equal(value,true)},
-    on(event,fn){if(event==='response')observed=fn},off(){observed=null},
-    async evaluate(fn,{url}){
-      if(!missing)observed({url:()=>url,statusText:()=>'OK',status:()=>200,headers:()=>({}),
-        fromCache:()=>cached,fromServiceWorker:()=>false,buffer:async()=>Buffer.from('test')})
-      return true
-    }
+    on(event,fn){if(event==='response')record=fn},
+    async waitForFunction(){}
   }
   const context={newPage:async()=>page,async close(){closed=true},cookies:async()=>[]}
-  const runtime={browser:{createBrowserContext:async()=>context},navigate:async()=>{}}
+  const recordURL=url=>record({url:()=>url,statusText:()=>'OK',status:()=>200,headers:()=>({}),
+    fromCache:()=>cached,fromServiceWorker:()=>false,buffer:async()=>Buffer.from('test')})
+  const runtime={browser:{createBrowserContext:async()=>context},navigate:async(_,url)=>recordURL(url)}
   await observe(runtime,site,cdn,async read=>{
     await assert.rejects(read('https://unrelated.example/'))
     await assert.rejects(read(site+'/events/claim'))
     await assert.rejects(read(site+'/'),/Missing public/)
     cached=false
     assert.equal(await (await read(site+'/')).text(),'test')
+    recordURL(site+'/events')
     await assert.rejects(read(site+'/events'),/Invalid browser session/)
-    missing=true
-    await assert.rejects(read(site+'/'),/Missing public/)
+    await assert.rejects(read(cdn+'/site-assets/bundle/a/play.js'),/Missing public/)
   })
   assert(closed)
 })

@@ -74,7 +74,7 @@ export async function build({output,publication,cdn,release,sentry}){
     'X-Content-Type-Options':'nosniff','Link':'<'+cdn+'>; rel=preconnect; crossorigin',
     'Content-Security-Policy':"default-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'; "+
       "script-src 'self' "+cdn+' '+challenge+tags+analytics+"; frame-src "+challenge+"; img-src 'self' data: blob: "+cdn+metrics+
-      "; connect-src 'self' "+challenge+metrics+"; style-src 'self' 'unsafe-inline' "+cdn}
+      "; connect-src 'self' "+cdn+' '+challenge+metrics+"; style-src 'self' 'unsafe-inline' "+cdn}
   await put(join(output,'config.json'),JSON.stringify({version:3,routes:[
     {src:'^/(?:index[.]html)?$',headers,dest:'/index.html'},
     {src:'^/events(?:/.*)?$',dest:'/game'},

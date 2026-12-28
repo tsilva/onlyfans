@@ -44,72 +44,66 @@ export async function withObserver(run){
   }finally{await rm(root,{recursive:true,force:true})}
 }
 
-// Run in the browser. The event body stays there. Only the framing check
-// crosses the boundary, with no player state or messages in the result.
-export async function measure({url,accept,stream}){
-  const res=await fetch(url,{redirect:'error',headers:{Accept:accept},signal:AbortSignal.timeout(20000)})
-  if(res.status!==200)throw Error('Browser check returned HTTP '+res.status)
-  if(!stream){
-    await res.arrayBuffer()
-    return
-  }
-  const reader=res.body.getReader()
-  try{
-    let block=''
-    while(!block.includes('\n\n')&&block.length<65536){
-      const next=await reader.read()
-      if(next.done)break
-      block+=new TextDecoder().decode(next.value)
-    }
-    return block.includes('event: session\n')&&block.includes('\n\n')
-  }finally{await reader.cancel()}
-}
-
 export function validSessionCookie(cookies,site){
   return cookies.some(c=>c.name==='__Host-fan'&&c.domain===new URL(site).hostname&&c.path==='/'&&
     c.secure&&c.httpOnly&&c.sameSite==='Lax'&&/^[a-f0-9]{64}$/.test(c.value))
 }
 
-// Use an empty, isolated page as the request origin, as in the shared
-// publisher. Every response under test must come from the public network.
+// Limit the disposable browser to public reads and idle session bookkeeping.
+export function permitRequest(site,cdn,url,method){
+  const {origin,pathname}=new URL(url)
+  if(origin===cdn)return method==='GET'&&pathname.startsWith('/site-assets/')
+  if(origin!==site)return false
+  if(method==='GET')return pathname==='/'||pathname==='/events'||pathname.startsWith('/events/')||
+    pathname.startsWith('/cdn-cgi/')
+  return method==='POST'&&/^\/events\/[a-f0-9-]{36}\/(?:resume|pause|nearby|shown\/[a-f0-9-]{36})$/.test(pathname)
+}
+
 export async function observe(runtime,site,cdn,check){
   const context=await runtime.browser.createBrowserContext()
   try{
     const page=await context.newPage()
-    const fixture=site+'/__release_check__'
-    let pending=null
+    const network=new Map()
     await page.setCacheEnabled(false)
     await page.setRequestInterception(true)
     page.on('request',req=>{
-      if(req.method()==='GET'&&!req.redirectChain().length){
-        if(req.url()===fixture)return void req.respond({status:200,contentType:'text/html',body:'<title>Release</title><p>Public interface check</p>'})
-        if(req.url()===pending)return void req.continue()
-      }
-      void req.abort()
+      if(!req.redirectChain().length&&permitRequest(site,cdn,req.url(),req.method()))void req.continue()
+      else void req.abort()
     })
-    await runtime.navigate(page,fixture)
-    assert.equal(page.url(),fixture)
-    const read=async(url,{Accept:accept='*/*'}={})=>{
+    page.on('response',res=>{
+      const url=res.url()
+      if(res.statusText()!=='Internal Redirect'&&
+        (url===site+'/'||url===site+'/events'||url.startsWith(cdn+'/site-assets/')))network.set(url,res)
+    })
+    // Navigate to the canonical document. Observe the actual module load and
+    // EventSource without reading any messages or submitting an application.
+    await runtime.navigate(page,site+'/')
+    assert.equal(page.url(),site+'/')
+    const read=async url=>{
       const stream=url===site+'/events'
       assert(stream||url===site+'/'||url.startsWith(cdn+'/site-assets/'))
-      pending=url
-      let reply
-      const record=res=>{if(res.url()===url&&res.statusText()!=='Internal Redirect')reply=res}
-      page.on('response',record)
-      try{
-        const session=await page.evaluate(measure,{url,accept,stream})
-        assert(reply&&!reply.fromCache()&&!reply.fromServiceWorker()&&reply.status()===200,'Missing public network response')
-        const headers=new Headers(reply.headers())
-        assert(!headers.has('cf-mitigated'))
-        if(stream){
-          if(!session||!validSessionCookie(await context.cookies(),site))throw Error('Invalid browser session')
-          return {headers,sessionVerified:true}
-        }
-        return new Response(await reply.buffer(),{headers})
-      }finally{
-        page.off('response',record)
-        pending=null
+      if(new URL(url).pathname.endsWith('/publication.json')){
+        await page.evaluate(async href=>{
+          const response=await fetch(href,{credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000)})
+          if(!response.ok)throw Error('Unavailable public manifest')
+          await response.arrayBuffer()
+        },url)
       }
+      if(stream){
+        // Only a session event supplies the private fan art. The live count
+        // enables the register after the first population update.
+        await page.waitForFunction(()=>document.querySelector('#count:enabled')&&
+          document.querySelector('.prop > img')?.naturalWidth>0&&
+          document.querySelector('.rotor img')?.naturalWidth>0,{timeout:15000})
+        if(!validSessionCookie(await context.cookies(),site))throw Error('Invalid browser session')
+      }
+      const reply=network.get(url)
+      assert(reply&&!reply.fromCache()&&!reply.fromServiceWorker(),'Missing public network response')
+      assert.equal(reply.status(),200,'Unexpected HTTP status for '+new URL(url).pathname)
+      const headers=new Headers(reply.headers())
+      assert(!headers.has('cf-mitigated'))
+      if(stream)return {headers,sessionVerified:true}
+      return new Response(await reply.buffer(),{headers})
     }
     await check(read)
   }finally{await context.close()}
