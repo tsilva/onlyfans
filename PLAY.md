@@ -1,12 +1,30 @@
 # Only Fans
 
-Run `npm run dev -- --port auto` with Node.js 24.2 or newer. Open the printed loopback address. The default game uses the [sample catalogue](sample/catalogue.json) and needs no credentials. Run `npm ci` and `npm test` for the full suite, including offline storage tests.
+With Node.js 24.2 or newer, run `npm ci`, then `npm run dev -- --port auto`. Open the printed loopback address. The default game uses the [sample catalogue](sample/catalogue.json) and needs no credentials. Run `npm test` for the full suite, including offline verification and storage tests.
+
+## Earning a face
+
+Hold the fan or press Space for ten seconds in total. The server counts only visible motor use. Pauses, hidden tabs and broken motors earn no time. A second tab shares the same clock. You can leave and finish later. You can join directly or through a shared link.
+
+The Ministry assigns the next available portrait after the checks pass. An illustrated letter announces your number and stays pending until dismissed. Turn sound on to hear the pop. Open the fan count to see the shared register. Silhouettes hide undiscovered portraits. Select a revealed face to find that player in the crowd. After the roster fills, new fans receive a numbered rosette over a reused portrait.
+
+Only the original random browser cookie restores control of a fan. Switching networks preserves ownership. The server stores a salted digest of the cookie. Old portraits stay on display, including legacy IP registrations. Neither IP addresses nor shared links grant ownership. Deleting the cookie loses access, including the ability to edit the message.
+
+### Duplicate and bot checks
+
+After ten seconds the browser loads the locally served Neoprint module. Only its `crossBrowserId` goes to the game server, alongside a Turnstile response. The server stores a domain-separated, salted device digest for each successful new assignment. A matching digest prevents a second unlock indefinitely. The visitor can still play and browse the roster. Older claims have no device record. Fingerprints can change, collide or be spoofed. A matching fingerprint never restores a player.
+
+For private catalogues, configure a managed Cloudflare Turnstile widget for the serving hostname. Supply these settings through the approved environment before startup.
+
+| Variable | Purpose |
+| --- | --- |
+| `TURNSTILE_SITE_KEY` | Public widget key |
+| `TURNSTILE_SECRET_KEY` | Server-only Siteverify credential |
+| `TURNSTILE_HOSTNAME` | Expected lower-case hostname without port or scheme |
+
+The server checks Cloudflare's response for success, the hostname, the `claim_face` action and the session challenge. Failed or unavailable verification leaves progress intact for a retry. The unconfigured, non-production sample game uses a local simulation with a separate database. It still runs Neoprint. Private modes require real keys. Previews never claim a face. Review the [Turnstile integration](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) and disclosure requirements before public use.
 
 ## Visiting the crowd
-
-Each browser gets a permanent fan number, portrait and fan sequence. The server stores a salted fingerprint of a random browser cookie in SQLite. Switching networks keeps the same face. A separate browser or device gets its own. Clearing site data or losing the cookie leaves the original portrait in the crowd but loses access to it. Shared links point to a face without granting ownership.
-
-The first browser returning from an old registered IP address inherits that address’s original number, portrait and fan sequence. Other browsers at the same address get new numbers. Original portraits remain unchanged. After the catalogue runs out, later visitors wear a coloured rosette stamped with their unique number over a reused portrait.
 
 Select the speech bubble beside the count to give your fan one public message of up to 40 characters. Open it again to edit or remove the message from the same browser. Losing the cookie also loses editing access. Sample previews keep edits in the current page only.
 
@@ -28,7 +46,7 @@ Longer phrases push nearby heads aside as the banner widens, wraps or tilts. Hea
 
 ## Returning to the game
 
-The browser cookie restores progress with the visitor’s existing number and seed. Play time, motor wear and repair countdowns pause when all tabs are hidden, disconnected or showing Help or the message editor. Multiple visible tabs share a single clock and machine. A preview uses temporary progress and starts over on reload.
+The browser cookie restores progress with the visitor’s existing number and seed. Play time, motor wear and repair countdowns pause when all tabs are hidden, disconnected or showing a dialog. Multiple visible tabs share a single clock and machine. A preview uses temporary progress and starts over on reload.
 
 The first phrase explains the controls. The other phrases and the machines shuffle independently, without repeats within a round. A reload resumes the current phrase and machine, including a pending repair. The server waits for the browser to display a phrase before timing its turn and for the repair notice to appear before completing a replacement.
 
@@ -52,7 +70,13 @@ Keep only the interface art listed in [the server](server.mjs) under `public/art
 
 Only sample mode supports previews. CI runs the tests with fixtures and fake storage. Production mode requires R2. Missing credentials or an invalid source stop startup. The local and R2 modes share the original private register. Use a disposable register for isolated tests.
 
-Use the sample JSON as the schema. Each portrait needs a permanent unique key and numeric index plus two standalone WebPs. Append portraits in assignment order and keep existing keys and indices stable. Model and event images use standard and double-width files. Times are milliseconds. Notes accept `{id}` for the visitor number. The optional `archive` array lists other private WebPs kept for recovery. No HTTP route serves archive entries.
+Use the sample JSON as the schema. Each portrait needs a permanent unique key and numeric index plus two standalone WebPs. Append portraits and keep existing keys and indices stable. Mark historical entries with `"historical": true`. Without a schedule, the register distributes these evenly among undiscovered faces when the catalogue grows.
+
+To schedule discoveries, add a private `roster` object. List every historical key exactly once in `historicalOrder`, starting with the first reveal. Set `first` to its one-based slot, `interval` to the spacing between reveals, `through` to the last reveal at that spacing and `laterInterval` to the spacing thereafter. All four values must be positive integers. Other slots follow fictional catalogue order.
+
+The register stops at the first slot it cannot fill. Append fictional portraits to reach later milestones. Only active slots count toward the displayed total. Existing assignments stay fixed, and numbered rosettes reuse revealed faces without advancing the schedule. The server keeps rankings and unrevealed art private. Run `npm run catalogue:check` before syncing and restart the game server to load the updated catalogue.
+
+Optional `assignment.lines` supplies the Ministry letter and supports `{id}` for the assigned number. Model and event images use standard and double-width files. Times are milliseconds. Notes accept `{id}` for the visitor number. The optional `archive` array lists other private WebPs kept for recovery. No HTTP route serves archive entries.
 
 Append new phrases, models, notes and complaints without moving existing entries. They join each visitor’s next shuffle. Supply at least one entry in `notes`. Keep existing model `note` indices for pending repairs in older saves. New models can omit them. Set a unique, stable string `id` on new guest events. Older entries without an ID use `breakdown:<after>` as their permanent key. Keep that key if changing their threshold.
 

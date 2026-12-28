@@ -10,6 +10,7 @@ import {promisify} from 'node:util'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {openCrowd} from './crowd.mjs'
+import {discoveryOrder,interleave} from './roster.mjs'
 import {arrange,appliance,magnify} from './public/layout.mjs'
 import {chatter,messageText,bubblePosition} from './public/speech.mjs'
 import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset} from './public/motion.mjs'
@@ -21,27 +22,92 @@ const {data:{portraits,models}}=await localCatalogue('sample')
 const capacity=portraits.length
 const portraitKey=id=>portraitFor(portraits,id).key
 
+function register(crowd,device){
+  const applicant=crowd.visit()
+  const {cookie,seed}=applicant
+  return {cookie,id:crowd.assign(cookie,seed,{},device??cookie)}
+}
+
+test('discovery order distributes historical portraits without reordering either group',()=>{
+  const roster=Array.from({length:12},(_,index)=>({index,historical:index>=9}))
+  assert.deepEqual(interleave(roster).map(p=>p.index),[0,1,2,9,3,4,5,10,6,7,8,11])
+})
+
+test('scheduled discoveries hide the reserve, pin claims and expand past rosettes',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
+  t.after(()=>rmSync(dir,{recursive:true}))
+  const regular=Array.from({length:6},(_,index)=>({index,key:'face-'+index}))
+  const guests=['a','b','c','d'].map((key,i)=>({key,index:i+20,historical:true}))
+  const faces=regular.concat(guests)
+  const plan={first:5,interval:2,through:7,laterInterval:3,historicalOrder:['c','a','d','b']}
+  const expected=[...regular.slice(0,4),guests[2],regular[4],guests[0],...regular.slice(5)]
+  assert.deepEqual(discoveryOrder(faces,plan),expected)
+  const old=openCrowd(dir,faces)
+  const founder=register(old)
+  old.close()
+  const launch=openCrowd(dir,faces,plan)
+  assert.equal(launch.size,expected.length)
+  assert.equal(launch.visit(founder.cookie).id,1)
+  assert.deepEqual(launch.portrait(1),expected[0])
+  for(const p of expected.slice(1))assert.deepEqual(launch.portrait(register(launch).id),p)
+  const extra=register(launch)
+  const decorated=launch.portrait(extra.id)
+  assert(decorated.decoration)
+  assert.equal(decorated.index,regular[0].index)
+  launch.close()
+  const next={index:6,key:'next'}
+  const more=[...faces,next,{index:8,key:'another'},{index:9,key:'last'}]
+  const expanded=openCrowd(dir,more,plan)
+  assert.deepEqual(expanded.portrait(extra.id),decorated)
+  for(const p of [next,guests[3],...more.slice(-2),guests[1]])assert.deepEqual(expanded.portrait(register(expanded).id),p)
+  assert.equal(expanded.roster().length,more.length)
+  assert(!expanded.roster().includes(extra.id))
+  expanded.close()
+})
+
+test('invalid rankings or milestones cannot silently change the queue',()=>{
+  const faces=[{key:'one'},{key:'two',historical:true},{key:'three',historical:true}]
+  const plan={first:2,interval:2,through:4,laterInterval:4,historicalOrder:['two','three']}
+  for(const change of [{first:0},{through:3},{laterInterval:0},{historicalOrder:['two']},
+    {historicalOrder:['two','two']},{historicalOrder:['one','three']},{historicalOrder:['two','missing']}]){
+    assert.throws(()=>discoveryOrder(faces,{...plan,...change}),/Invalid roster schedule/)
+  }
+})
+
+test('reranking preserves revealed guests and keeps the remaining milestones in place',()=>{
+  const faces=Array.from({length:10},(_,i)=>({key:String(i),historical:i>=7}))
+  const plan={first:4,interval:2,through:6,laterInterval:4,historicalOrder:['8','7','9']}
+  const claimed=discoveryOrder(faces,plan).slice(0,5)
+  const revised=discoveryOrder(faces,{...plan,historicalOrder:['9','7','8']},claimed)
+  assert.deepEqual(revised.slice(0,5),claimed)
+  assert.deepEqual(revised.map(p=>p.key),['0','1','2','8','3','9','4','5','6','7'])
+})
+
 test('one permanent number per browser across networks, with no raw address or cookie on disk',t=>{
   const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
   t.after(()=>rmSync(dir,{recursive:true}))
   const crowd=openCrowd(dir,portraits)
-  const a=crowd.join('192.0.2.1'),b=crowd.join('192.0.2.1')
+  const a=register(crowd,'one-device'),b=register(crowd,'another-device')
+  assert.equal(register(crowd,'one-device').id,null)
+  assert.equal(crowd.total,2)
+  assert.equal(crowd.assign(a.cookie,0,{},'one-device'),1)
   assert.equal(a.id,1)
   assert.equal(b.id,2)
   assert.notEqual(a.cookie,b.cookie)
   const seed=crowd.fanSeed(1)
   assert.ok(Number.isInteger(seed)&&seed>=0&&seed<=0xffffffff)
-  assert.equal(crowd.join('2001:db8::1',a.cookie).id,1)
+  assert.equal(crowd.visit(a.cookie).id,1)
   crowd.close()
   const reopened=openCrowd(dir,portraits)
-  assert.equal(reopened.join('192.0.2.2',a.cookie).id,1)
+  assert.equal(reopened.visit(a.cookie).id,1)
   assert.equal(reopened.fanSeed(1),seed)
-  assert.equal(reopened.join('2001:db8::1',b.cookie).id,2)
-  assert.equal(reopened.join('192.0.2.2','#fan-1').id,3)
-  assert.equal(reopened.total,3)
+  assert.equal(reopened.visit(b.cookie).id,2)
+  assert.equal(reopened.visit('#fan-1').id,0)
+  assert.equal(register(reopened,'one-device').id,null)
+  assert.equal(reopened.total,2)
   reopened.close()
   const saved=readFileSync(join(dir,'claims.sqlite'))
-  for(const value of ['192.0.2.1','2001:db8::1','192.0.2.2',a.cookie,b.cookie])assert.ok(!saved.includes(value))
+  for(const value of ['192.0.2.1','2001:db8::1','192.0.2.2',a.cookie,b.cookie,'one-device','another-device'])assert.ok(!saved.includes(value))
   assert.ok(saved.toString('latin1').match(/[a-f0-9]{64}/g)?.length>=4)
 })
 
@@ -197,13 +263,14 @@ test('existing SQLite claims get a seed once and keep their portrait',t=>{
   const upgraded=openCrowd(dir,portraits)
   const seed=upgraded.fanSeed(1)
   assert.ok(Number.isInteger(seed))
-  const first=upgraded.join('192.0.2.9')
-  assert.equal(first.id,1)
-  assert.equal(upgraded.join('192.0.2.9').id,2)
+  assert.equal(upgraded.visit('192.0.2.9').id,0)
+  assert.deepEqual(upgraded.portrait(1),portraits[0])
+  const first=register(upgraded)
+  assert.equal(first.id,2)
   upgraded.close()
   const reopened=openCrowd(dir,portraits)
   assert.equal(reopened.fanSeed(1),seed)
-  assert.equal(reopened.join('2001:db8::4',first.cookie).id,1)
+  assert.equal(reopened.visit(first.cookie).id,2)
   assert.equal(reopened.total,2)
   reopened.close()
 })
@@ -218,15 +285,15 @@ test('original visitor order migrates once and new portraits never displace it',
   const first=openCrowd(dir,portraits)
   const seed=first.fanSeed(2)
   assert.ok(Number.isInteger(seed))
-  assert.equal(first.join('2001:0db8:0:0::1').id,2)
-  assert.equal(first.join('::ffff:c000:201').id,1)
-  assert.throws(()=>first.join(''))
-  const third=first.join('192.0.2.4')
+  assert.equal(first.visit('2001:0db8:0:0::1').id,0)
+  assert.equal(first.visit('::ffff:c000:201').id,0)
+  assert.deepEqual(first.roster(),[1,2])
+  const third=register(first)
   assert.equal(third.id,3)
   first.close()
   const restored=openCrowd(dir,portraits)
   assert.equal(restored.fanSeed(2),seed)
-  assert.equal(restored.join('192.0.2.4',third.cookie).id,3)
+  assert.equal(restored.visit(third.cookie).id,3)
   assert.equal(restored.total,3)
   restored.close()
   assert.equal(readFileSync(join(dir,'fans.txt'),'utf8'),rows)
@@ -238,12 +305,12 @@ test('founders keep their portraits and later visitors keep unique rosettes past
   const crowd=openCrowd(dir,portraits)
   const keys=new Set(),sprites=new Set()
   for(let id=1;id<=capacity;id++){
-    assert.equal(crowd.join('2001:db8::'+id.toString(16)).id,id)
+    assert.equal(register(crowd).id,id)
     keys.add(portraitKey(id));sprites.add(portraitFor(portraits,id).src)
   }
   assert.equal(keys.size,capacity)
   assert.equal(sprites.size,capacity)
-  const newcomer=crowd.join('192.0.2.1')
+  const newcomer=register(crowd)
   assert.equal(newcomer.id,capacity+1)
   const decorated=crowd.portrait(newcomer.id)
   assert.ok(decorated.decoration)
@@ -254,14 +321,16 @@ test('founders keep their portraits and later visitors keep unique rosettes past
   // Extending the catalogue cannot strip an existing visitor's rosette.
   const extra={...portraits[0],key:'later-edition',index:capacity+1000}
   const again=openCrowd(dir,[...portraits,extra])
-  assert.equal(again.join('192.0.2.2',newcomer.cookie).id,capacity+1)
+  assert.equal(again.visit(newcomer.cookie).id,capacity+1)
   assert.deepEqual(again.portrait(newcomer.id),decorated)
   assert.equal(again.fanSeed(capacity+1),seed)
   assert.equal(again.total,capacity+1)
+  assert.deepEqual(again.portrait(register(again).id),extra)
+  assert.deepEqual(again.roster(),[1,2,3,4,6])
   again.close()
 })
 
-test('independent processes admit browsers concurrently and only one inherits the legacy seat',async t=>{
+test('independent processes assign in sequence without inheriting legacy ownership',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
   t.after(()=>rmSync(dir,{recursive:true}))
   const salt='b'.repeat(64)
@@ -273,7 +342,8 @@ test('independent processes admit browsers concurrently and only one inherits th
     const crowd=openCrowd(process.argv[1],${JSON.stringify(portraits)})
     const ids=[]
     for(let i=1;i<=16;i++){
-      const {id}=crowd.join('192.0.2.1')
+      const {cookie,seed}=crowd.visit()
+      const id=crowd.assign(cookie,seed,{},cookie)
       ids.push({id,seed:crowd.fanSeed(id)})
     }
     crowd.close()
@@ -285,7 +355,7 @@ test('independent processes admit browsers concurrently and only one inherits th
   const entries=groups.flat()
   assert.equal(new Set(entries.map(entry=>entry.id)).size,32)
   for(const {id,seed} of entries)assert.equal(seed,observe.fanSeed(id))
-  assert.equal(observe.total,32)
+  assert.equal(observe.total,33)
   observe.close()
 })
 
@@ -621,4 +691,46 @@ test('every rotor produces a distinct trajectory and lets the head return',()=>{
     assert.ok(Math.hypot(a.x-a.homeX,a.y-a.homeY)<3,model.name)
   }
   assert.equal(trajectories.size,models.length)
+})
+
+test('adding historical portraits redistributes only the undiscovered tail',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
+  t.after(()=>rmSync(dir,{recursive:true}))
+  const original=portraits.map(face=>({...face,historical:false}))
+  const first=openCrowd(dir,original)
+  const owner=register(first)
+  first.close()
+  const extended=original.concat([0,1].map(i=>({...original[i],index:100+i,key:'guest-'+i,historical:true})))
+  const next=openCrowd(dir,extended)
+  assert.equal(next.visit(owner.cookie).id,1)
+  assert.deepEqual(next.portrait(1),original[0])
+  for(const face of interleave(extended.slice(1)))assert.deepEqual(next.portrait(register(next).id),face)
+  next.close()
+  const final=openCrowd(dir,extended)
+  assert.deepEqual(final.roster(),[1,2,3,4,5,6])
+  final.close()
+})
+
+test('old cookie owners retain messages and progress without adopting any device check',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
+  t.after(()=>rmSync(dir,{recursive:true}))
+  const db=new DatabaseSync(join(dir,'claims.sqlite'))
+  const cookie='1'.repeat(64),salt='2'.repeat(64)
+  const key=createHash('sha256').update(salt+'|browser:'+cookie).digest('hex')
+  db.exec(`CREATE TABLE registry(singleton INTEGER PRIMARY KEY,salt TEXT NOT NULL) STRICT;
+    CREATE TABLE claims(id INTEGER PRIMARY KEY,fingerprint TEXT UNIQUE NOT NULL,portrait TEXT UNIQUE NOT NULL) STRICT;
+    CREATE TABLE messages(id INTEGER PRIMARY KEY,text TEXT NOT NULL) STRICT;
+    CREATE TABLE progress(id INTEGER PRIMARY KEY,state TEXT NOT NULL) STRICT;
+    INSERT INTO messages VALUES(1,'hello');
+    INSERT INTO progress VALUES(1,'{"wear":2400}')`)
+  db.prepare('INSERT INTO registry VALUES (1,?)').run(salt)
+  db.prepare('INSERT INTO claims VALUES (1,?,?)').run(key,portraitKey(1))
+  db.close()
+  const crowd=openCrowd(dir,portraits)
+  assert.equal(crowd.visit(cookie).id,1)
+  assert.equal(crowd.visit(cookie).state.wear,2400)
+  assert.equal(crowd.message(1),'hello')
+  assert.equal(crowd.unread(1),false)
+  assert.equal(crowd.visit('0'.repeat(64)).id,0)
+  crowd.close()
 })

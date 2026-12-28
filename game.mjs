@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {eventKey} from './catalogue.mjs'
 
+export const unlockMs=10_000
 const step=0x6d2b79f5
 
 // Mulberry32 keeps the shuffle reproducible across browsers, including seed 0.
@@ -67,7 +68,7 @@ export function game(data,id,seed,saved={},first){
   const seen=new Set(saved.seen)
   const regular=events.find(e=>e.repeat)
   const complaints=regular&&deck(regular.repeat.complaints,seed^0x67756573,saved.complaints)
-  let {activeMs=0,wear=0,failures=0,intro=true,lineMs=0,wait=0,letterShown=false}=saved
+  let {blownMs=0,activeMs=0,wear=0,failures=0,intro=true,lineMs=0,wait=0,letterShown=false}=saved
   // An old one-off receipt covers the original visit only.
   let guestShown=saved.guestShown??Boolean(wait&&regular?.after===failures&&seen.has(eventKey(regular)))
   let bannerId=randomUUID(),bannerShown=false
@@ -111,7 +112,7 @@ export function game(data,id,seed,saved={},first){
     assets=new Map(replacementAssets)
     model=present(fans.value)
     repair={ticket:randomUUID(),model:replacement,
-      note:{heading:note.heading,lines:note.lines.map(line=>line.replaceAll('{id}',id)),
+      note:{heading:note.heading,lines:note.lines.map(line=>line.replaceAll('{id}',id||'pending')),
         stamp:note.stamp,due:note.due},
       event:visit()}
   }
@@ -124,14 +125,17 @@ export function game(data,id,seed,saved={},first){
     return {...repair,wait,delay:Math.max(0,wait-(rules.wait-rules.delay))}
   }
   return {
-    sid,id,
+    sid,
+    get id(){return id},
+    get blownMs(){return blownMs},
+    assign(number){id=number},
     get assets(){return assets},
     get broken(){return Boolean(repair)},
     state(){
       return {id,sid,model,...banner(),repair:repair&&notice()}
     },
     snapshot(){
-      return {activeMs,wear,failures,intro,lineMs,wait,letterShown,guestShown,complaints:complaints?.position(),
+      return {blownMs,activeMs,wear,failures,intro,lineMs,wait,letterShown,guestShown,complaints:complaints?.position(),
         fans:fans.position(),lines:lines.position(),notices:notices?.position(),seen:[...seen]}
     },
     shown(ticket){
@@ -153,6 +157,7 @@ export function game(data,id,seed,saved={},first){
     // The server supplies elapsed time only while a page is visible.
     advance(ms,blowing){
       activeMs+=ms
+      if(!id&&blowing&&!repair)blownMs=Math.min(unlockMs,blownMs+Math.min(ms,rules.wear-wear))
       const changes={}
       if(bannerShown&&(lineMs+=ms)>=rules.interval){
         if(intro)intro=false

@@ -1,25 +1,12 @@
 import {createHash,randomBytes} from 'node:crypto'
 import {mkdirSync,readFileSync,existsSync,chmodSync} from 'node:fs'
 import {join} from 'node:path'
-import {isIP} from 'node:net'
 import {DatabaseSync} from 'node:sqlite'
 import {portraitFor} from './catalogue.mjs'
 import {messageLimit} from './public/speech.mjs'
+import {discoveryOrder} from './roster.mjs'
 
-function canonical(address){
-  const family=isIP(address)
-  if(family===4)return address
-  if(family!==6)throw Error('Missing or invalid peer address')
-  const ip=new URL('http://['+address+']/').hostname.slice(1,-1)
-  if(!ip.startsWith('::ffff:'))return ip
-  return ip.slice(7).split(':').flatMap(part=>{
-    const n=parseInt(part,16)
-    return [n>>8,n&255]
-  }).join('.')
-}
-
-export function openCrowd(dir,portraits){
-  const portraitKey=id=>portraitFor(portraits,id).key
+export function openCrowd(dir,portraits,schedule){
   const byKey=new Map(portraits.map(p=>[p.key,p]))
   const byIndex=new Map(portraits.map(p=>[p.index,p]))
   function resolve(key,id){
@@ -45,7 +32,7 @@ export function openCrowd(dir,portraits){
       throw error
     }
   }
-  let salt
+  let salt,active
   try{
     transaction(()=>{
       db.exec(`CREATE TABLE IF NOT EXISTS registry (
@@ -55,6 +42,17 @@ export function openCrowd(dir,portraits){
         id INTEGER PRIMARY KEY CHECK(id>0),
         fingerprint TEXT UNIQUE NOT NULL,
         portrait TEXT UNIQUE NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS applicants (
+        fingerprint TEXT PRIMARY KEY, seed INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK(json_valid(state))
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS devices (
+        digest TEXT PRIMARY KEY, fan INTEGER UNIQUE NOT NULL REFERENCES claims(id),
+        unread INTEGER NOT NULL DEFAULT 1
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS roster (
+        slot INTEGER PRIMARY KEY, portrait TEXT UNIQUE NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS fan_seeds (
         id INTEGER PRIMARY KEY REFERENCES claims(id),
@@ -86,12 +84,28 @@ export function openCrowd(dir,portraits){
         salt=rows.shift()
         db.prepare('INSERT INTO registry VALUES (1,?)').run(salt)
         const insert=db.prepare('INSERT INTO claims VALUES (?,?,?)')
-        rows.forEach((key,i)=>insert.run(i+1,key,portraitKey(i+1)))
+        rows.forEach((key,i)=>insert.run(i+1,key,portraitFor(portraits,i+1).key))
       }
-      // Never silently remap a claimed character when artwork is added.
+      // Keep the revealed prefix fixed, even if a later catalogue adds
+      // historical portraits. Rosettes don't consume new roster slots.
+      const pinned=db.prepare('SELECT portrait FROM roster ORDER BY slot').all().map(row=>row.portrait)
+      if(pinned.some(key=>!byKey.has(key)))throw Error('Restore the original roster')
+      const claimed=[]
       let expected=1
       for(const {id,portrait} of db.prepare('SELECT id,portrait FROM claims ORDER BY id').iterate()){
-        if(id!==expected++||(!resolve(portrait,id).decoration&&portrait!==portraitKey(id)))throw Error('Restore the original claimed portraits')
+        if(id!==expected++)throw Error('Restore the original claimed portraits')
+        const face=resolve(portrait,id)
+        if(face.decoration)continue
+        if(pinned.length&&pinned[claimed.length]!==portrait)throw Error('Restore the original roster')
+        claimed.push(face)
+      }
+      active=schedule===undefined&&pinned.length===portraits.length
+        ?pinned.map(key=>byKey.get(key)):discoveryOrder(portraits,schedule,claimed)
+      if(pinned.length!==active.length||active.some((p,i)=>p.key!==pinned[i])){
+        const keep=pinned.length?claimed.length:0
+        db.prepare('DELETE FROM roster WHERE slot>?').run(keep)
+        const append=db.prepare('INSERT INTO roster (portrait) VALUES (?)')
+        for(const face of active.slice(keep))append.run(face.key)
       }
     })
   }catch(error){db.close();throw error}
@@ -107,9 +121,22 @@ export function openCrowd(dir,portraits){
     ON CONFLICT(id) DO UPDATE SET state=excluded.state`)
   const count=db.prepare('SELECT coalesce(max(id),0) AS total FROM claims')
   const insert=db.prepare('INSERT INTO claims VALUES (?,?,?)')
-  const adopt=db.prepare('UPDATE claims SET fingerprint=? WHERE id=?')
+  const firstFree=db.prepare(`SELECT roster.portrait FROM roster LEFT JOIN claims USING(portrait)
+    WHERE claims.id IS NULL ORDER BY slot LIMIT 1`)
+  const revealed=db.prepare('SELECT id FROM roster JOIN claims USING(portrait) ORDER BY slot')
+  const candidate=db.prepare('SELECT seed,state FROM applicants WHERE fingerprint=?')
+  const draft=db.prepare(`INSERT INTO applicants VALUES (?,?,?)
+    ON CONFLICT(fingerprint) DO UPDATE SET state=excluded.state`)
+  const clearDraft=db.prepare('DELETE FROM applicants WHERE fingerprint=?')
+  const used=db.prepare('SELECT 1 FROM devices WHERE digest=?')
+  const mark=db.prepare('INSERT INTO devices(digest,fan) VALUES (?,?)')
+  const updateSeed=db.prepare('UPDATE fan_seeds SET seed=? WHERE id=?')
+  const unread=db.prepare('SELECT unread FROM devices WHERE fan=?')
+  const acknowledge=db.prepare('UPDATE devices SET unread=0 WHERE fan=?')
   const fingerprint=value=>createHash('sha256').update(salt+'|'+value).digest('hex')
   return {
+    get size(){return active.length},
+    preview(id){return portraitFor(active,id)},
     get total(){return count.get().total},
     portrait(id){
       const row=face.get(id)
@@ -128,27 +155,41 @@ export function openCrowd(dir,portraits){
     },
     saveProgress(id,state){save.run(id,JSON.stringify(state))},
     close(){db.close()},
-    join(address,cookie){
+    roster(){return revealed.all().map(row=>row.id)},
+    unread(id){return Boolean(unread.get(id)?.unread)},
+    acknowledge(id){acknowledge.run(id)},
+    // A cookie is the only credential. In particular, never adopt an old IP
+    // claim or return the owner of a matching device to a different browser.
+    visit(cookie){
       if(/^[a-f0-9]{64}$/.test(cookie)){
-        const previous=lookup.get(fingerprint('browser:'+cookie))
-        if(previous)return {id:previous.id,cookie}
+        const key=fingerprint('browser:'+cookie)
+        const owner=lookup.get(key)
+        if(owner)return {cookie,id:owner.id,seed:this.fanSeed(owner.id),state:this.progress(owner.id)}
+        const pending=candidate.get(key)
+        if(pending)return {cookie,id:0,seed:pending.seed,state:JSON.parse(pending.state)}
       }
-      // Only a pre-upgrade claim can match an address. Replace its old
-      // fingerprint once, so another browser on the same Wi-Fi gets its own seat.
-      const legacy=fingerprint(canonical(address))
       cookie=randomBytes(32).toString('hex')
+      return {id:0,cookie,seed:randomBytes(4).readUInt32LE()}
+    },
+    saveApplicant(cookie,seed,state){
+      draft.run(fingerprint('browser:'+cookie),seed,JSON.stringify(state))
+    },
+    assign(cookie,seed,state,device){
       const key=fingerprint('browser:'+cookie)
-      const id=transaction(()=>{
-        const existing=lookup.get(legacy)
-        if(existing){
-          adopt.run(key,existing.id)
-          return existing.id
-        }
-        const next=count.get().total+1
-        insert.run(next,key,portraitKey(next))
-        return next
+      const digest=fingerprint('device:'+device)
+      return transaction(()=>{
+        const previous=lookup.get(key)
+        if(previous)return previous.id
+        if(used.get(digest))return null
+        const id=count.get().total+1
+        const portrait=firstFree.get()?.portrait??portraitFor(active,id).key
+        insert.run(id,key,portrait)
+        updateSeed.run(seed,id)
+        mark.run(digest,id)
+        save.run(id,JSON.stringify(state))
+        clearDraft.run(key)
+        return id
       })
-      return {id,cookie}
     }
   }
 }

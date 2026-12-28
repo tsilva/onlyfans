@@ -1,8 +1,9 @@
+import {applicationState,progress,present,roster} from './allocation.mjs'
 import {world,edgeDrive} from './world.mjs'
 import {appliance,noise,clamp,magnify} from './layout.mjs'
 import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset} from './motion.mjs'
 import {pixelRatio,portraitCache} from './resolution.mjs'
-import {fanPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
+import {facePop,fanPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {messageLimit,messageText,bubblePosition,chatter} from './speech.mjs'
 
 const $=s=>document.querySelector(s)
@@ -293,7 +294,7 @@ function returnTo(id){
   skyX=skyY=0
   sky.style.translate=''
   refreshHeads(true)
-  if(id===focusId)pointingUntil=performance.now()+5100
+  if(id&&id===focusId)pointingUntil=performance.now()+5100
 }
 function travel(dx,dy){
   if(!map||(!dx&&!dy))return
@@ -308,7 +309,7 @@ function travel(dx,dy){
   }
 }
 function layout(){
-  if(!total)return
+  if(!fan.model)return
   const w=scene.clientWidth,h=scene.clientHeight
   if(!w||!h)return
   const resize=W!==w||H!==h
@@ -336,13 +337,15 @@ function layout(){
   }
 }
 function population(count){
-  if(count===total||!Number.isSafeInteger(count)||count<=0)return
+  if(count===total&&map||!Number.isSafeInteger(count)||count<0)return
   total=count
   const formatted=count.toLocaleString('en-US')+(count===1?' fan':' fans')
   $('#count span').textContent=count>=100000&&innerWidth<1100?
     count.toLocaleString('en-US',{notation:'compact'})+' fans':formatted
-  $('#count').setAttribute('aria-label',formatted)
-  $('#count').title=formatted
+  $('#count').disabled=false
+  $('#count').setAttribute('aria-label',formatted+' · Open fan register')
+  $('#count').title='Open fan register'
+  refreshRoster()
   home.textContent='↩ Fan #'+myId
   layout()
 }
@@ -455,7 +458,8 @@ window.addEventListener('keydown',e=>{
     if(!e.repeat){
       if(travelled)goHome()
       const a=byId.get(myId)
-      if(a){aim={x:a.x,y:a.y};held=true}
+      aim=a?{x:a.x,y:a.y}:{x:fan.x,y:H*.22}
+      held=true
     }
   }
 })
@@ -493,7 +497,9 @@ $('.help').onclick=async()=>{
     $('.reference span').textContent=help.reference
     $('.reference span:last-child').textContent=help.label
     $('.fig').textContent=help.figure
-    writeLines('#help .body',['Blow at an edge to travel. You can also scroll or drag with two fingers. Select your yellow number to return.',
+    writeLines('#help .body',['Blow for ten seconds to earn a face. Tap the fan count to see the register.',
+      'A cookie keeps your face. A device fingerprint checks for repeat claims. Clearing cookies loses access.',
+      'Blow at an edge to travel. You can also scroll or drag with two fingers. Select your yellow number to return.',
       'Use the speech bubble beside the count to give your fan a short message. Hover or tap a face to read theirs.',...help.lines])
     $('#help .stamp').textContent=help.stamp
     $('#help .dismiss').textContent=help.dismiss
@@ -504,8 +510,7 @@ $('.help').onclick=async()=>{
 $('#help .dismiss').onclick=$('#help .close').onclick=()=>dialog.close()
 let receiptTimer
 $('.share').onclick=async()=>{
-  if(!myId)return
-  const link=location.origin+'/'+(preview?'?preview='+preview:'')+'#fan-'+myId
+  const link=location.origin+'/'+(preview?'?preview='+preview:'')+(myId?'#fan-'+myId:'')
   if(navigator.share){
     try{await navigator.share({title:'Only Fans',url:link});return}
     catch(err){if(err.name==='AbortError')return}
@@ -680,7 +685,36 @@ function smoke(m,t){
   }
 }
 const letter=$('.letter'),guest=$('#guest'),dialog=$('#help'),editor=$('#editor')
-const visible=()=>!document.hidden&&!dialog.open&&!editor.open
+const register=$('#roster'),assignment=$('#assignment')
+const visible=()=>!document.hidden&&!dialog.open&&!editor.open&&!register.open&&!assignment.open
+function refreshRoster(){
+  roster(base,myId,id=>{
+    focusId=id
+    returnTo(id)
+  })
+}
+$('#count').onclick=()=>{
+  register.showModal()
+  visibility()
+  refreshRoster()
+}
+register.addEventListener('close',visibility)
+assignment.addEventListener('close',()=>{
+  command('acknowledge')
+  goHome()
+  visibility()
+})
+function updateOwner(state){
+  myId=state.id||0
+  $('.speak').disabled=!myId
+  $('.share').title=myId?'Share your face':'Share the game'
+  $('.share').setAttribute('aria-label',$('.share').title)
+  applicationState(base,channel,state.allocation)
+  if(myId)present(myId,state.allocation?.letter,visible,()=>{
+    visibility()
+    if(sound)facePop(ctx)
+  })
+}
 let channel,queue=Promise.resolve(),repairTimer,guestTimer,asideTimer,folded,retrySync,view=0
 // Serialize visibility, display receipts and motor transitions for this tab.
 function command(action){
@@ -913,7 +947,7 @@ function animate(now){
   const elapsed=Math.max(0,(now-last)/1000)
   const dt=Math.min(.066,elapsed)
   last=now
-  if(!heads.length){requestAnimationFrame(animate);return}
+  if(!map){requestAnimationFrame(animate);return}
   ink.clearRect(0,0,W,H)
   if(fan.broken){
     const eta='00:'+String(Math.max(0,Math.ceil((fan.broken-now)/1000))).padStart(2,'0')
@@ -990,7 +1024,7 @@ function animate(now){
     ink.restore()
   }
   badge($('#you'),myId)
-  home.hidden=!travelled||!$('#you').hidden
+  home.hidden=!myId||!travelled||!$('#you').hidden
   const indicated=selected||(now<pointingUntil&&!held?focusId:0)
   badge($('#other'),indicated!==myId?indicated:0)
   showSpeech(indicated,now)
@@ -1010,7 +1044,6 @@ function start(){
     $('#receipt').hidden=true
     if(editor.open&&state.id!==myId)editor.close()
     channel=state.channel
-    $('.speak').disabled=false
     if(!preview){
       messages.clear()
       messages.set(state.id,state.message)
@@ -1028,7 +1061,15 @@ function start(){
       clearRepair()
       fitModel(state.model)
     }
+    updateOwner(state)
     visibility()
+  })
+  stream.addEventListener('blown',event=>progress(Number(event.data)))
+  stream.addEventListener('assigned',event=>{
+    const state=JSON.parse(event.data)
+    updateOwner(state)
+    population(state.total)
+    if(myId)goHome()
   })
   stream.addEventListener('nearby',event=>{
     const own=messages.get(myId)
@@ -1044,6 +1085,7 @@ function start(){
     if(!visible())return
     const state=JSON.parse(event.data)
     $('#receipt').hidden=true
+    updateOwner(state)
     showPhrase(state)
     if(fan.model.src!==state.model.src){
       fitModel(state.model)

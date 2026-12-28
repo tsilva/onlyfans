@@ -10,7 +10,8 @@ import {localCatalogue,checkArt,validate} from './catalogue.mjs'
 import {createServer,source} from './server.mjs'
 import {manifest,publish,r2,readR2,verifyR2} from './r2.mjs'
 import {sync} from './scripts/sync-catalogue.mjs'
-import {game} from './game.mjs'
+import {game,unlockMs} from './game.mjs'
+import {protection,turnstile} from './turnstile.mjs'
 
 const sample=await localCatalogue('sample')
 
@@ -72,6 +73,10 @@ test('sync publishes only listed artwork and records independently verified revi
   await assert.rejects(sync(local,execute),/Unlisted WebP/)
   rmSync(draft)
   const data=structuredClone(sample.data)
+  writeFileSync(join(root,'catalogue.json'),JSON.stringify({...data,roster:{historicalOrder:[]}}))
+  await assert.rejects(sync(local,execute),/Invalid roster schedule/)
+  assert.equal(writes,initial)
+  assert.equal(readFileSync(receipt,'utf8').trim(),first)
   data.phrases.push('An extra sample line')
   writeFileSync(join(root,'catalogue.json'),JSON.stringify(data))
   const updated=await localCatalogue(root)
@@ -383,7 +388,8 @@ test('invalid recurring guest schedules are rejected',()=>{
   }
 })
 
-async function serve(t,preview=false,catalogue=sample){
+const pass={siteKey:'fixture-site',verify:async token=>token==='valid'}
+async function serve(t,preview=false,catalogue=sample,guard=pass){
   const dir=mkdtempSync(join(tmpdir(),'sample-game-'))
   let now=1000
   let server
@@ -393,7 +399,7 @@ async function serve(t,preview=false,catalogue=sample){
   }
   async function restart(){
     if(server)await close()
-    server=createServer(catalogue,dir,{sample:preview,clock:()=>now})
+    server=createServer(catalogue,dir,{sample:preview,clock:()=>now,guard})
     server.listen(0,'127.0.0.1')
     await once(server,'listening')
   }
@@ -419,11 +425,14 @@ async function serve(t,preview=false,catalogue=sample){
       const result=await get(base+action,{method:'POST',headers})
       assert.equal(result.status,204,action)
     }
-    return {state,base,cookie,reader,post}
+    function claim(device,token='valid'){
+      return get(base+'claim',{method:'POST',headers:{cookie,'X-Play':state.channel},body:JSON.stringify({device,token})})
+    }
+    return {state,base,cookie,reader,post,claim}
   }
   function progress(){
     const db=new DatabaseSync(join(dir,'claims.sqlite'),{readOnly:true})
-    try{return db.prepare('SELECT state FROM progress ORDER BY id').all().map(row=>JSON.parse(row.state))}
+    try{return db.prepare('SELECT state FROM progress UNION ALL SELECT state FROM applicants').all().map(row=>JSON.parse(row.state))}
     finally{db.close()}
   }
   return {get,connect,progress,restart,advance:ms=>{now+=ms}}
@@ -471,14 +480,15 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
     assert.equal((await get(url)).status,404,url)
   }
   const {state,base,cookie}=await connect()
-  assert.equal(state.id,1)
-  assert.deepEqual(Object.keys(state).sort(),['bannerId','channel','id','message','model','phrase','sid'])
+  assert.equal(state.id,0)
+  assert.deepEqual(Object.keys(state).sort(),['allocation','bannerId','channel','id','message','model','phrase','sid'])
   assert.equal(state.message,'')
   const payload=JSON.stringify(state)
   for(const value of [sample.data.phrases[1],sample.data.help.title,sample.data.notes[0].heading,
     sample.data.events[0].caption,'art/','"note"','"name"','"seed"','"capacity"'])assert.ok(!payload.includes(value))
   const headers={cookie}
-  for(const path of [base+'portrait/1',base+'portrait/1/detail',state.model.src,state.model.rotor.detail]){
+  for(const path of [base+'portrait/1',base+'portrait/1/detail'])assert.equal((await get(path,{headers})).status,404)
+  for(const path of [state.model.src,state.model.rotor.detail]){
     assert.equal((await get(path)).status,404)
     const res=await get(path,{headers})
     assert.equal(res.status,200)
@@ -491,7 +501,7 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
   }
   const other=await connect()
   assert.equal((await get(state.model.src,{headers:{cookie:other.cookie}})).status,404)
-  assert.equal((await get(base+'portrait/2',{headers})).status,200)
+  assert.equal((await get(base+'portrait/2',{headers})).status,404)
   const reconnect=await connect('',{cookie,'Last-Event-ID':state.sid},true)
   assert.equal(reconnect.state.model.src,state.model.src)
   assert.deepEqual(await (await get(base+'help',{headers})).json(),sample.data.help)
@@ -509,7 +519,7 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
   }
   await reconnect.reader.cancel()
   const repair=JSON.parse(buffer.match(/event: repair\ndata: (.+)/)[1])
-  assert.equal(repair.note.lines[0],'Hello #1')
+  assert.equal(repair.note.lines[0],'Hello #pending')
   assert.equal((await get(repair.event.image.detail,{headers})).status,200)
   assert.equal((await get(state.model.src,{headers})).status,404)
 
@@ -583,7 +593,7 @@ test('sample previews do not issue a cookie or consume claims',async t=>{
   assert.equal(preview.cookie,undefined)
   assert.equal((await get(preview.base+'portrait/100')).status,200)
   assert.equal((await get(preview.base+'portrait/101')).status,404)
-  assert.equal((await connect()).state.id,1)
+  assert.equal((await connect()).state.id,0)
 })
 
 test('R2 publication signs requests, verifies reads and rejects conflicting or incomplete updates',async()=>{
@@ -641,7 +651,7 @@ test('rotating cookies cannot generate unlimited new visitor claims',async t=>{
   for(let i=0;i<12;i++)await connect()
   assert.equal((await get('/events')).status,429)
   advance(60001)
-  assert.equal((await connect()).state.id,13)
+  assert.equal((await connect()).state.id,0)
 })
 
 test('asset access is paced even for a valid session',async t=>{
@@ -688,6 +698,12 @@ test('only the owner can edit a message and nearby viewers see changes live',{ti
   assert.equal(await post(owner,'message','no',{...other,cookie:owner.cookie}),403)
   assert.equal(await post(preview,'message','no'),403)
   assert.equal(await post(preview,'nearby','1'),403)
+  assert.equal(await post(owner,'message','no'),403)
+  await owner.post('resume')
+  await owner.post('start')
+  advance(unlockMs)
+  await owner.post('stop')
+  assert.equal((await owner.claim('a'.repeat(32))).status,200)
   assert.equal(await post(owner,'message','x'.repeat(321)),413)
   assert.equal(await post(owner,'message','😎'.repeat(41)),400)
   assert.equal(await post(owner,'message','a\nb'),400)
@@ -710,4 +726,169 @@ test('only the owner can edit a message and nearby viewers see changes live',{ti
   assert.equal(await post(back,'message',''),204)
   assert.equal((await connect('',{cookie:owner.cookie})).state.message,'')
   await back.reader.cancel()
+})
+
+test('private games require real Turnstile configuration and a matching verification result',async()=>{
+  for(const mode of ['local','r2'])assert.throws(()=>protection(mode,{}))
+  assert.throws(()=>protection('sample',{NODE_ENV:'production'}))
+  assert.throws(()=>protection('sample',{TURNSTILE_SITE_KEY:'partial'}))
+  assert.ok(await protection('sample',{}).verify('offline-sample'))
+  const env={TURNSTILE_SITE_KEY:'public-widget',TURNSTILE_SECRET_KEY:'fixture',TURNSTILE_HOSTNAME:'game.example'}
+  assert.throws(()=>turnstile({...env,TURNSTILE_SITE_KEY:'1x00000000000000000000AA'}))
+  const valid={success:true,hostname:'game.example',action:'claim_face',cdata:'ticket'}
+  let result
+  const guard=turnstile(env,async(url,init)=>{
+    assert.equal(url,'https://challenges.cloudflare.com/turnstile/v0/siteverify')
+    assert.equal(init.redirect,'error')
+    assert.equal(init.method,'POST')
+    assert.deepEqual(Object.fromEntries(init.body),{secret:'fixture',response:'answer'})
+    return Response.json(result)
+  })
+  for(const change of [{success:false},{hostname:'other.example'},{action:'other'},{cdata:'another'}]){
+    result={...valid,...change}
+    assert.equal(await guard.verify('answer','ticket'),false)
+  }
+  result=valid
+  assert.ok(await guard.verify('answer','ticket'))
+  await assert.rejects(turnstile(env,async()=>new Response(null,{status:502})).verify('answer','ticket'))
+})
+
+test('only ten cumulative seconds of visible motor use qualify, including after a restart',async t=>{
+  let verified=0
+  const guard={siteKey:'fixture-site',verify(token,challenge){
+    verified++
+    return token===challenge
+  }}
+  const {connect,get,restart,advance}=await serve(t,false,sample,guard)
+  const tab=await connect('',{},true),headers={cookie:tab.cookie}
+  const sibling=await connect('',headers,true)
+  const device='a'.repeat(32)
+  assert.equal(tab.state.id,0)
+  assert.equal(tab.state.allocation.goal,10000)
+  assert.equal((await get('/neoprint.js')).status,200)
+  assert.match((await get('/')).headers.get('content-security-policy'),/frame-src https:\/\/challenges.cloudflare.com/)
+  await tab.post('resume')
+  advance(12000)
+  await sibling.post('resume')
+  await tab.post('start')
+  await sibling.post('start')
+  advance(4500)
+  await tab.post('pause')
+  await sibling.post('pause')
+  advance(90000)
+  assert.equal((await tab.claim(device)).status,409)
+  assert.equal(verified,0)
+  await tab.reader.cancel()
+  await sibling.reader.cancel()
+  await restart()
+  const back=await connect('',headers,true)
+  assert.equal(back.state.allocation.blown,4500)
+  await back.post('resume')
+  await back.post('start')
+  advance(5499)
+  assert.equal((await back.claim(device)).status,409)
+  advance(1)
+  await back.post('stop')
+  assert.equal((await back.claim('invalid')).status,400)
+  assert.equal((await back.claim(device,tab.state.allocation.challenge)).status,422)
+  assert.equal((await get(back.base+'portrait/1',{headers})).status,404)
+  assert.equal((await back.claim(device)).status,429)
+  advance(2001)
+  assert.deepEqual(await (await back.claim(device,back.state.allocation.challenge)).json(),{id:1})
+  assert.equal(verified,2)
+  assert.equal((await get(back.base+'portrait/1/detail',{headers})).status,200)
+  await back.reader.cancel()
+  await restart()
+  const owner=await connect('',headers,true)
+  assert.equal(owner.state.id,1)
+  assert.ok(owner.state.allocation.letter)
+  await owner.post('acknowledge')
+  await owner.reader.cancel()
+  assert.equal((await connect('',headers)).state.allocation,undefined)
+})
+
+test('simultaneous duplicate claims never share ownership and other devices on the same IP qualify',async t=>{
+  const {connect,advance,get,restart}=await serve(t,true)
+  const peers=await Promise.all([1,2,3].map(()=>connect('',{},true)))
+  async function roster(tab){
+    return (await get(tab.base+'roster',{headers:{cookie:tab.cookie}})).json()
+  }
+  assert.deepEqual(await roster(peers[0]),{size:sample.data.portraits.length,ids:[]})
+  for(const peer of peers){
+    await peer.post('resume')
+    await peer.post('start')
+  }
+  advance(10000)
+  for(const peer of peers)await peer.post('stop')
+  const device='b'.repeat(32)
+  const results=await Promise.all(peers.slice(0,2).map(async p=>(await p.claim(device)).json()))
+  const winner=results.findIndex(r=>r.id===1)
+  assert.notEqual(winner,-1)
+  const loser=peers[1-winner],owner=peers[winner],other=peers[2]
+  assert.deepEqual(results[1-winner],{id:null})
+  assert.equal((await get(loser.base+'message',{method:'POST',headers:{cookie:loser.cookie,
+    'X-Play':loser.state.channel},body:'stolen'})).status,403)
+  assert.equal((await get(owner.base+'portrait/1',{headers:{cookie:loser.cookie}})).status,404)
+  assert.deepEqual(await (await owner.claim(device)).json(),{id:1})
+  assert.deepEqual(await (await other.claim('c'.repeat(32))).json(),{id:2})
+  assert.deepEqual((await roster(loser)).ids,[1,2])
+  assert.equal((await get(loser.base+'portrait/2',{headers:{cookie:loser.cookie}})).status,200)
+  assert.equal((await get(loser.base+'portrait/3',{headers:{cookie:loser.cookie}})).status,404)
+  for(const peer of peers)await peer.reader.cancel()
+  await restart()
+  const newcomer=await connect('',{},true)
+  assert.equal(newcomer.state.id,0)
+  assert.deepEqual((await roster(newcomer)).ids,[1,2])
+  await newcomer.reader.cancel()
+  const back=await connect('',{cookie:loser.cookie},true)
+  assert.equal(back.state.id,0)
+  assert.deepEqual(await (await back.claim(device)).json(),{id:null})
+  await back.reader.cancel()
+})
+
+test('the register and preview expose only the scheduled pool',async t=>{
+  const portraits=sample.data.portraits.map((p,i)=>({...p,historical:i>=2}))
+  const roster={first:3,interval:2,through:3,laterInterval:4,historicalOrder:[portraits[3].key,portraits[2].key]}
+  const {connect,get}=await serve(t,true,{...sample,data:{...sample.data,portraits,roster}})
+  const visitor=await connect()
+  const headers={cookie:visitor.cookie}
+  assert.deepEqual(await (await get(visitor.base+'roster',{headers})).json(),{size:3,ids:[]})
+  assert.equal((await get(visitor.base+'portrait/3',{headers})).status,404)
+  const preview=await connect('?preview=4')
+  assert.deepEqual(await (await get(preview.base+'roster')).json(),{size:3,ids:[1,2,3]})
+  for(const [id,p] of [[3,portraits[3]],[4,portraits[0]]]){
+    const res=await get(preview.base+'portrait/'+id)
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()),await sample.read(p.src))
+    assert.equal(res.headers.has('x-decoration'),id===4)
+  }
+})
+
+test('a verification outage or preview cannot allocate a face',async t=>{
+  const guard={siteKey:'fixture-site',verify:async()=>{throw Error('offline')}}
+  const {connect,advance,get}=await serve(t,true,sample,guard)
+  const device='d'.repeat(32)
+  const preview=await connect('?preview=1',{},true)
+  assert.equal((await preview.claim(device)).status,403)
+  await preview.reader.cancel()
+  const tab=await connect('',{},true)
+  await tab.post('resume')
+  await tab.post('start')
+  advance(10000)
+  assert.equal((await tab.claim(device)).status,503)
+  const roster=await get(tab.base+'roster',{headers:{cookie:tab.cookie}})
+  assert.deepEqual((await roster.json()).ids,[])
+  await tab.reader.cancel()
+})
+
+test('repairs and excess elapsed time cannot earn a face',()=>{
+  const data=structuredClone(sample.data)
+  data.rules.wear=4000
+  const play=game(data,0,42)
+  assert.ok(play.advance(30000,true).repair)
+  assert.equal(play.blownMs,4000)
+  play.advance(60000,true)
+  assert.equal(play.blownMs,4000)
+  finishRepair(play)
+  play.advance(3200,true)
+  assert.equal(play.blownMs,7200)
 })

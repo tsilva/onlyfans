@@ -15,6 +15,7 @@
     },
     {
       "key": "dot-1",
+      "historical": true,
       "index": 1,
       "src": "art/dot-1.webp",
       "detail": "art/dot-1-large.webp"
@@ -27,6 +28,7 @@
     },
     {
       "key": "dot-3",
+      "historical": true,
       "index": 3,
       "src": "art/dot-3.webp",
       "detail": "art/dot-3-large.webp"
@@ -158,7 +160,7 @@
     }
   ],
   "rules": {
-    "wear": 5000,
+    "wear": 15000,
     "wait": 6000,
     "interval": 4000,
     "delay": 250

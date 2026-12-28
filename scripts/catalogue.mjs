@@ -1,4 +1,5 @@
 import {checkArt,localCatalogue} from '../catalogue.mjs'
+import {discoveryOrder} from '../roster.mjs'
 import {publish,r2,verifyR2} from '../r2.mjs'
 
 const [command,revision,...extra]=process.argv.slice(2)
@@ -13,6 +14,7 @@ try{
     console.log('Read-only verification passed')
   }else{
     const catalogue=await localCatalogue('.local/catalogue')
+    discoveryOrder(catalogue.data.portraits,catalogue.data.roster)
     await checkArt(catalogue)
     if(command==='publish'){
       const published=await publish(catalogue,r2(process.env,true),revision)

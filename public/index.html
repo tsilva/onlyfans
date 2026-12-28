@@ -17,7 +17,7 @@
 <main>
 <img class="sky" src="/art/sky.webp" alt="">
 <div class="controls fan-tools">
-<div id="count" aria-live="polite"><span></span></div>
+<button id="count" aria-live="polite" aria-haspopup="dialog" disabled><span></span></button>
 <button class="speak" aria-label="Edit your fan’s message" title="Give your fan a message" aria-haspopup="dialog" disabled><span>
 <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" aria-hidden="true"><path d="M29 14c0 6-5.8 10-13 10l-8 5 1-6.5C5 21 3 18 3 14 3 8 8 4 16 4s13 4 13 10Z"/><path stroke-width="3.6" stroke-linecap="round" d="M10 14h.1m5.9 0h.1m5.9 0h.1"/></svg>
 </span></button>
@@ -34,6 +34,12 @@
 <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M1 11h6L16 4v24l-9-7H1z"/><g stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"><path class="mute" d="m21 12 8 8m-8 0 8-8"/><path class="waves" d="M21 10q5 6 0 12M25 5q10 11 0 22"/></g></svg>
 </span></button>
 </nav>
+<aside id="application" hidden>
+  <div class="ticket"><span role="status"></span> <button hidden>Retry</button>
+    <progress max="10000" value="0" aria-label="Time spent blowing"></progress>
+  </div>
+  <div id="verify"></div>
+</aside>
 <div id="receipt" role="status" hidden></div>
 <header><h1><img src="/art/title.webp" width="1500" height="352" style="height:auto" alt="Only Fans"></h1><p class="tag">Hold to blow.</p></header>
 <canvas id="stage" aria-label="Hold and drag to blow. Aim at an edge to travel, or use arrow keys. Press Home to return. Hover or tap to inspect a face."></canvas>
@@ -72,6 +78,29 @@
   <footer><span class="stamp"></span><span><span class="due"></span> <span id="eta"></span></span></footer>
 </aside>
 </main>
+<dialog id="roster" aria-labelledby="rosterTitle">
+  <button class="close" aria-label="Close roster">×</button>
+  <div class="office">Ministry of Facial Allocation</div>
+  <h2 id="rosterTitle">Fan register</h2>
+  <div class="ledger"><span></span><strong></strong></div>
+  <div class="sheets" tabindex="0" aria-label="Faces in discovery order"></div>
+  <footer><span class="stamp">Public record</span><button class="dismiss">Back to the crowd</button></footer>
+</dialog>
+<template id="silhouette">
+  <svg viewBox="0 0 100 100" aria-hidden="true" fill="currentColor">
+    <path d="M12 89Q17 73 35 70L39 66Q32 61 30 49L26 48 24 36 29 36 31 26 70 26 72 36 76 36 74 48 70 49Q68 60 61 66L65 70Q83 73 88 89Z"/>
+    <path d="M6 34Q7 30 25 28L32 10Q34 5 41 7L50 10 60 6Q66 5 68 10L75 28Q93 30 94 34Q91 39 50 39T6 34"/>
+    <path d="M24 28Q49 34 76 28" fill="none" stroke="var(--ivory)" stroke-width="3"/>
+    <text x="50" y="71" text-anchor="middle" fill="var(--ivory)" font-family="Georgia" font-size="35">?</text>
+  </svg>
+</template>
+<dialog id="assignment" aria-labelledby="assignedTitle">
+  <div class="office">Ministry of Facial Allocation</div>
+  <h2 id="assignedTitle">Notice of assignment</h2>
+  <div class="mug"><img alt="Your assigned face"><strong></strong></div>
+  <div class="body"></div>
+  <footer><span class="stamp">Assigned</span><button class="dismiss" autofocus>Find my face</button></footer>
+</dialog>
 <dialog id="help" aria-labelledby="formTitle">
 <button class="close" aria-label="Close">×</button>
 <div class="office"></div>

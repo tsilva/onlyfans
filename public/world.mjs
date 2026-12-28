@@ -26,7 +26,7 @@ const offsetY=id=>(noise(id+40)-.5)*.24
 export function world(w,h,total,fan,blocks){
   const small=total<=24
   const slots=small?arrange(w,h,total,fan,blocks):null
-  const margin=small?Math.max(...slots.map(s=>s.d))*1.28:0
+  const margin=small&&total?Math.max(...slots.map(s=>s.d))*1.28:0
   const side=small?1:Math.ceil(Math.sqrt(total))
   const low=-Math.floor((side-1)/2)
   const pitch=Math.sqrt(w*h/25)
@@ -38,7 +38,7 @@ export function world(w,h,total,fan,blocks){
   const normalize=n=>low+wrap(n-low,side)
   function center(id){
     if(small)return {x:0,y:0}
-    const p=seat(id)
+    const p=seat(id||1)
     // At rest frame whole rows. Keep the requested face clear of the
     // motor on wide screens and below its stand on a narrow phone.
     const column=Math.floor(cols*.26-.5)

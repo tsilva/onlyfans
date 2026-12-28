@@ -161,3 +161,17 @@ export function fanPlayer(ctx){
     voice={source,gain}
   }
 }
+
+// A short rising bubble with a soft tail, sharing the motor's mute control.
+export function facePop(ctx){
+  const tone=ctx.createOscillator(),gain=ctx.createGain(),t=ctx.currentTime
+  tone.frequency.setValueAtTime(190,t)
+  tone.frequency.exponentialRampToValueAtTime(820,t+.063)
+  gain.gain.setValueAtTime(0,t)
+  gain.gain.linearRampToValueAtTime(.17,t+.008)
+  gain.gain.exponentialRampToValueAtTime(.0001,t+.14)
+  tone.connect(gain).connect(ctx.destination)
+  tone.onended=()=>{tone.disconnect();gain.disconnect()}
+  tone.start(t)
+  tone.stop(t+.15)
+}

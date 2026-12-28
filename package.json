@@ -13,6 +13,7 @@
     "catalogue:publish": "node scripts/catalogue.mjs publish"
   },
   "dependencies": {
+    "@neoprintjs/core": "0.3.2",
     "aws4fetch": "1.0.20"
   }
 }
