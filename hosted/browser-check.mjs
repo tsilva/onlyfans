@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto'
 import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises'
 import {dirname,join} from 'node:path'
 import {pathToFileURL} from 'node:url'
+import {setTimeout as delay} from 'node:timers/promises'
 
 // The final job checks out only hosted/. Load the same isolated Lighthouse
 // observer as the publisher and verify all its inputs before importing it.
@@ -18,17 +19,38 @@ const files={
   'release-audit/browser/pnpm-workspace.yaml':'d49a9bfa64038a83e4481b0689a62ea82f64b45360b2d5b7b4663da325833e0d',
 }
 
+export async function observerInput(name,pause=delay){
+  assert(Object.hasOwn(files,name))
+  const url='https://raw.githubusercontent.com/tsilva/.github/'+revision+'/.github/actions/'+name
+  for(let attempt=0;;attempt++){
+    try{
+      const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(10000)})
+      if(response.status===200){
+        const bytes=Buffer.from(await response.arrayBuffer())
+        assert.equal(createHash('sha256').update(bytes).digest('hex'),files[name],'Changed observer input '+name)
+        return bytes
+      }
+      await response.body?.cancel()
+      if(attempt===3||![408,429,500,502,503,504].includes(response.status))
+        throw Error('Missing shared observer input '+name+' HTTP '+response.status)
+    }catch(error){
+      if(attempt===3||!['TypeError','TimeoutError'].includes(error.name))throw error
+    }
+    await pause(500*2**attempt)
+  }
+}
+
 export async function loadObserver(root){
-  await Promise.all(Object.entries(files).map(async ([name,digest])=>{
-    const url='https://raw.githubusercontent.com/tsilva/.github/'+revision+'/.github/actions/'+name
-    const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(15000)})
-    assert.equal(response.status,200,'Missing shared observer input '+name)
-    const bytes=Buffer.from(await response.arrayBuffer())
-    assert.equal(createHash('sha256').update(bytes).digest('hex'),digest,'Changed observer input '+name)
-    const path=join(root,name)
-    await mkdir(dirname(path),{recursive:true})
-    await writeFile(path,bytes,{flag:'wx'})
-  }))
+  const paths=Object.keys(files)
+  for(let i=0;i<paths.length;i+=3){
+    const group=paths.slice(i,i+3)
+    const inputs=await Promise.all(group.map(name=>observerInput(name)))
+    for(const [index,name] of group.entries()){
+      const path=join(root,name)
+      await mkdir(dirname(path),{recursive:true})
+      await writeFile(path,inputs[index],{flag:'wx'})
+    }
+  }
   return import(pathToFileURL(join(root,'publish-r2-assets/observer.mjs')))
 }
 

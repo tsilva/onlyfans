@@ -1,5 +1,5 @@
 import test from 'node:test'
-import {readManifest,permitRequest,validSessionCookie,observe} from './browser-check.mjs'
+import {observerInput,readManifest,permitRequest,validSessionCookie,observe} from './browser-check.mjs'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {browserSettings,verifyRelease} from './release.mjs'
@@ -125,4 +125,20 @@ test('a manifest needs verified headers and only a confirmed challenge allows a 
   options={status:403,headers:{'cf-mitigated':'challenge'}}
   assert.equal(await (await read()).text(),'fixture')
   assert.equal(closed,1)
+})
+
+test('observer retries temporary GitHub outages but never accepts a modified input',async t=>{
+  const name='publish-r2-assets/delivery.mjs'
+  const pauses=[]
+  let statuses=[503,502,200]
+  t.mock.method(globalThis,'fetch',async()=>new Response('changed',{status:statuses.shift()}))
+  const get=()=>observerInput(name,ms=>pauses.push(ms))
+  await assert.rejects(get(),/Changed observer input/)
+  assert.deepEqual(pauses,[500,1000])
+  statuses=[404]
+  await assert.rejects(get(),/HTTP 404/)
+  assert.equal(pauses.length,2)
+  statuses=[503,503,503,503]
+  await assert.rejects(get(),/HTTP 503/)
+  assert.equal(pauses.length,5)
 })
