@@ -149,21 +149,20 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
         const active=[...streams].filter(p=>p.address===address).length
         if(active>=64||visitors.get(cookie)?.peers.size>=8)return finish(429)
         let s=sessions.get(req.headers['last-event-id'])
-        if(!s||s.preview!==preview||s.cookie!==(preview?undefined:cookie)){
+        if(!s||s.preview!==preview||s.cookie!==(preview?undefined:cookie))
+          s=!preview&&visitors.get(cookie)
+        if(!s){
           const limit=limits.get(address)
           if(limit&&limit.until>now){
             if(++limit.count>12)return finish(429)
           }else limits.set(address,{count:1,until:now+60000})
-          s=!preview&&visitors.get(cookie)
-          if(!s){
-            const visitor=preview?{id:Math.min(3,preview),seed:preview}:crowd.visit(cookie)
-            const first=preview?data.models.find(m=>m.name===params.get('model')):undefined
-            const play=game(data,visitor.id,visitor.seed,visitor.state,first)
-            s={play,preview,cookie:visitor.cookie,seed:visitor.seed,challenge:randomUUID(),
-              peers:new Map(),last:now,unsaved:0,credits:120,updated:now}
-            sessions.set(play.sid,s)
-            if(!preview)visitors.set(visitor.cookie,s)
-          }
+          const visitor=preview?{id:Math.min(3,preview),seed:preview}:crowd.visit(cookie)
+          const first=preview?data.models.find(m=>m.name===params.get('model')):undefined
+          const play=game(data,visitor.id,visitor.seed,visitor.state,first)
+          s={play,preview,cookie:visitor.cookie,seed:visitor.seed,challenge:randomUUID(),
+            peers:new Map(),last:now,unsaved:0,credits:120,updated:now}
+          sessions.set(play.sid,s)
+          if(!preview)visitors.set(visitor.cookie,s)
         }
         if(!preview)res.setHeader('Set-Cookie',cookieName+'='+s.cookie+'; Path=/events; Max-Age=34560000; HttpOnly; SameSite=Lax'+(process.env.NODE_ENV==='production'?'; Secure':''))
         advance(s,now)

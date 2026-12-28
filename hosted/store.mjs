@@ -72,12 +72,18 @@ export async function prepare(pool,data){
   return {digest,byKey,order}
 }
 
-export async function admit(db,bucket){
-  const result=await db.query(`INSERT INTO fan_game.limits AS l VALUES ($1,now()+interval '1 minute',1)
+export async function admit(db,bucket,owner,now){
+  // A fresh document has no Last-Event-ID. Only a live session for the
+  // cookie's owner can rejoin without consuming a new admission.
+  const result=await db.query(`INSERT INTO fan_game.limits AS l
+    SELECT $1,now()+interval '1 minute',1
+    WHERE NOT EXISTS (SELECT FROM fan_game.players WHERE owner=$2
+      AND (session->>'last')::bigint >= $3::bigint)
     ON CONFLICT (bucket) DO UPDATE SET
       hits=CASE WHEN l.expires<=now() THEN 1 ELSE l.hits+1 END,
       expires=CASE WHEN l.expires<=now() THEN excluded.expires ELSE l.expires END
-    RETURNING hits`,[bucket])
+    RETURNING hits`,[bucket,owner,now-sessionLifetime])
+  if(!result.rowCount)return true
   if(result.rows[0].hits===1){
     await db.query(`WITH expired AS (DELETE FROM fan_game.limits WHERE expires<now())
       DELETE FROM fan_game.players p WHERE touched<now()-interval '1 day'

@@ -150,6 +150,15 @@ test('disposable PostgreSQL register across workers',async t=>{
     now+=20000
     assert.equal((await idle('pulse')).blown,6000)
     await assert.rejects(idle('claim'),{status:409})
+    // Disconnect notifications can arrive late. Keep the eight-tab cap
+    // while allowing a reload to take the place of an expired lease.
+    const visitor=randomUUID()
+    const openTab=()=>a(visitor,null,randomUUID(),'open','tabs')
+    const original=await openTab()
+    for(let i=1;i<8;i++)await openTab()
+    await assert.rejects(openTab(),{status:429})
+    now+=6001
+    assert.equal((await openTab()).sid,original.sid)
     const requests=[]
     const servers=await Promise.all(pools.map(async pool=>{
       const handle=await createHandler({pool,guard,hostname,catalogue:{...sample,data},clock:()=>now})
@@ -165,15 +174,18 @@ test('disposable PostgreSQL register across workers',async t=>{
       req.end(options.body)
     })
     try{
-      const events=await request(0,'/events')
-      assert.equal(events.statusCode,200)
-      const cookie=events.headers['set-cookie'][0].split(';')[0]
-      let block=''
-      for await(const chunk of events.iterator({destroyOnReturn:false})){
-        block+=chunk
-        if(block.includes('event: session')&&block.endsWith('\n\n'))break
+      async function opening(events){
+        assert.equal(events.statusCode,200)
+        let block=''
+        for await(const chunk of events.iterator({destroyOnReturn:false})){
+          block+=chunk
+          if(block.includes('event: session')&&block.endsWith('\n\n'))break
+        }
+        return JSON.parse(block.match(/^data: (.+)$/m)[1])
       }
-      const state=JSON.parse(block.match(/^data: (.+)$/m)[1])
+      const events=await request(0,'/events')
+      const state=await opening(events)
+      const cookie=events.headers['set-cookie'][0].split(';')[0]
       assert.deepEqual(state.roster,{size:3,ids:[1]})
       const headers={cookie,'X-Play':state.channel}
       const get=(path,worker=1)=>request(worker,'/events/'+state.sid+'/'+path,{headers})
@@ -218,6 +230,25 @@ test('disposable PostgreSQL register across workers',async t=>{
       for(const roster of await Promise.all([register(0),register(1)]))
         assert.deepEqual(roster,{size:3,ids:[1,2]})
       events.destroy()
+      await Promise.all(requests)
+      // Repeated page loads carry only the cookie, even across workers.
+      for(let i=0;i<16;i++){
+        const reload=await request(i%2,'/events',{headers:{cookie}})
+        const back=await opening(reload)
+        assert.equal(back.id,2)
+        assert.equal(back.sid,state.sid)
+        assert.notEqual(back.channel,state.channel)
+        reload.destroy()
+        await requests.at(-1)
+      }
+      for(let i=0;i<11;i++)await a(randomUUID(),null,randomUUID(),'open','127.0.0.1')
+      assert.equal((await request(1,'/events')).statusCode,429)
+      const back=await request(0,'/events',{headers:{cookie}})
+      assert.equal((await opening(back)).id,2)
+      back.destroy()
+      await requests.at(-1)
+      now+=120001
+      assert.equal((await request(0,'/events',{headers:{cookie}})).statusCode,429)
     }finally{
       for(const server of servers){
         server.closeAllConnections()

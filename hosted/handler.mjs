@@ -42,6 +42,8 @@ async function stream(res,update,address,cookie){
   res.once('close',()=>stop.abort())
   const deadline=Date.now()+240000
   try{
+    // The page can disappear while the opening transaction waits for the lock.
+    if(res.destroyed)return
     res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no',
       'Set-Cookie':'__Host-fan='+cookie+'; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax'})
     res.write('retry: 1500\nid: '+sid+'\n')

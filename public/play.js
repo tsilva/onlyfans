@@ -1260,10 +1260,24 @@ function start(){
     query.set('preview',preview)
     if(params.has('model'))query.set('model',params.get('model'))
   }
-  const stream=new EventSource('/events'+(preview?'?'+query:''))
-  stream.onerror=()=>notice(stream.readyState===EventSource.CLOSED?'Unable to join. Refresh the page.':'Reconnecting to the crowd…')
+  join('/events'+(preview?'?'+query:''))
+  requestAnimationFrame(animate)
+}
+function join(url,delay=2000){
+  const stream=new EventSource(url)
+  stream.onerror=()=>{
+    // Let EventSource handle ordinary disconnects. A refused opening
+    // closes it permanently, so retry across the one-minute join window.
+    if(stream.readyState===EventSource.CLOSED){
+      stream.onerror=null
+      if(delay>32000)return notice('Unable to join. Please try again later.')
+      setTimeout(()=>join(url,delay*2),delay)
+    }
+    notice('Reconnecting to the crowd…')
+  }
   stream.addEventListener('session',event=>{
     const state=JSON.parse(event.data)
+    delay=2000
     $('#receipt').hidden=true
     if(state.id!==myId){
       writer?.dispose()
@@ -1332,6 +1346,5 @@ function start(){
   })
   stream.addEventListener('phrase',event=>showPhrase(JSON.parse(event.data)))
   stream.onmessage=event=>population(Number(event.data))
-  requestAnimationFrame(animate)
 }
 start()

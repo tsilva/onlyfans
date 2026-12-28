@@ -778,6 +778,27 @@ test('R2 publication signs requests, verifies reads and rejects conflicting or i
   assert.equal((await readR2(reader)).data.phrases[0],'Edited')
 })
 
+test('hard refreshes restore a claimed face without spending new visitor joins',async t=>{
+  const {connect,get,advance}=await serve(t)
+  const owner=await connect('',{},true)
+  await owner.post('resume')
+  await owner.post('start')
+  advance(unlockMs)
+  await owner.post('stop')
+  assert.equal((await owner.claim('a'.repeat(32))).status,200)
+  await owner.reader.cancel()
+  // A new document has the cookie but no Last-Event-ID.
+  const headers={cookie:owner.cookie}
+  for(let i=0;i<16;i++){
+    const {state}=await connect('',headers)
+    assert.equal(state.id,1)
+    assert.equal(state.sid,owner.state.sid)
+  }
+  for(let i=0;i<11;i++)await connect()
+  assert.equal((await get('/events')).status,429)
+  assert.equal((await connect('',headers)).state.id,1)
+})
+
 test('rotating cookies cannot generate unlimited new visitor claims',async t=>{
   const {connect,get,advance}=await serve(t)
   for(let i=0;i<12;i++)await connect()

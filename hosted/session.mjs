@@ -3,7 +3,7 @@ import {game,unlockMs} from '../game.mjs'
 import {messageText} from '../public/speech.mjs'
 import {admit,allocate,player,sessionLifetime,transaction} from './store.mjs'
 
-const lease=6000
+const lease=6000,maxTabs=8
 export function requireState(ok,status=404){
   if(!ok)throw Object.assign(Error('Invalid game request'),{status})
 }
@@ -14,7 +14,7 @@ export function sessions(pool,data,store,guard,clock){
   return async function transition(owner,sid,channel,action,input){
     return transaction(pool,async db=>{
       const opening=action==='open'
-      if(opening)requireState(await admit(db,store.digest('address',input)),429)
+      if(opening)requireState(await admit(db,store.digest('address',input),owner,clock()),429)
       const pulse=action==='pulse'
       const row=await player(db,owner,opening,pulse?channel:null,pulse?input:null)
       const now=clock()
@@ -36,7 +36,8 @@ export function sessions(pool,data,store,guard,clock){
       for(const [key,t] of Object.entries(s.tabs)){
         if(t.until<now){
           t.blowing=t.visible=false
-          if(now-t.until>30000)delete s.tabs[key]
+          // Give late pulses a grace period unless a new stream needs the slot.
+          if(now-t.until>30000||opening&&Object.keys(s.tabs).length>=maxTabs)delete s.tabs[key]
         }else Object.assign(t.events,changes)
       }
       const allocation=()=>row.id?(row.unread?{letter:data.assignment?{lines:data.assignment.lines}:true}:undefined):
@@ -45,7 +46,7 @@ export function sessions(pool,data,store,guard,clock){
       const roster=row.roster&&{size:store.order.length,ids:row.roster}
       let result
       if(opening){
-        requireState(Object.keys(s.tabs).length<8,429)
+        requireState(Object.keys(s.tabs).length<maxTabs,429)
         s.tabs[channel]={visible:false,blowing:false,until:now+lease,events:{}}
         result={...state(),channel,message:row.message,total:row.total,roster,registryNotice:data.registryNotice}
       }else{

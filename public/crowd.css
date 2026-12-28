@@ -13,7 +13,11 @@ img,svg{display:block;width:100%;pointer-events:none;-webkit-user-drag:none}
 header{position:absolute;inset:calc(3.2 * var(--h)) 0 auto;text-align:center;z-index:3;pointer-events:none}
 .tag{position:relative;display:inline-block;font-size:clamp(14px,min(2.35vw,2.35 * var(--h)),30px);letter-spacing:-.04em;margin:calc(-1.6 * var(--h)) auto 0;vertical-align:top;transform:rotate(-2.3deg);filter:var(--shadow);padding:.28em .92em .23em}
 .tag:empty{visibility:hidden}
-.tag:before{position:absolute;content:'';z-index:-1;inset:0;background:linear-gradient(95deg,#efdaaf,#fff3d4 26%,#ffedcd 70%,#efdbb2);clip-path:polygon(0 3%,16% 1%,51% 3%,77% 0,100% 4%,99% 28%,99.7% 50%,99% 65%,100% 100%,69% 97%,32% 100%,.4% 98%,1% 77%,.2% 55%,.8% 30%)}
+.tag::before,#fan-tip::before{
+  position:absolute;content:'';z-index:-1;inset:0;
+  background:linear-gradient(95deg,#efdaaf,#fff3d4 26%,#ffedcd 70%,#efdbb2);
+  clip-path:polygon(0 3%,16% 1%,51% 3%,77% 0,100% 4%,99% 28%,99.7% 50%,99% 65%,100% 100%,69% 97%,32% 100%,.4% 98%,1% 77%,.2% 55%,.8% 30%)
+}
 .rotor,.grille{position:absolute;left:49.75%;top:var(--motor-top,33.8%);transform:translate(-50%,-50%);width:var(--rotor-width,69%)}
 .rotor img{will-change:transform}
 .grille{width:var(--grille-width,99%)}
@@ -55,13 +59,9 @@ h1.flutter img:first-child{visibility:hidden}
 .prop:focus-visible{outline:2px dashed var(--ink);outline-offset:3px}
 #fan-tip{
   position:absolute;z-index:5;top:calc(100% + .75em);left:50%;translate:-50% 0;
-  width:max-content;max-width:94vw;text-align:center;text-wrap:balance;padding:.45em .9em;
+  width:max-content;max-width:94vw;text-align:center;text-wrap:balance;padding:.55em 1.1em;
   font-size:clamp(12px,1.8dvh,18px);line-height:1.25;overflow-wrap:anywhere;
-  background:#fff8df;border:2px solid;border-radius:.65em;filter:var(--shadow)
-}
-#fan-tip::before{
-  content:'';position:absolute;top:-2px;left:50%;width:.7em;aspect-ratio:1;
-  background:inherit;border:solid;border-width:2px 0 0 2px;transform:translate(-50%,-50%) rotate(45deg)
+  rotate:1.6deg;filter:var(--shadow)
 }
 #fan-tip strong{position:relative;display:block;font:bold 1.24em/1.15 Georgia,serif;color:#922711}
 @media(max-height:500px){
