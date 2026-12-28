@@ -66,6 +66,15 @@ test('a fixture build keeps the game, catalogue and artwork off the public CDN',
   const image=name=>objects.find(o=>o.key.endsWith('/art/'+name)).url
   assert(html.includes('rel="icon" type="image/png" sizes="96x96" href="'+image('of.png')+'"'))
   for(const property of ['og:image','twitter:image'])assert(html.includes('"'+property+'" content="'+image('share.png')+'"'))
+  const title=html.match(/<title>([^<]+)<\/title>/)[1]
+  const description=html.match(/<meta name="description" content="([^"]+)">/)[1]
+  for(const prefix of ['og','twitter']){
+    assert(html.includes('"'+prefix+':title" content="'+title+'"'))
+    assert(html.includes('"'+prefix+':description" content="'+description+'"'))
+    assert(html.includes('"'+prefix+':image:alt" content="White OF monogram on a blue circle."'))
+  }
+  assert(html.includes('<link rel="canonical" href="https://onlyfans.tsilva.eu/">'))
+  assert(html.includes('<meta property="og:url" content="https://onlyfans.tsilva.eu/">'))
   const style=objects.find(o=>o.key.endsWith('/crowd.css'))
   assert(headers.Link.includes('<'+style.url+'>; rel=preload'))
   assert(html.includes(style.url))

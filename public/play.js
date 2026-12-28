@@ -546,7 +546,7 @@ for(const button of document.querySelectorAll('.share')){
       timer=setTimeout(()=>status.textContent='',3600)
     }catch{
       if(navigator.share){
-        try{await navigator.share({title:'Only Fans',url:link});return}
+        try{await navigator.share({title:document.title,url:link});return}
         catch(err){if(err.name==='AbortError')return}
       }
       window.prompt('Copy this link to share with others',link)
