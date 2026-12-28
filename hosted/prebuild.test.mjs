@@ -87,6 +87,11 @@ test('a fixture build keeps the game, catalogue and artwork off the public CDN',
     const bytes=await readFile(join(publication,file.key))
     assert.equal(bytes.readUInt32BE(16),width)
     assert.equal(bytes.readUInt32BE(20),height)
+    // Both the favicon and the card must keep their white background.
+    assert.equal(bytes[25]&4,0,name+' has a PNG alpha channel')
+    for(let offset=8;offset<bytes.length;offset+=12+bytes.readUInt32BE(offset)){
+      assert.notEqual(bytes.toString('ascii',offset+4,offset+8),'tRNS',name+' has PNG transparency')
+    }
   }
   const fn=join(output,'functions/game.func')
   const config=JSON.parse(await readFile(join(fn,'.vc-config.json')))
