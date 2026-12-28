@@ -7,7 +7,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 
 // The final job checks out only hosted/. Load the same isolated Lighthouse
 // observer as the publisher and verify all its inputs before importing it.
-const revision='533b88de3f94f60546d5131fad54262eaa28b25d'
+const revision='6961c3c2c9d5b780b4c51f45f5dbee548060819a'
 const files={
   'publish-r2-assets/observer.mjs':'cd1f9bfd3e3d48d8651f113826bf526e5fd3a7ec3253cf06a28bb4b34c795d2d',
   'publish-r2-assets/delivery.mjs':'9c37cd2ee81928b36d3777e1aee345736148d2dc31d2eb4132e32d20f40a13f3',

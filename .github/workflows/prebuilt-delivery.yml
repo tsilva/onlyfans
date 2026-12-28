@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   settings:
-    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@533b88de3f94f60546d5131fad54262eaa28b25d
+    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@6961c3c2c9d5b780b4c51f45f5dbee548060819a
     with:
       operation: settings
 
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: tsilva/.github
-          ref: 533b88de3f94f60546d5131fad54262eaa28b25d
+          ref: 6961c3c2c9d5b780b4c51f45f5dbee548060819a
           path: delivery
           persist-credentials: false
           sparse-checkout: .github/actions/production-delivery
@@ -46,7 +46,7 @@ jobs:
           npm ci --ignore-scripts --min-release-age=1
           npm ci --prefix hosted --ignore-scripts --min-release-age=1
           node hosted/release.mjs settings
-      - uses: tsilva/.github/.github/actions/sentry-browser-assets@533b88de3f94f60546d5131fad54262eaa28b25d
+      - uses: tsilva/.github/.github/actions/sentry-browser-assets@6961c3c2c9d5b780b4c51f45f5dbee548060819a
         with:
           browser-sources: '["public/play.js","public/allocation.mjs","public/fans.mjs","public/layout.mjs","public/motion.mjs","public/resolution.mjs","public/speech.mjs","public/world.mjs"]'
           handoff: 'true'
@@ -91,13 +91,13 @@ jobs:
 
   upload:
     needs: build
-    uses: tsilva/.github/.github/workflows/production-sentry-upload.yml@533b88de3f94f60546d5131fad54262eaa28b25d
+    uses: tsilva/.github/.github/workflows/production-sentry-upload.yml@6961c3c2c9d5b780b4c51f45f5dbee548060819a
     with:
       artifact_id: ${{ needs.build.outputs.maps }}
 
   publish-assets:
     needs: build
-    uses: tsilva/.github/.github/workflows/onlyfans-assets.yml@533b88de3f94f60546d5131fad54262eaa28b25d
+    uses: tsilva/.github/.github/workflows/onlyfans-assets.yml@6961c3c2c9d5b780b4c51f45f5dbee548060819a
     with:
       artifact: ${{ needs.build.outputs.assets }}
       manifest: ${{ needs.build.outputs.manifest }}
@@ -125,7 +125,7 @@ jobs:
   verified-stage:
     needs: [settings, build, receipts]
     if: needs.settings.outputs.previous != ''
-    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@533b88de3f94f60546d5131fad54262eaa28b25d
+    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@6961c3c2c9d5b780b4c51f45f5dbee548060819a
     with:
       operation: stage
       package: ${{ needs.build.outputs.package }}
@@ -139,7 +139,7 @@ jobs:
     permissions:
       actions: read
     steps:
-      - uses: tsilva/.github/.github/actions/release-audit@533b88de3f94f60546d5131fad54262eaa28b25d
+      - uses: tsilva/.github/.github/actions/release-audit@6961c3c2c9d5b780b4c51f45f5dbee548060819a
         with:
           mode: cache-gate
       - name: Require the broker's verified deployment and package digest
@@ -150,7 +150,7 @@ jobs:
 
   promotion:
     needs: [settings, build, verified-stage, verify, receipts, upload]
-    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@533b88de3f94f60546d5131fad54262eaa28b25d
+    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@6961c3c2c9d5b780b4c51f45f5dbee548060819a
     with:
       operation: promote
       previous: ${{ needs.settings.outputs.previous }}
@@ -175,7 +175,7 @@ jobs:
 
   refresh-pages:
     needs: promote
-    uses: tsilva/.github/.github/workflows/refresh-onlyfans.yml@533b88de3f94f60546d5131fad54262eaa28b25d
+    uses: tsilva/.github/.github/workflows/refresh-onlyfans.yml@6961c3c2c9d5b780b4c51f45f5dbee548060819a
 
   verify-pages:
     needs: [promote, refresh-pages, verified-stage, build]
