@@ -54,7 +54,6 @@ export async function roster(base,mine,go){
       }else{
         button.disabled=true
         button.append($('#silhouette').content.cloneNode(true))
-        button.classList.toggle('next',i===ids.length)
         label.textContent='#'+(i+1)
         button.setAttribute('aria-label','Undiscovered face '+(i+1))
       }

@@ -378,7 +378,7 @@ function population(count){
   if(count===total&&map||!Number.isSafeInteger(count)||count<0)return
   total=count
   const formatted=count.toLocaleString('en-US')+(count===1?' fan':' fans')
-  $('#count span').textContent=count>=100000&&innerWidth<1100?
+  $('.fan-count').textContent=count>=100000&&innerWidth<1100?
     count.toLocaleString('en-US',{notation:'compact'})+' fans':formatted
   $('#count').disabled=false
   $('#count').setAttribute('aria-label',formatted+' · Open fan registry')

@@ -30,8 +30,9 @@ h1{margin:auto;width:min(51vw,65dvh);transform:rotate(-1deg);filter:drop-shadow(
 .fan-tools{left:var(--margin)}
 nav{right:var(--margin)}
 #count{font-size:clamp(15px,1.52vw,24px)}
-#count>span{display:block;background:var(--ivory);transform:rotate(-4deg);padding:.5em .84em .43em;white-space:nowrap}
-#count>span:empty{display:none}
+#count>span{background:var(--ivory);padding:.5em .84em .43em;white-space:nowrap}
+#count:disabled{display:none}
+#count svg{width:.9em}
 .controls :is(button,a){color:inherit;border-radius:50%;width:clamp(39px,4vw,61px);aspect-ratio:1;pointer-events:auto}
 .controls :is(button,a)>span{display:grid;place-items:center;width:100%;height:100%;background:var(--ivory);border-radius:50% 49% 53% 47%;transform:rotate(6deg);transition:transform .15s;pointer-events:none}
 .controls :is(button,a):hover>span{transform:rotate(-9deg) scale(1.09)}
@@ -60,16 +61,18 @@ dialog{--wax:#ac2812;color:#332419;border:.3em double;outline:.36em solid #edd7a
 dialog::backdrop{background:#241c154a}
 @media(forced-colors:none){
   :is(dialog,.sheets,.letter,#message)::-webkit-scrollbar{width:13px;height:13px}
-  :is(dialog,.sheets,.letter,#message)::-webkit-scrollbar-track{
+  :is(dialog:not(#roster),.letter,#message)::-webkit-scrollbar-track{
     background:#edd7a9;box-shadow:inset 0 0 0 1px #80502d66
   }
   :is(dialog,.sheets,.letter,#message)::-webkit-scrollbar-thumb{
     min-height:32px;background:#ac2812;border:2px solid #edd7a9;border-radius:4px;
     box-shadow:inset 0 0 0 1px #632613
   }
-  :is(dialog,.sheets,.letter,#message)::-webkit-scrollbar-thumb:hover{background:#732211}
+  :is(dialog,.sheets,.letter,#message)::-webkit-scrollbar-thumb:hover{background-color:#732211}
+  :is(#roster,.sheets)::-webkit-scrollbar-thumb{border-color:transparent;background-clip:padding-box}
   @supports not selector(::-webkit-scrollbar){
-    :is(dialog,.sheets,.letter,#message){scrollbar-color:#ac2812 #edd7a9}
+    :is(dialog,.letter,#message){scrollbar-color:#ac2812 #edd7a9}
+    :is(#roster,.sheets){scrollbar-color:#ac2812 transparent}
   }
 }
 .close{position:absolute;right:.25em;top:.16em;width:1.45em;height:1.45em;font-size:1.45em}
@@ -223,7 +226,7 @@ footer{padding-top:.7em;border-top:3px double}
 
 /* The count doubles as the register's paper tab. */
 .controls #count{width:auto;aspect-ratio:auto;border-radius:0}
-.controls #count>span{display:block;transform:rotate(-4deg);border-radius:0}
+.controls #count>span{display:flex;align-items:center;gap:.35em;transform:rotate(-4deg);border-radius:0}
 .controls #count:hover>span{transform:rotate(0) scale(1.05)}
 #application{position:absolute;z-index:6;bottom:max(4dvh,env(safe-area-inset-bottom));left:50%;translate:-50% 0;pointer-events:none;text-align:center;filter:var(--shadow)}
 .ticket{margin:auto;width:max-content;max-width:90vw;text-wrap:balance;padding:.6em 1em;color:var(--ink);background:#ffcf51;rotate:-2deg;font-size:clamp(12px,1.9dvh,20px)}
@@ -244,7 +247,6 @@ footer{padding-top:.7em;border-top:3px double}
 .sheets button{position:relative;background:#fff2d6a8;border:1px solid #81643877;padding:.25em;box-shadow:1px 2px #84552b40;font-size:1em}
 .sheets button:disabled{background:#a78a5421;cursor:default;box-shadow:none;border-style:dashed;color:#6b553b}
 .sheets button.mine{background:#ffce48;border-color:var(--ink)}
-.sheets button.next{border:2px dashed var(--wax);color:var(--wax)}
 .sheets button:enabled:hover{rotate:-3deg;background:white}
 .sheets :is(img,svg){aspect-ratio:1;object-fit:contain}
 .sheets svg{opacity:.7}
