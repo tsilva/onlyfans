@@ -34,7 +34,7 @@
 <img class="sky" src="/art/sky.webp" width="1672" height="941" crossorigin alt="">
 </picture>
 <div class="controls fan-tools">
-<button id="count" aria-label="Open fan register" aria-live="polite" aria-haspopup="dialog" disabled><span></span></button>
+<button id="count" aria-label="Open fan registry" aria-live="polite" aria-haspopup="dialog" disabled><span></span></button>
 </div>
 <nav class="controls" aria-label="Fan controls">
 <button type="button" class="sound" aria-label="Fan sound" aria-pressed="true" title="Mute sound"><span>
@@ -111,15 +111,15 @@
 <dialog id="roster" aria-labelledby="rosterTitle">
   <button class="close" aria-label="Close roster">×</button>
   <div class="office">Ministry of Facial Allocation</div>
-  <h2 id="rosterTitle">Fan register</h2>
+  <h2 id="rosterTitle">Fan Registry</h2>
   <div class="recruit">
     <span></span>
-    <div class="share-link">
-      <button class="share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M8 11 17 6M8 13l9 5"/><g fill="currentColor"><circle cx="6" cy="12" r="2.7"/><circle cx="18" cy="5" r="2.7"/><circle cx="18" cy="19" r="2.7"/></g></svg>Share</button>
-      <div role="status" class="copied"></div>
-    </div>
+    <button class="share">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M8 11 17 6M8 13l9 5"/><g fill="currentColor"><circle cx="6" cy="12" r="2.7"/><circle cx="18" cy="5" r="2.7"/><circle cx="18" cy="19" r="2.7"/></g></svg>
+      <span aria-live="polite">Share with unregistered acquaintances</span>
+    </button>
   </div>
-  <p class="roster-error" role="alert" hidden>Could not load the register. Reopen to retry.</p>
+  <p class="roster-error" role="alert" hidden>Could not load the registry. Reopen to retry.</p>
   <div class="sheets" tabindex="0" aria-label="Faces in discovery order"></div>
   <footer><span class="stamp">Public record</span><button class="dismiss">Back to blowing</button></footer>
 </dialog>

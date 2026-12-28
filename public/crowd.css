@@ -43,16 +43,6 @@ h1.flutter img:first-child{visibility:hidden}
 #portrait{position:absolute;pointer-events:none;z-index:3}
 .help{font:bold clamp(24px,2.6vw,40px) Georgia,serif}
 .controls .help>span{transform:rotate(-6deg)}
-.share-link{position:relative;display:grid;place-items:center}
-.copied:not(:empty){
-  position:absolute;z-index:1;top:calc(100% + 13px);width:15em;max-width:60vw;
-  background:var(--ink);color:var(--ivory);font-size:clamp(12px,1.2vw,16px);
-  text-align:center;white-space:pre-line;line-height:1.35;padding:.55em .75em;pointer-events:none
-}
-.copied:not(:empty)::before{
-  content:'';position:absolute;bottom:100%;left:50%;margin-left:-8px;
-  border:8px solid transparent;border-top:0;border-bottom-color:var(--ink)
-}
 #receipt{top:calc(var(--margin) + clamp(53px,5vw,77px));right:var(--margin);padding:.5em .85em;background:#251c15;color:var(--ivory);font-size:clamp(12px,1.3vw,17px);transform:rotate(2deg)}
 #stage{position:absolute;inset:0;width:100%;height:100%}
 #stage{cursor:crosshair}
@@ -245,8 +235,9 @@ footer{padding-top:.7em;border-top:3px double}
 #roster[open]{display:flex;flex-direction:column}
 #roster .office{padding:0 2em}
 .recruit:not([hidden]){display:grid;justify-items:center;font-size:.86em;line-height:1.3;margin:.45em 0 .7em;gap:.65em;text-wrap:balance}
-.recruit .share{display:flex;align-items:center;gap:.45em;color:var(--wax);border:1px solid;padding:.34em .6em}
-.recruit .share svg{width:1.1em}
+.recruit .share{display:flex;min-width:0;max-width:100%;align-items:center;gap:.45em;color:var(--wax);border:1px solid;padding:.34em .6em}
+.recruit .share svg{flex:none;width:1.1em}
+.recruit .share span{width:38ch;text-wrap:balance}
 .recruit .share:hover{background:var(--wax);color:var(--ivory)}
 .roster-error{color:var(--wax)}
 .sheets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(5.3em,27%),1fr));gap:.5em;min-height:min(7em,49dvh);max-height:49dvh;overflow:auto;overscroll-behavior:contain;padding:.35em .25em;margin:0 0 .85em;align-content:start}

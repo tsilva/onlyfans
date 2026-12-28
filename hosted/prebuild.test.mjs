@@ -49,7 +49,7 @@ test('a fixture build keeps the game, catalogue and artwork off the public CDN',
   assert.deepEqual(modules.sort(),[...urls].filter(url=>url.endsWith('.mjs')).sort())
   assert(!html.includes('/neoprint.js'))
   assert.match(html,/<img src="[^"]+\/title.webp"[^>]+fetchpriority="high"/)
-  assert.match(html,/<button id="count"[^>]+aria-label="Open fan register"/)
+  assert.match(html,/<button id="count"[^>]+aria-label="Open fan registry"/)
   const {routes}=JSON.parse(await readFile(join(output,'config.json')))
   const {headers}=routes[0]
   assert.equal(routes[0].src,'^/$')

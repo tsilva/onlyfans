@@ -381,8 +381,8 @@ function population(count){
   $('#count span').textContent=count>=100000&&innerWidth<1100?
     count.toLocaleString('en-US',{notation:'compact'})+' fans':formatted
   $('#count').disabled=false
-  $('#count').setAttribute('aria-label',formatted+' · Open fan register')
-  $('#count').title='Open fan register'
+  $('#count').setAttribute('aria-label',formatted+' · Open fan registry')
+  $('#count').title='Open fan registry'
   refreshRoster()
   home.textContent='↩ Fan #'+myId
   layout()
@@ -585,15 +585,16 @@ $('.help').onclick=async()=>{
 }
 $('#help .dismiss').onclick=$('#help .close').onclick=()=>dialog.close()
 for(const button of document.querySelectorAll('.share')){
-  const status=button.nextElementSibling
+  const label=button.querySelector('span')
+  const original=label.textContent
   let timer
   button.onclick=async()=>{
     const link=location.origin+'/'+(preview?'?preview='+preview:'')+(myId?'#fan-'+myId:'')
     try{
       await navigator.clipboard.writeText(link)
-      status.textContent='Fan link copied!\nShare it with others.'
+      label.textContent='Fan link copied! Share it with others.'
       clearTimeout(timer)
-      timer=setTimeout(()=>status.textContent='',3600)
+      timer=setTimeout(()=>label.textContent=original,3600)
     }catch{
       if(navigator.share){
         try{await navigator.share({title:document.title,url:link});return}
@@ -791,8 +792,7 @@ assignment.addEventListener('close',()=>{
 })
 function updateOwner(state){
   myId=state.id||0
-  $('.share').title=myId?'Share your face':'Share the game'
-  $('.share').setAttribute('aria-label',$('.share').title)
+  $('.share').setAttribute('aria-description',myId?'Share your face':'Share the game')
   applicationState(base,channel,state.allocation)
   if(myId)present(myId,state.allocation?.letter,visible,()=>{
     visibility()
