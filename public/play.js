@@ -1,7 +1,7 @@
-import {applicationState,progress,present,roster} from './allocation.mjs'
+import {applicationState,progress,present,roster,guestFile} from './allocation.mjs'
 import {world,edgeDrive} from './world.mjs'
-import {appliance,noise,clamp,magnify} from './layout.mjs'
-import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset} from './motion.mjs'
+import {appliance,overFan,noise,clamp,magnify} from './layout.mjs'
+import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,wagonMotion} from './motion.mjs'
 import {pixelRatio,portraitCache,retainPortraits,portraitRequests} from './resolution.mjs'
 import {facePop,fanPlayer,guestPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {messageLimit,messageText,bubblePosition,chatter,autosave} from './speech.mjs'
@@ -184,6 +184,14 @@ async function loadPicture(name,retry=true){
 }
 
 const fan={el:$('.machine'),rotor:$('.rotor img'),angle:0,broken:0}
+const fanTip=$('#fan-tip'),prop=$('.prop')
+let tipDismissed=false
+function updateFanTip(){
+  const inspecting=(tracking&&overFan(fan,aim))||document.activeElement===prop
+  if(!inspecting)tipDismissed=false
+  const hidden=!inspecting||tipDismissed||held||fan.broken>0||!editor.hidden||!visible()
+  if(fanTip.hidden!==hidden)fanTip.hidden=hidden
+}
 function loadFanArt(image,art,fallback){
   image.onerror=()=>{
     if(image.srcset&&image.currentSrc.endsWith(art.detail)){
@@ -204,7 +212,8 @@ function fitModel(model){
   fan.flow=airflowFor(model)
   if(!fan.broken)fanSound.prepare(model)
   soundLevel()
-  const prop=$('.prop')
+  fanTip.querySelector('strong').textContent=model.displayName||'Desk fan'
+  fanTip.querySelector('span').textContent=model.blades+(model.blades===1?' blade':' blades')+' · '+model.finish+' finish'
   prop.classList.toggle('tall',Boolean(model.tall))
   prop.dataset.finish=model.finish
   prop.style.setProperty('--motor-top',model.top)
@@ -347,13 +356,12 @@ function layout(){
 function population(count){
   if(count===total&&map||!Number.isSafeInteger(count)||count<0)return
   total=count
-  const formatted=count.toLocaleString('en-US')+(count===1?' fan':' fans')
+  const formatted=count.toLocaleString('en-US',{minimumIntegerDigits:3})+' fans'
   $('.fan-count').textContent=count>=100000&&innerWidth<1100?
     count.toLocaleString('en-US',{notation:'compact'})+' fans':formatted
   $('#count').disabled=false
   $('#count').setAttribute('aria-label',formatted+' · Open fan registry')
   $('#count').title='Open fan registry'
-  refreshRoster()
   home.textContent='↩ Fan #'+myId
   layout()
 }
@@ -742,18 +750,20 @@ function smoke(m,t){
 }
 const letter=$('.letter'),guest=$('#guest'),dialog=$('#help'),editor=$('#editor')
 const register=$('#roster'),assignment=$('#assignment')
-const visible=()=>!document.hidden&&!dialog.open&&!register.open&&!assignment.open
+const profile=$('#profile')
+const visible=()=>!document.hidden&&!dialog.open&&!register.open&&!assignment.open&&!profile.open
+let registry
 function refreshRoster(){
-  roster(base,myId,id=>{
+  roster(base,myId,registry,id=>{
     focusId=id
     if(id===myId)editMessage()
     else returnTo(id)
   })
 }
 $('#count').onclick=()=>{
+  refreshRoster()
   register.showModal()
   visibility()
-  refreshRoster()
 }
 register.addEventListener('close',visibility)
 assignment.addEventListener('close',()=>{
@@ -833,9 +843,17 @@ speaker.onblur=()=>{if(!guest.matches(':hover'))caption.hidden=true}
 speaker.onclick=e=>caption.hidden=e.pointerType==='mouse'?false:!caption.hidden
 window.addEventListener('keydown',e=>{
   if(e.key==='Escape'&&!guest.hidden)caption.hidden=true
+  if(e.key==='Escape'&&!fanTip.hidden)tipDismissed=true
 })
 function showGuest(event,ticket){
   const image=$('#guest img')
+  const fileButton=$('#guest-file')
+  fileButton.hidden=!event.profile
+  fileButton.onclick=()=>{
+    guestFile(event.profile,$('#guest img').currentSrc)
+    profile.addEventListener('close',visibility,{once:true})
+    visibility()
+  }
   const duration=event.aside?event.duration*1.6:event.duration
   guest.classList.toggle('left',event.left)
   guest.classList.toggle('glance',Boolean(event.aside))
@@ -876,6 +894,12 @@ function showGuest(event,ticket){
   load()
 }
 const truck=$('.truck'),milestones=[...document.querySelectorAll('.delivery li')]
+const puffs=truck.querySelectorAll('img')
+let trackInRadii=0
+new ResizeObserver(([entry])=>{
+  const radius=parseFloat(getComputedStyle(truck.querySelector('.rear')).width)/2
+  trackInRadii=entry.contentRect.width/radius
+}).observe(truck.parentElement)
 function deliveryProgress(remaining){
   const progress=clamp(1-remaining/fan.deliveryMs,0,1)
   const stop=Math.floor(progress*(milestones.length-1))
@@ -889,6 +913,13 @@ function deliveryProgress(remaining){
   }
   const position=quietMotion.matches?stop/(milestones.length-1):progress
   truck.style.left=position*100+'%'
+  const motion=wagonMotion(quietMotion.matches?0:progress,fan.deliveryMs,trackInRadii)
+  truck.style.setProperty('--roll',motion.angle+'rad')
+  puffs.forEach((image,i)=>{
+    const puff=motion.puffs[i]
+    image.style.opacity=puff?.opacity??0
+    if(puff)image.style.transform=`translate(${puff.x}em,${puff.y}em) scale(${puff.scale})`
+  })
 }
 function showRepair({ticket,model,note,event,wait,delay,deliveryMs}){
   loadPicture('soot')
@@ -1126,6 +1157,7 @@ function animate(now){
   for(const a of heads)a.room=clearance(a)
   if(tapped&&now>tapped){tapped=0;hover=0}
   if(tracking&&!held&&now>=movingUntil)hover=pick(aim.x,aim.y)
+  updateFanTip()
   const selected=!editor.hidden?myId:held?0:hover
   // The cutouts pass behind the appliance. Keep the grille transparent
   // to the sky without making faces on either side look translucent.
@@ -1221,7 +1253,13 @@ function start(){
     }
     syncFan(state,true)
     updateOwner(state)
+    registry=state.roster
+    if(register.open)refreshRoster()
     visibility()
+  })
+  stream.addEventListener('roster',event=>{
+    registry=JSON.parse(event.data)
+    if(register.open)refreshRoster()
   })
   stream.addEventListener('blown',event=>progress(Number(event.data)))
   stream.addEventListener('assigned',event=>{

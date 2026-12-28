@@ -2,6 +2,7 @@ import {randomBytes,randomUUID} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
 import {sessions,requireState} from './session.mjs'
 import {prepare,readContent} from './store.mjs'
+import {characterProfile} from '../roster.mjs'
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 async function body(req,limit){
@@ -51,7 +52,7 @@ async function stream(res,update,address,cookie){
     // The opening snapshot already contains the first heartbeat.
     await delay(700,null,{signal:stop.signal})
     while(!res.destroyed&&Date.now()<deadline){
-      const pulse=await update(sid,channel,'pulse')
+      const pulse=await update(sid,channel,'pulse',lastCount)
       const {events,total,nearby,blown,id,message}=pulse
       for(const [name,value] of Object.entries(events))send(name,value)
       if(!id&&blown!==lastBlown)send('blown',blown)
@@ -158,7 +159,7 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
         return finish(204)
       }
       requireState(get,405)
-      const portrait=/^portrait\/([1-9]\d{0,9})(\/detail)?$/.exec(action)
+      const portrait=/^portrait\/([1-9]\d{0,9})(\/detail|\/profile)?$/.exec(action)
       const media=action.startsWith('media/')&&uuid.test(action.slice(6))
       requireState(media||portrait||action==='roster'||action==='help')
       if(portrait)requireState(Number(portrait[1])<=2147483647)
@@ -174,6 +175,11 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
         const row=content.face
         const face=store.byKey.get(row?.portrait)
         requireState(face)
+        if(portrait[2]==='/profile'){
+          const profile=characterProfile(face)
+          requireState(profile)
+          return json(profile)
+        }
         if(face.flip)res.setHeader('X-Flip','1')
         if(row.slot===null)res.setHeader('X-Decoration','1')
         key=portrait[2]?face.detail:face.src

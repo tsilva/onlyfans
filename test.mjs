@@ -11,9 +11,9 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {openCrowd} from './crowd.mjs'
 import {discoveryOrder,interleave} from './roster.mjs'
-import {arrange,appliance,magnify} from './public/layout.mjs'
+import {arrange,appliance,overFan,magnify} from './public/layout.mjs'
 import {chatter,messageText,bubblePosition,autosave} from './public/speech.mjs'
-import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset} from './public/motion.mjs'
+import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,wagonMotion} from './public/motion.mjs'
 
 import {world,seat,fanAt,edgeDrive} from './public/world.mjs'
 import {fanSequence} from './game.mjs'
@@ -262,6 +262,17 @@ test('a moving head transfers momentum to its neighbour',()=>{
   move([a,b],960,600,null,1/120,0)
   assert.ok(b.vx>200&&a.vx<40)
   assert.ok(b.x-a.x>82)
+})
+
+test('fan hover covers the grille, stem and base but skips empty corners and the tooltip',()=>{
+  for(const tall of [false,true]){
+    const fan={x:200,y:150,d:120,model:{tall,axis:.5}}
+    const bottom=tall?270:250
+    for(const point of [{x:200,y:150},{x:255,y:150},{x:200,y:216},{x:238,y:bottom-8}])
+      assert.ok(overFan(fan,point))
+    for(const point of [{x:250,y:100},{x:245,y:216},{x:200,y:bottom+8}])
+      assert.ok(!overFan(fan,point))
+  }
 })
 
 for(const [w,h,top] of [[1200,868,192],[579,853,206],[390,844,171],[820,390,93],[1440,720,160]]){
@@ -665,6 +676,17 @@ test('cache retains visible portraits and only four idle enlargements',async()=>
   for(let i=0;i<6;i++)assert.equal(cache.pick(i,base,640,21),zoom)
   assert.equal(cache.pick(6,base,640,21),base)
   assert.equal(cache.pick(11,base,640,21),zoom)
+})
+
+test('wagon rolls by distance and releases staggered smoke only during delivery',()=>{
+  const at=ms=>wagonMotion(ms/6000,6000,12*Math.PI)
+  assert(at(0).puffs.every(p=>!p?.opacity))
+  assert.equal(at(1000).angle,2*Math.PI)
+  const early=at(180).puffs, later=at(540).puffs
+  assert(early[0].opacity>0&&!early[1])
+  assert(later[1].opacity>0&&later[0].opacity<early[0].opacity)
+  assert(later[0].x<early[0].x&&later[0].y<early[0].y&&later[0].scale>early[0].scale)
+  assert(at(6000).puffs.every(p=>!p?.opacity))
 })
 
 test('only visible widgets in the path of a gust flutter',()=>{

@@ -86,7 +86,7 @@ export async function admit(db,bucket){
   return result.rows[0].hits<=12
 }
 
-export async function player(db,owner,create,pulseChannel){
+export async function player(db,owner,create,pulseChannel,lastCount){
   if(create)await db.query('INSERT INTO fan_game.players(owner,seed) VALUES ($1,$2) ON CONFLICT DO NOTHING',
     [owner,randomBytes(4).readUInt32LE()])
   // Wait for this player's previous transition before reading their claim.
@@ -94,13 +94,17 @@ export async function player(db,owner,create,pulseChannel){
   if(!row)return
   if(create||pulseChannel){
     const ids=row.session?.tabs[pulseChannel]?.nearby??[]
-    const {rows:[current]}=await db.query(`SELECT
-      (SELECT coalesce(max(id),0) FROM fan_game.claims) AS total,
+    // Take the register and count from the same snapshot. Quiet heartbeats
+    // only need the indexed count, even for a large register.
+    const {rows:[current]}=await db.query(`SELECT total,
+      CASE WHEN total IS DISTINCT FROM $3::int THEN
+        ARRAY(SELECT id FROM fan_game.claims WHERE slot IS NOT NULL ORDER BY slot) END AS roster,
       (SELECT json_agg(json_build_object('id',id,'text',message) ORDER BY id)
         FROM fan_game.claims WHERE id=ANY($2::int[]) AND message<>'') AS nearby,
-      (SELECT row_to_json(c) FROM (SELECT id,unread,message FROM fan_game.claims WHERE owner=$1) c) AS claim`,
-      [owner,ids])
-    return {id:0,message:'',...row,...current.claim,total:current.total,nearby:current.nearby??[]}
+      (SELECT row_to_json(c) FROM (SELECT id,unread,message FROM fan_game.claims WHERE owner=$1) c) AS claim
+      FROM (SELECT coalesce(max(id),0) AS total FROM fan_game.claims) population`,
+      [owner,ids,lastCount])
+    return {id:0,message:'',...row,...current.claim,total:current.total,roster:current.roster,nearby:current.nearby??[]}
   }
   const claim=(await db.query('SELECT id,unread,message FROM fan_game.claims WHERE owner=$1',[owner])).rows[0]
   return {id:0,message:'',...row,...claim}

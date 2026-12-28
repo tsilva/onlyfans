@@ -9,12 +9,22 @@
   "portraits": [
     {
       "key": "dot-0",
+      "profile": {
+        "name": "Millicent Dot",
+        "identity": "Inspector of full stops",
+        "bio": "She found one halfway through a sentence and ordered the rest of it to reverse slowly out of the paragraph."
+      },
       "index": 0,
       "src": "art/dot-0.webp",
       "detail": "art/dot-0-large.webp"
     },
     {
       "key": "dot-1",
+      "profile": {
+        "name": "Sir Osbert Round",
+        "identity": "First man to circumnavigate a saucer",
+        "bio": "Set out with a crew of six and a small spoon. Returned alone. The others had stepped across to the biscuit."
+      },
       "historical": true,
       "index": 1,
       "src": "art/dot-1.webp",
@@ -22,12 +32,22 @@
     },
     {
       "key": "dot-2",
+      "profile": {
+        "name": "Hettie Speck",
+        "identity": "Temporary eclipse",
+        "bio": "Stands very close to the observer. On cloudy days she gets the afternoon off."
+      },
       "index": 2,
       "src": "art/dot-2.webp",
       "detail": "art/dot-2-large.webp"
     },
     {
       "key": "dot-3",
+      "profile": {
+        "name": "Archibald Point",
+        "identity": "Founder of the Royal Society for Standing Still",
+        "bio": "Unveiled his own statue in the town square. When it went home for lunch, the crowd realised which was which."
+      },
       "historical": true,
       "index": 3,
       "src": "art/dot-3.webp",
@@ -197,6 +217,11 @@
   "events": [
     {
       "id": "workshop",
+      "profile": {
+        "name": "Nell Socket",
+        "identity": "Workshop forewoman",
+        "bio": "Has a spare part for everything. Somewhere in the workshop a second Nell is very nearly complete."
+      },
       "after": 2,
       "duration": 3200,
       "caption": "Two motors already?",

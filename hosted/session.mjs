@@ -15,7 +15,8 @@ export function sessions(pool,data,store,guard,clock){
     return transaction(pool,async db=>{
       const opening=action==='open'
       if(opening)requireState(await admit(db,store.digest('address',input)),429)
-      const row=await player(db,owner,opening,action==='pulse'?channel:null)
+      const pulse=action==='pulse'
+      const row=await player(db,owner,opening,pulse?channel:null,pulse?input:null)
       const now=clock()
       requireState(row)
       let s=row.session
@@ -41,17 +42,19 @@ export function sessions(pool,data,store,guard,clock){
       const allocation=()=>row.id?(row.unread?{letter:data.assignment?{lines:data.assignment.lines}:true}:undefined):
         {blown:play.blownMs,goal:unlockMs,siteKey:guard.siteKey,challenge:s.challenge,duplicate:s.duplicate}
       const state=()=>({...play.state(),allocation:allocation()})
+      const roster=row.roster&&{size:store.order.length,ids:row.roster}
       let result
       if(opening){
         requireState(Object.keys(s.tabs).length<8,429)
         s.tabs[channel]={visible:false,blowing:false,until:now+lease,events:{}}
-        result={...state(),channel,message:row.message,total:row.total}
+        result={...state(),channel,message:row.message,total:row.total,roster}
       }else{
         const tab=s.tabs[channel]
         requireState(tab,403)
         if(action==='close')delete s.tabs[channel]
-        else if(action==='pulse'){
+        else if(pulse){
           tab.until=now+lease
+          if(roster)tab.events.roster=roster
           result={total:row.total,nearby:row.nearby,events:tab.events,blown:play.blownMs,message:row.message,
             id:row.id,visible:tab.visible,fast:tab.visible&&(tab.blowing||play.broken)}
           tab.events={}

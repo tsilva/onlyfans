@@ -1,8 +1,59 @@
 const $=selector=>document.querySelector(selector)
 const register=$('#roster'),sheets=$('.sheets'),notice=$('#assignment')
-const rosterError=$('.roster-error')
+const file=$('#profile'),back=$('#profile .back'),find=$('#profile .dismiss')
+const mug=$('#profile img'),fileName=$('#file-name'),identity=$('#file-identity'),bio=$('#file-bio')
 const application=$('#application'),meter=$('.ticket progress'),retry=$('.ticket button')
 const status=$('.ticket span'),verify=$('#verify')
+
+let reading
+function fillFile(profile){
+  fileName.textContent=profile.name
+  identity.textContent=profile.identity
+  bio.textContent=profile.bio
+}
+function openFile(src,label){
+  mug.src=src
+  $('#profile figcaption').textContent=label
+  file.showModal()
+  file.scrollTop=0
+}
+back.onclick=$('#profile .close').onclick=()=>file.close()
+file.onclose=()=>{
+  if(file.open)return
+  reading?.abort()
+  find.onclick=null
+  mug.removeAttribute('src')
+  fileName.textContent=identity.textContent=bio.textContent=''
+}
+export function guestFile(profile,src){
+  back.textContent='← Back to repairs'
+  find.hidden=true
+  fillFile(profile)
+  openFile(src,'GUEST')
+}
+async function fanFile(src,id,mine,go){
+  reading?.abort()
+  back.textContent='← Registry'
+  find.hidden=false
+  find.textContent=mine?'Edit my message':'Find in crowd'
+  find.onclick=()=>{
+    file.close()
+    register.close()
+    go(id)
+  }
+  fillFile({name:'Fan #'+id,identity:'Retrieving file…',bio:''})
+  openFile(src,'FAN #'+id)
+  reading=new AbortController()
+  const {signal}=reading
+  try{
+    const response=await fetch(src+'/profile',{signal})
+    if(!response.ok)throw Error()
+    const profile=await response.json()
+    if(!signal.aborted)fillFile(profile)
+  }catch{
+    if(!signal.aborted)identity.textContent='File mislaid. Reopen the profile to try again.'
+  }
+}
 
 // Only fetch portraits as their unlocked slots scroll into view.
 const lazy=new IntersectionObserver(entries=>{
@@ -13,67 +64,56 @@ const lazy=new IntersectionObserver(entries=>{
     img.src=img.dataset.src
   }
 },{root:sheets})
-let revision=0
-export async function roster(base,mine,go){
-  if(!register.open)return
-  const current=++revision
-  try{
-    const response=await fetch(base+'roster')
-    if(!response.ok)throw Error()
-    const {size,ids}=await response.json()
-    if(!register.open||revision!==current)return
-    rosterError.hidden=true
-    $('.recruit>span').hidden=ids.length===size
-    if(sheets.dataset.base!==base){
-      sheets.dataset.base=base
-      lazy.disconnect()
-      sheets.replaceChildren()
+// The stream supplies the slot order before the count becomes clickable.
+export function roster(base,mine,{size,ids},go){
+  $('.file-hint').hidden=!ids.length
+  $('.recruit>span').hidden=ids.length===size
+  if(sheets.dataset.base!==base){
+    sheets.dataset.base=base
+    lazy.disconnect()
+    sheets.replaceChildren()
+  }
+  while(sheets.childElementCount>size)sheets.lastElementChild.remove()
+  const slots=Array.from({length:size},(_,i)=>{
+    const id=ids[i]
+    const existing=sheets.children[i]
+    if(!id&&existing?.disabled)return existing
+    if(id&&existing?.dataset.fan===String(id)&&existing.classList.contains('mine')===(mine===id))return existing
+    const button=document.createElement('button'),label=document.createElement('small')
+    if(id){
+      button.dataset.fan=id
+      const img=new Image()
+      img.onerror=()=>setTimeout(()=>{
+        if(img.isConnected)lazy.observe(img)
+      },3000)
+      img.alt=''
+      img.dataset.src=base+'portrait/'+id
+      button.append(img)
+      lazy.observe(img)
+      button.classList.toggle('mine',mine===id)
+      button.onclick=()=>fanFile(img.dataset.src,id,button.classList.contains('mine'),go)
+      button.setAttribute('aria-haspopup','dialog')
+      button.setAttribute('aria-label','View profile of fan '+id+(mine===id?', you':''))
+      label.textContent='#'+id+(mine===id?' · You':'')
+    }else{
+      button.disabled=true
+      button.append($('#silhouette').content.cloneNode(true))
+      label.textContent='#'+(i+1)
+      button.setAttribute('aria-label','Undiscovered face '+(i+1))
     }
-    const slots=Array.from({length:size},(_,i)=>{
-      const id=ids[i]
-      const existing=sheets.children[i]
-      if(existing?.dataset.fan===String(id)&&id){
-        existing.classList.toggle('mine',mine===id)
-        return existing
-      }
-      const button=document.createElement('button'),label=document.createElement('small')
-      if(id){
-        button.dataset.fan=id
-        const img=new Image()
-        img.onerror=()=>setTimeout(()=>{
-          if(img.isConnected)lazy.observe(img)
-        },3000)
-        img.alt=''
-        img.dataset.src=base+'portrait/'+id
-        button.append(img)
-        lazy.observe(img)
-        button.classList.toggle('mine',mine===id)
-        button.onclick=()=>{register.close();go(id)}
-        button.setAttribute('aria-label','Find fan '+id+(mine===id?', you':''))
-        label.textContent='#'+id+(mine===id?' · You':'')
-      }else{
-        button.disabled=true
-        button.append($('#silhouette').content.cloneNode(true))
-        label.textContent='#'+(i+1)
-        button.setAttribute('aria-label','Undiscovered face '+(i+1))
-      }
-      button.append(label)
-      return button
-    })
-    for(const [i,slot] of slots.entries()){
-      const old=sheets.children[i]
-      if(!old)sheets.append(slot)
-      else if(old!==slot)old.replaceWith(slot)
-    }
-  }catch{
-    if(current===revision)rosterError.hidden=false
+    button.append(label)
+    return button
+  })
+  for(const [i,slot] of slots.entries()){
+    const old=sheets.children[i]
+    if(!old)sheets.append(slot)
+    else if(old!==slot)old.replaceWith(slot)
   }
 }
 register.onclose=()=>{
-  revision++
+  if(register.open)return
   lazy.disconnect()
   sheets.replaceChildren()
-  rosterError.hidden=true
 }
 $('#roster .dismiss').onclick=$('#roster .close').onclick=()=>register.close()
 $('#assignment .dismiss').onclick=()=>notice.close()
@@ -174,13 +214,13 @@ export async function present(id,letter,visible,onShow){
   if(!letter||!visible()||presenting||notice.open)return
   presenting=true
   const {base,channel}=session
-  const img=$('.mug img')
+  const img=$('#assignment .mug img')
   img.src=base+'portrait/'+id
   img.alt='Fan #'+id
   try{await img.decode()}catch{/* The number still identifies this assignment. */}
   presenting=false
   if(channel!==session.channel||!visible())return
-  $('.mug strong').textContent='FAN #'+id
+  $('#assignment .mug strong').textContent='FAN #'+id
   const lines=letter.lines??[]
   $('#assignment .body').replaceChildren(...lines.map(text=>{
     const p=document.createElement('p')

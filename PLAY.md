@@ -6,7 +6,9 @@ With Node.js 24.2 or newer, run `npm ci`, then `npm run dev -- --port auto`. Ope
 
 Hold the fan or press Space for ten seconds in total. The server counts only visible motor use. Pauses, hidden tabs and broken motors earn no time. A second tab shares the same clock. You can leave and finish later. You can join directly or through a shared link.
 
-The Ministry assigns the next available portrait after the checks pass. An illustrated letter announces your number and stays pending until dismissed. The letter arrives with a pop when sound is enabled. Open the fan count to see the shared register. Silhouettes hide undiscovered portraits. Select a revealed face to find that player in the crowd. After the roster fills, new fans receive a numbered rosette over a reused portrait.
+The Ministry assigns the next available portrait after the checks pass. An illustrated letter announces your number and stays pending until dismissed. The letter arrives with a pop when sound is enabled. Open the fan count to see the shared register. Silhouettes hide undiscovered portraits and their profiles. After the roster fills, new fans receive a numbered rosette over a reused portrait.
+
+The **Fan Registry** opens with the grid in place. The live session supplies the slot count and revealed fan numbers. Portraits load as you scroll. Select a revealed face to read the character’s name and biography. Choose **Registry** or press Escape to return to the same place in the register. Choose **Find in crowd** to locate another fan or **Edit my message** on your own file. During a repair, the visiting guest has a **View profile** button.
 
 Only the original random browser cookie restores control of a fan. Switching networks preserves ownership. The server stores a salted digest of the cookie. Old portraits stay on display, including legacy IP registrations. Neither IP addresses nor shared links grant ownership. Deleting the cookie loses access, including the ability to edit the message.
 
@@ -34,6 +36,8 @@ Select another face to highlight it and read its message. Open the fan count and
 
 ## Travelling through the crowd
 
+Hover over the central fan or focus it with Tab to see its model name, blade count and finish below the base. Press Escape to hide the tooltip.
+
 Hold and drag to aim the central fan. Keep blowing near any edge for 400 milliseconds to start travelling. Aim closer to the edge to speed up or at a corner to move diagonally. Release to coast to a stop. With reduced motion enabled, travel stops immediately on release.
 
 Scroll, drag with two fingers or use arrow keys to travel without running the motor. Press Home to return. Space aims at your own face. A direct gust keeps a face offscreen until you release or aim away. Opening a link such as `#fan-3` frames that visitor and briefly points them out.
@@ -52,7 +56,7 @@ The browser cookie restores progress with the visitor’s existing number and se
 
 The first phrase explains the controls. The other phrases and the machines shuffle independently, without repeats within a round. A reload resumes the current phrase and machine, including a pending repair. The server waits for the browser to display a phrase before timing its turn and for the repair notice to appear before completing a replacement.
 
-Each breakdown draws a repair notice from a separate shuffle. Once it appears, the notice stays until the replacement fan arrives, even if you switch tabs or open Help. A steam wagon tracks the replacement through five delivery stages in the footer. The game prepares the new motor sound during delivery so it can play on the first press. Every notice appears once per round. With multiple notices, the next round starts with a different one. Reloading during a repair keeps the same notice.
+Each breakdown draws a repair notice from a separate shuffle. Once it appears, the notice stays until the replacement fan arrives, even if you switch tabs or open Help. A steam wagon tracks the replacement through five delivery stages in the footer. Its wheels turn and its chimney puffs as it travels. With reduced motion, the wagon steps between stages without spinning wheels or smoke. The game prepares the new motor sound during delivery so it can play on the first press. Every notice appears once per round. With multiple notices, the next round starts with a different one. Reloading during a repair keeps the same notice.
 
 The sample catalogue demonstrates guest visits during repairs. Each line appears in a tooltip on arrival. Press Escape to hide it. Hover over, focus or tap the guest to read it again during the visit. Reloading a pending repair keeps the same line. A guest with a voice cue plays it once on arrival when sound is enabled. The second line of a visit stays silent. Once the guest appears on a visible page and delivers the final line, that visit is complete.
 
@@ -73,6 +77,8 @@ Keep only the interface art listed in [the server](server.mjs) under `public/art
 Only sample mode supports previews. CI runs the tests with fixtures and fake storage. Production mode requires R2. Missing credentials or an invalid source stop startup. The local and R2 modes share the original private register. Use a disposable register for isolated tests.
 
 Use the sample JSON as the schema. Each portrait needs a permanent unique key and numeric index plus two standalone WebPs. Append portraits and keep existing keys and indices stable. Mark historical entries with `"historical": true`. Without a schedule, the register distributes these evenly among undiscovered faces when the catalogue grows.
+
+Give each portrait and guest event a `profile` with three nonempty plain-text fields. Use `name` for the character’s name, `identity` for a short introduction and `bio` for the Ministry’s absurd anecdote. For historical figures, keep the introduction factual and make the invention clear in the anecdote. Alternate poses and reused portraits share the original profile. Profiles belong to characters, never to players or their editable messages. The server serves each portrait profile on demand and includes a guest profile only with the visit.
 
 To schedule discoveries, add a private `roster` object. List every historical key exactly once in `historicalOrder`, starting with the first reveal. Set `first` to its one-based slot, `interval` to the spacing between reveals, `through` to the last reveal at that spacing and `laterInterval` to the spacing thereafter. All four values must be positive integers. Other slots follow fictional catalogue order.
 

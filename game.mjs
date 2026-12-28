@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import {eventKey} from './catalogue.mjs'
+import {characterProfile} from './roster.mjs'
 
 export const unlockMs=10_000
 const step=0x6d2b79f5
@@ -86,7 +87,8 @@ export function game(data,id,seed,saved={},first,live){
   }
   function present(m){
     const {blades,span,hub,finish,axis,top,grille,profile,tall}=m
-    return {...art(m),rotor:art(m.rotor),blades,span,hub,finish,axis,top,grille,profile,tall}
+    const displayName=m.name?.replaceAll('-',' ').replace(/\b[a-z]/g,c=>c.toUpperCase())
+    return {...art(m),rotor:art(m.rotor),displayName,blades,span,hub,finish,axis,top,grille,profile,tall}
   }
   let model,repair,guest,replacementAssets
   function visit(){
@@ -101,7 +103,7 @@ export function game(data,id,seed,saved={},first,live){
     // Two-part visits start in the original pose, then drop the act.
     const opening=current&&!aside?current:{alt,image:art(image)}
     // Keep short voice cues with the dialogue, out of public assets and durable saves.
-    return {ticket:randomUUID(),caption,aside,duration,...opening,
+    return {ticket:randomUUID(),caption,aside,duration,...opening,profile:characterProfile(guest),
       arrivalMp3:typeof arrivalMp3==='string'&&arrivalMp3.length<=16384?arrivalMp3:undefined,
       asidePose:aside?current:undefined,left:failures>=repeat?.switchAt}
   }

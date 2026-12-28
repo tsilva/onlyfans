@@ -11,9 +11,26 @@ import {createServer,source} from './server.mjs'
 import {manifest,publish,r2,readR2,verifyR2} from './r2.mjs'
 import {sync} from './scripts/sync-catalogue.mjs'
 import {game,unlockMs} from './game.mjs'
+import {characterProfile,checkProfiles} from './roster.mjs'
 import {protection,turnstile} from './turnstile.mjs'
 
 const sample=await localCatalogue('sample')
+
+test('every character has a complete profile and only public fields are served',()=>{
+  checkProfiles(sample.data)
+  const {profile}=sample.data.portraits[0]
+  assert.deepEqual(characterProfile({profile:{...profile,private:'draft'}}),profile)
+  for(const key of ['name','identity','bio']){
+    for(const value of [undefined,' ',42]){
+      assert.throws(()=>characterProfile({profile:{...profile,[key]:value}}),/Invalid character profile/)
+    }
+  }
+  for(const key of ['events','portraits']){
+    const data=structuredClone(sample.data)
+    delete data[key][0].profile
+    assert.throws(()=>checkProfiles(data),/Missing character profile/)
+  }
+})
 
 test('CI loads the sample catalogue and blocks private sources',async t=>{
   const previous=process.env.CI
@@ -73,6 +90,11 @@ test('sync publishes only listed artwork and records independently verified revi
   await assert.rejects(sync(local,execute),/Unlisted WebP/)
   rmSync(draft)
   const data=structuredClone(sample.data)
+  const missing=structuredClone(data)
+  delete missing.portraits[0].profile
+  writeFileSync(join(root,'catalogue.json'),JSON.stringify(missing))
+  await assert.rejects(sync(local,execute),/Missing character profile/)
+  assert.equal(writes,initial)
   writeFileSync(join(root,'catalogue.json'),JSON.stringify({...data,roster:{historicalOrder:[]}}))
   await assert.rejects(sync(local,execute),/Invalid roster schedule/)
   assert.equal(writes,initial)
@@ -132,6 +154,24 @@ function finishRepair(play){
   return play.advance(wait-delay,false).ready
 }
 
+test('the displayed name and specs follow the installed fan through a replacement',()=>{
+  const {data}=sample
+  const play=game(data,12,42,{},data.models[0])
+  const check=model=>{
+    const source=data.models.find(m=>m.src===play.assets.get(model.src.split('/').at(-1)))
+    assert.equal(model.displayName,source.name[0].toUpperCase()+source.name.slice(1))
+    assert.equal(model.blades,source.blades)
+    assert.equal(model.finish,source.finish)
+    assert.ok(!('name' in model))
+  }
+  const initial=play.state().model
+  check(initial)
+  play.advance(wear,true)
+  const ready=finishRepair(play)
+  assert.notEqual(ready.displayName,initial.displayName)
+  check(ready)
+})
+
 test('the server measures cumulative motor use, repair delay and breakdown milestones',()=>{
   const {data}=firstRepairSample()
   data.events[0].after=3
@@ -151,6 +191,7 @@ test('the server measures cumulative motor use, repair delay and breakdown miles
   finishRepair(play)
   const {event}=play.advance(wear,true).repair
   assert.equal(event.caption,data.events[0].caption)
+  assert.deepEqual(event.profile,data.events[0].profile)
   assert.equal(event.after,undefined)
 })
 
@@ -515,7 +556,8 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
   }
   const {state,base,cookie}=await connect()
   assert.equal(state.id,0)
-  assert.deepEqual(Object.keys(state).sort(),['allocation','bannerId','channel','id','message','model','phrase','sid'])
+  assert.deepEqual(Object.keys(state).sort(),['allocation','bannerId','channel','id','message','model','phrase','roster','sid'])
+  assert.deepEqual(state.roster,{size:sample.data.portraits.length,ids:[]})
   assert.equal(state.message,'')
   const payload=JSON.stringify(state)
   for(const value of [sample.data.phrases[1],sample.data.help.title,sample.data.notes[0].heading,
@@ -738,6 +780,7 @@ test('only the owner can edit a message and nearby viewers see changes live',{ti
   advance(unlockMs)
   await owner.post('stop')
   assert.equal((await owner.claim('a'.repeat(32))).status,200)
+  assert.deepEqual(await receive('roster'),{size:sample.data.portraits.length,ids:[1]})
   assert.equal(await post(owner,'message','x'.repeat(321)),413)
   assert.equal(await post(owner,'message','😎'.repeat(41)),400)
   assert.equal(await post(owner,'message','a\nb'),400)
@@ -863,15 +906,21 @@ test('simultaneous duplicate claims never share ownership and other devices on t
   assert.equal((await get(loser.base+'message',{method:'POST',headers:{cookie:loser.cookie,
     'X-Play':loser.state.channel},body:'stolen'})).status,403)
   assert.equal((await get(owner.base+'portrait/1',{headers:{cookie:loser.cookie}})).status,404)
+  assert.equal((await get(owner.base+'portrait/1/profile',{headers:{cookie:loser.cookie}})).status,404)
   assert.deepEqual(await (await owner.claim(device)).json(),{id:1})
   assert.deepEqual(await (await other.claim('c'.repeat(32))).json(),{id:2})
   assert.deepEqual((await roster(loser)).ids,[1,2])
   assert.equal((await get(loser.base+'portrait/2',{headers:{cookie:loser.cookie}})).status,200)
   assert.equal((await get(loser.base+'portrait/3',{headers:{cookie:loser.cookie}})).status,404)
+  const profile=await get(loser.base+'portrait/1/profile',{headers:{cookie:loser.cookie}})
+  assert.deepEqual(await profile.json(),sample.data.portraits[0].profile)
+  assert.match(profile.headers.get('cache-control'),/no-store/)
+  assert.equal((await get(loser.base+'portrait/3/profile',{headers:{cookie:loser.cookie}})).status,404)
   for(const peer of peers)await peer.reader.cancel()
   await restart()
   const newcomer=await connect('',{},true)
   assert.equal(newcomer.state.id,0)
+  assert.deepEqual(newcomer.state.roster,{size:sample.data.portraits.length,ids:[1,2]})
   assert.equal(newcomer.state.allocation.blown,0)
   assert.deepEqual((await roster(newcomer)).ids,[1,2])
   await newcomer.post('resume')
@@ -898,10 +947,13 @@ test('the register and preview expose only the scheduled pool',async t=>{
   const visitor=await connect()
   const headers={cookie:visitor.cookie}
   assert.deepEqual(await (await get(visitor.base+'roster',{headers})).json(),{size:3,ids:[]})
+  assert.deepEqual(visitor.state.roster,{size:3,ids:[]})
   assert.equal((await get(visitor.base+'portrait/3',{headers})).status,404)
   const preview=await connect('?preview=4')
   assert.deepEqual(await (await get(preview.base+'roster')).json(),{size:3,ids:[1,2,3]})
+  assert.deepEqual(preview.state.roster,{size:3,ids:[1,2,3]})
   for(const [id,p] of [[3,portraits[3]],[4,portraits[0]]]){
+    assert.deepEqual(await (await get(preview.base+'portrait/'+id+'/profile')).json(),p.profile)
     const res=await get(preview.base+'portrait/'+id)
     assert.deepEqual(Buffer.from(await res.arrayBuffer()),await sample.read(p.src))
     assert.equal(res.headers.has('x-decoration'),id===4)

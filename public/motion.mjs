@@ -1,5 +1,20 @@
 import {clamp} from './layout.mjs'
 
+// Derive the whole journey from the repair clock, including after a pause or reload.
+export function wagonMotion(progress,duration,trackInRadii){
+  const elapsed=progress*duration
+  const puffs=[]
+  for(let i=0;i<3;i++){
+    const age=((elapsed-i*360)%1080)/1080
+    if(age<0||progress===1){puffs.push(null);continue}
+    puffs.push({
+      x:-age*2.7,y:-.14-.62*Math.sqrt(age),scale:.26+age*.85,
+      opacity:Math.min(1,age*8,1-age,(duration-elapsed)/220)*.85
+    })
+  }
+  return {angle:progress*trackInRadii,puffs}
+}
+
 export function fanWind(fan,heading,gust,swept,steady=false){
   const {flow}=fan
   const power=gust*flow.thrust*(steady?1:flow.pressure(fan.angle,swept))

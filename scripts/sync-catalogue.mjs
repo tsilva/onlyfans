@@ -3,7 +3,7 @@ import {constants,copyFile,lstat,mkdir,mkdtemp,open,readFile,readdir,realpath,re
 import {isAbsolute,join,relative,resolve,sep} from 'node:path'
 import {promisify} from 'node:util'
 import {checkArt,localCatalogue} from '../catalogue.mjs'
-import {discoveryOrder} from '../roster.mjs'
+import {checkProfiles,discoveryOrder} from '../roster.mjs'
 import {manifest,r2} from '../r2.mjs'
 import {download} from './download-catalogue.mjs'
 
@@ -27,8 +27,9 @@ function executor(path){
   }
 }
 
-async function revision(root,staged=false){
+async function revision(root,{staged=false,publishing=false}={}){
   const catalogue=await localCatalogue(root)
+  if(publishing)checkProfiles(catalogue.data)
   discoveryOrder(catalogue.data.portraits,catalogue.data.roster)
   for(const entry of await readdir(root,{recursive:true,withFileTypes:true})){
     if(entry.isDirectory())continue
@@ -73,7 +74,7 @@ async function withReceipt(local,operation){
 
 export function sync(local,execute){
   return withReceipt(local,async(root,previous,save)=>{
-    const target=await revision(root)
+    const target=await revision(root,{publishing:true})
     const privacy=async()=>{
       if(await execute('privacy')!=='private')throw new SyncError('Private bucket check failed')
     }
@@ -118,7 +119,7 @@ export async function pull(local,receive){
     let installed=false
     try{
       const target=await receive(stage)
-      if(!hash.test(target)||await revision(stage,true)!==target)
+      if(!hash.test(target)||await revision(stage,{staged:true})!==target)
         throw new SyncError('Downloaded catalogue failed verification')
       await checkLocal()
       if(original&&!empty&&target===previous)return

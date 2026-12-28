@@ -74,6 +74,7 @@ test('disposable PostgreSQL register across workers',async t=>{
   try{
     const owner=randomUUID(),channel=randomUUID()
     const session=await a(owner,null,channel,'open','fixture')
+    assert.deepEqual(session.roster,{size:3,ids:[]})
     const media=session.model.src.split('/').at(-1)
     const access=(pool,index=0)=>readContent(pool,owner,session.sid,now+index,{media})
     assert.equal(await readContent(pools[0],owner,randomUUID(),now,{media}),undefined)
@@ -116,7 +117,8 @@ test('disposable PostgreSQL register across workers',async t=>{
     }))
     assert.deepEqual(claims.filter(Boolean),[1])
     const [winner,other]=claims[0]?[first,second]:[second,first]
-    const duplicate=await other('pulse')
+    const duplicate=await other('pulse',0)
+    assert.deepEqual(duplicate.events.roster,{size:3,ids:[1]})
     assert.equal(duplicate.id,0)
     assert.equal(duplicate.events.assigned.id,null)
     assert.equal(duplicate.events.assigned.allocation.duplicate,true)
@@ -124,7 +126,8 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal((await winner('pulse')).events.assigned.id,1)
     await winner('message','Hello')
     await other('nearby','1,2')
-    const pulse=await other('pulse',null,a)
+    const pulse=await other('pulse',1,a)
+    assert.equal(pulse.events.roster,undefined)
     assert.equal(pulse.total,1)
     assert.deepEqual(pulse.nearby,[{id:1,text:'Hello'}])
     now+=5000
@@ -166,6 +169,7 @@ test('disposable PostgreSQL register across workers',async t=>{
         if(block.includes('event: session')&&block.endsWith('\n\n'))break
       }
       const state=JSON.parse(block.match(/^data: (.+)$/m)[1])
+      assert.deepEqual(state.roster,{size:3,ids:[1]})
       const headers={cookie,'X-Play':state.channel}
       const get=(path,worker=1)=>request(worker,'/events/'+state.sid+'/'+path,{headers})
       const read=async r=>{const chunks=[];for await(const c of r)chunks.push(c);return Buffer.concat(chunks)}
@@ -182,6 +186,10 @@ test('disposable PostgreSQL register across workers',async t=>{
       for(const roster of await Promise.all([register(0),register(1)]))
         assert.deepEqual(roster,{size:3,ids:[1]})
       assert.equal((await get('portrait/2')).statusCode,404)
+      assert.equal((await get('portrait/2/profile')).statusCode,404)
+      const profile=await get('portrait/1/profile')
+      assert.equal(profile.headers['cache-control'],'private, no-store')
+      assert.deepEqual(JSON.parse(await read(profile)),portrait[0].profile)
       assert.equal((await get('portrait/1')).statusCode,200)
       assert.equal((await get('verified')).statusCode,404)
       const art=await request(1,state.model.src,{headers})

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {isIPv4} from 'node:net'
 import {openCrowd} from './crowd.mjs'
+import {characterProfile} from './roster.mjs'
 import {localCatalogue} from './catalogue.mjs'
 import {game,unlockMs} from './game.mjs'
 import {protection} from './turnstile.mjs'
@@ -13,7 +14,7 @@ const root=fileURLToPath(new URL('.',import.meta.url))
 const mime={html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',css:'text/css',webp:'image/webp',png:'image/png'}
 const routes=new Set(['index.html','crowd.css','play.js','layout.mjs','world.mjs','motion.mjs','resolution.mjs','fans.mjs','speech.mjs','allocation.mjs',
   'art/of.png','art/share.png',
-  ...['sky','sky-portrait','title','title-750','title-1125','eye','hat','hand','soot'].map(name=>'art/'+name+'.webp')])
+  ...['sky','sky-portrait','title','title-750','title-1125','eye','hat','hand','soot','wagon'].map(name=>'art/'+name+'.webp')])
 
 export async function source(mode){
   if(mode==='sample'&&process.env.NODE_ENV!=='production')return localCatalogue(root+'sample')
@@ -58,6 +59,11 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
     return {blown:s.play.blownMs,goal:unlockMs,siteKey:guard.siteKey,challenge:s.challenge,duplicate:s.duplicate}
   }
   function state(s){return {...s.play.state(),allocation:allocation(s)}}
+  function registry(preview){
+    const size=crowd.size
+    const ids=preview?Array.from({length:Math.min(preview,size)},(_,i)=>i+1):crowd.roster()
+    return {size,ids}
+  }
   // One clock and one motor per claim, even with multiple streams open.
   // Settle elapsed time before changing a tab's visibility or motor state.
   function advance(s,now){
@@ -90,9 +96,11 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
       }
     }
     const total=crowd.total
+    let roster
     for(const peer of streams){
       if(!peer.s.preview&&peer.count!==total){
         peer.count=total
+        send(peer,'roster',roster??=registry())
         peer.res.write('data: '+total+'\n\n')
       }
       if(now>=peer.heartbeat){
@@ -175,7 +183,7 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
         })
         res.writeHead(200,{'Content-Type':'text/event-stream','Connection':'keep-alive'})
         res.write('retry: 1800\nid: '+s.play.sid+'\n')
-        send(peer,'session',{...state(s),channel,message:preview?'':crowd.message(s.play.id)})
+        send(peer,'session',{...state(s),channel,message:preview?'':crowd.message(s.play.id),roster:registry(preview)})
         res.write('data: '+peer.count+'\n\n')
         tick()
         return
@@ -276,28 +284,28 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
         return finish(204)
       }
       if(!get)return finish(405)
-      if(action==='roster'){
-        const size=crowd.size
-        const ids=s.preview?Array.from({length:Math.min(s.preview,size)},(_,i)=>i+1):crowd.roster()
-        return json({size,ids})
-      }
+      if(action==='roster')return json(registry(s.preview))
       if(action==='help')return json(data.help)
-      const match=/^portrait\/([1-9]\d{0,15})(\/detail)?$/.exec(action)
-      let key
+      const match=/^portrait\/([1-9]\d{0,15})(\/detail|\/profile)?$/.exec(action)
+      let key,profile
       if(match){
         const id=Number(match[1])
         if(!Number.isSafeInteger(id)||id>(s.preview||crowd.total))return finish(404)
         const face=s.preview?crowd.preview(id):crowd.portrait(id)
-        key=match[2]?face.detail:face.src
-        if(face.flip)res.setHeader('X-Flip','1')
-        if(face.decoration)res.setHeader('X-Decoration','1')
+        if(match[2]==='/profile')profile=characterProfile(face)
+        else{
+          key=match[2]?face.detail:face.src
+          if(face.flip)res.setHeader('X-Flip','1')
+          if(face.decoration)res.setHeader('X-Decoration','1')
+        }
       }else if(action.startsWith('media/'))key=s.play.assets.get(action.slice(6))
-      if(!key)return finish(404)
+      if(!key&&!profile)return finish(404)
       // Allow a whole viewport to arrive at once, then pace further reads.
       s.credits=Math.min(120,s.credits+Math.max(0,now-s.updated)/50)
       s.updated=now
       if(s.credits<1)return finish(429)
       s.credits--
+      if(profile)return json(profile)
       const bytes=await catalogue.read(key)
       res.setHeader('Content-Type','image/webp')
       res.end(bytes)

@@ -1,3 +1,16 @@
+// Only these three strings belong in a public character file.
+export function characterProfile({profile}){
+  if(profile===undefined)return
+  const {name,identity,bio}=profile??{}
+  if(![name,identity,bio].every(value=>typeof value==='string'&&value.trim()))
+    throw Error('Invalid character profile')
+  return {name,identity,bio}
+}
+
+export function checkProfiles({portraits,events}){
+  if(![...portraits,...events].every(characterProfile))throw Error('Missing character profile')
+}
+
 // Spread historical portraits evenly, preserving both groups' catalogue order.
 export function interleave(portraits){
   const regular=portraits.filter(p=>!p.historical),historical=portraits.filter(p=>p.historical)

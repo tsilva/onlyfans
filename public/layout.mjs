@@ -18,6 +18,15 @@ export function appliance(w,h,top){
   return {x:w/2,y:Math.max(h*.445,top+d*.55),d}
 }
 
+// The canvas receives all pointer events, including those over the transparent housing.
+export function overFan({x,y,d,model},point){
+  const dx=Math.abs(point.x-x)/d,dy=(point.y-y)/d
+  if(Math.hypot(dx,dy)<=.49)return true
+  const bottom=(model.tall?1.5:4/3)-model.axis
+  const halfWidth=dy>bottom-.22 ? .36 : .13
+  return dy>0&&dy<=bottom&&dx<=halfWidth
+}
+
 function clearOf(x,y,r,rect){
   return Math.hypot(Math.max(rect.left-x,0,x-rect.right),Math.max(rect.top-y,0,y-rect.bottom))>r
 }
