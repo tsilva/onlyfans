@@ -743,14 +743,21 @@ test('guest sound plays once per visible visit and cancels pending or active aud
   assert.deepEqual(played,[1,2,'stop',1,2])
 })
 
-test('the sound switch silences old sources and only reuses the active rotor buffer',()=>{
-  const sources=[]
-  const prepared=fanLoop(models[0])
-  let copied,attack
+test('the replacement buffer is ready before the first press and survives resync and mute',()=>{
+  const sources=[],buffers=[]
+  const player=fanPlayer(class {
+    constructor(options){this.options=options}
+    copyToChannel(data,channel){
+      assert.deepEqual(this.options,{numberOfChannels:1,length:data.length,sampleRate:fanSampleRate})
+      assert.equal(channel,0)
+      this.data=data
+      buffers.push(this)
+    }
+  })
+  let attack
   const param={setValueAtTime(){},setTargetAtTime(){}}
   const ctx={
     currentTime:1,
-    createBuffer(){return {copyToChannel(data){copied=data}}},
     createGain(){return {gain:{...param,setTargetAtTime(value,time,rate){
       if(value===1)attack={time,rate}
     }},connect(){},disconnect(){}}},
@@ -759,24 +766,33 @@ test('the sound switch silences old sources and only reuses the active rotor buf
         start(t){this.startAt=t;sources.push(this)},stop(t){this.stopAt=t}}
     }
   }
-  const play=fanPlayer(ctx)
-  play(models[0],false)
+  player.prepare(models[0])
+  assert.equal(buffers.length,1)
   assert.equal(sources.length,0)
-  play(models[0],true,prepared)
-  assert.equal(copied,prepared)
+  player.play(ctx)
+  assert.equal(sources[0].buffer,buffers[0])
   assert.equal(sources[0].startAt,ctx.currentTime)
   assert.equal(attack.time,ctx.currentTime)
   assert.ok(attack.rate<=.005)
-  play(models[0],true)
+  player.play(ctx)
   assert.equal(sources.length,1)
-  play(models[0],false)
+  player.stop()
   assert.ok(sources[0].stopAt>1&&sources[0].stopAt<1.3)
-  play(models[0],true)
+  player.play(ctx)
   assert.equal(sources[1].buffer,sources[0].buffer)
-  play(models[1],true)
+  player.prepare(models[1])
   assert.ok(sources[1].stopAt)
+  assert.equal(buffers.length,2)
+  assert.equal(sources.length,2)
+  assert.deepEqual(buffers[1].data,fanLoop(models[1]))
+  player.prepare(structuredClone(models[1]))
+  ctx.currentTime=5
+  player.play(ctx)
+  assert.equal(buffers.length,2)
+  assert.equal(sources[2].startAt,5)
+  assert.equal(sources[2].buffer,buffers[1])
   assert.notEqual(sources[2].buffer,sources[1].buffer)
-  play(models[1],false)
+  player.stop()
   assert.ok(sources[2].stopAt)
 })
 

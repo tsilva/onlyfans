@@ -173,8 +173,6 @@ footer{padding-top:.7em;border-top:3px double}
 .delivery .passed::before{background:currentColor}
 .delivery [aria-current]::before{outline:1px solid;outline-offset:2px}
 .truck{position:absolute;width:3em;bottom:calc(100% + .42em);left:0;translate:-50% 0}
-.fold{position:absolute;right:.12em;top:.1em;width:1.3em;height:1.3em;font-size:1.35em}
-.fold:hover{color:var(--red)}
 @keyframes post{from{transform:translateY(-110vh) rotate(19deg)}to{transform:none}}
 @media(max-aspect-ratio:1/1),(max-width:780px){
   .letter{font-size:clamp(12px,min(3.9vw,2.25dvh),18px);bottom:6%}

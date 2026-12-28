@@ -3,7 +3,7 @@ import {world,edgeDrive} from './world.mjs'
 import {appliance,noise,clamp,magnify} from './layout.mjs'
 import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset} from './motion.mjs'
 import {pixelRatio,portraitCache,retainPortraits,portraitRequests} from './resolution.mjs'
-import {facePop,fanLoop,fanPlayer,guestPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
+import {facePop,fanPlayer,guestPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {messageLimit,messageText,bubblePosition,chatter,autosave} from './speech.mjs'
 
 const $=s=>document.querySelector(s)
@@ -117,21 +117,19 @@ function flutter(wind,now){
   title.classList.toggle('flutter',fluttering)
 }
 
-const guestSound=guestPlayer()
-let ctx,setFanSound,sound=true
+const guestSound=guestPlayer(),fanSound=fanPlayer()
+let ctx,sound=true
 function enableAudio(){
   if(!sound||!window.AudioContext)return
-  if(!ctx){
-    ctx=new AudioContext({latencyHint:'interactive'})
-    setFanSound=fanPlayer(ctx)
-  }
+  ctx??=new AudioContext({latencyHint:'interactive'})
   if(ctx.state!=='running')ctx.resume().catch(()=>{})
 }
 // Some touch browsers grant audio playback only when the first tap ends.
 document.addEventListener('touchend',enableAudio,{passive:true})
 function soundLevel(){
   if(!sound)guestSound.stop()
-  setFanSound?.(fan.rotorModel,Boolean(sound&&held&&fan.rotorModel&&!fan.broken&&visible()),fan.samples)
+  if(ctx&&sound&&held&&!fan.broken&&visible())fanSound.play(ctx)
+  else fanSound.stop()
 }
 $('.sound').onclick=()=>{
   sound=!sound
@@ -200,16 +198,12 @@ function loadFanArt(image,art,fallback){
   image.srcset=art.srcset
   image.src=art.src
 }
-function fitRotor(model){
-  fan.rotorModel=model
-  fan.flow=airflowFor(model)
-  fan.samples=fanLoop(model)
-  soundLevel()
-}
 function fitModel(model){
   clearTimeout(fan.retry)
   fan.model=model
-  fitRotor(model)
+  fan.flow=airflowFor(model)
+  if(!fan.broken)fanSound.prepare(model)
+  soundLevel()
   const prop=$('.prop')
   prop.classList.toggle('tall',Boolean(model.tall))
   prop.dataset.finish=model.finish
@@ -776,7 +770,7 @@ function updateOwner(state){
     if(sound&&ctx)facePop(ctx)
   })
 }
-let channel,queue=Promise.resolve(),repairTimer,guestTimer,asideTimer,folded,retrySync,view=0
+let channel,queue=Promise.resolve(),repairTimer,guestTimer,asideTimer,retrySync,view=0
 // Serialize visibility, display receipts and motor transitions for this tab.
 function command(action){
   const current=channel
@@ -811,13 +805,19 @@ function showPhrase({phrase,bannerId}){
   banner.textContent=phrase
   shown(bannerId)
 }
-function clearRepair(){
+function pauseRepair(){
+  // Keep the wagon in place until the server sends the remaining time on resume.
+  fan.deliveryPaused=true
   guestSound.stop()
   clearTimeout(repairTimer)
   clearTimeout(guestTimer)
   clearTimeout(asideTimer)
   $('#guest img').onload=$('#guest img').onerror=null
-  letter.hidden=guest.hidden=true
+  guest.hidden=true
+}
+function clearRepair(){
+  pauseRepair()
+  letter.hidden=true
   fan.broken=0
   fan.ticket=undefined
   fan.el.style.filter=''
@@ -875,7 +875,6 @@ function showGuest(event,ticket){
   }
   load()
 }
-$('.fold').onclick=()=>{folded=fan.ticket;letter.hidden=true}
 const truck=$('.truck'),milestones=[...document.querySelectorAll('.delivery li')]
 function deliveryProgress(remaining){
   const progress=clamp(1-remaining/fan.deliveryMs,0,1)
@@ -893,9 +892,10 @@ function deliveryProgress(remaining){
 }
 function showRepair({ticket,model,note,event,wait,delay,deliveryMs}){
   loadPicture('soot')
-  clearRepair()
+  pauseRepair()
   fan.ticket=ticket
   fan.broken=performance.now()+wait
+  fan.deliveryPaused=false
   fan.deliveryMs=deliveryMs||Math.max(1,wait-delay)
   stop()
   speed=gust=0
@@ -903,14 +903,24 @@ function showRepair({ticket,model,note,event,wait,delay,deliveryMs}){
   fan.el.style.filter='grayscale(.74)'
   loadFanArt(new Image(),model)
   loadFanArt(new Image(),model.rotor)
+  fanSound.prepare(model)
   $('.letterhead').textContent=note.heading
   writeLines('.letter .body',note.lines)
   repairTimer=setTimeout(()=>{
     if(!visible()||fan.ticket!==ticket)return
-    letter.hidden=folded===ticket
+    letter.hidden=false
     shown(ticket)
     if(event)showGuest(event,ticket)
   },delay)
+}
+function syncFan({model,repair},opening=false){
+  // Wait for the post-resume sync to start a guest visit, or it cuts off the voice cue.
+  if(repair)showRepair(opening?{...repair,event:undefined}:repair)
+  else clearRepair()
+  if(fan.model?.src!==model.src){
+    fitModel(model)
+    if(map)positionFan()
+  }
 }
 function visibility(){
   view++
@@ -919,7 +929,7 @@ function visibility(){
     stop()
     speed=gust=0
     soundLevel()
-    clearRepair()
+    pauseRepair()
     command('pause')
   }else command('resume')
 }
@@ -1078,7 +1088,7 @@ function animate(now){
   ink.clearRect(0,0,W,H)
   if(fan.broken){
     const remaining=Math.max(0,fan.broken-now)
-    if(!letter.hidden)deliveryProgress(remaining)
+    if(!letter.hidden&&!fan.deliveryPaused)deliveryProgress(remaining)
     smoke(fan,now/1000)
   }
   if(press&&now-press.start>=180)blow()
@@ -1208,9 +1218,8 @@ function start(){
       byId.clear()
       retainPortraits(portraits,byId,0)
       large.clear()
-      clearRepair()
-      fitModel(state.model)
     }
+    syncFan(state,true)
     updateOwner(state)
     visibility()
   })
@@ -1237,15 +1246,8 @@ function start(){
     $('#receipt').hidden=true
     updateOwner(state)
     showPhrase(state)
-    if(fan.model.src!==state.model.src){
-      fitModel(state.model)
-      if(map)positionFan()
-    }
-    if(state.repair)showRepair(state.repair)
-    else{
-      clearRepair()
-      if(speed)command('start')
-    }
+    syncFan(state)
+    if(!state.repair&&speed)command('start')
   })
   stream.addEventListener('repair',event=>{
     if(visible())showRepair(JSON.parse(event.data))

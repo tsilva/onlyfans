@@ -128,25 +128,28 @@ export function fanLoop({profile,blades}){
   return out
 }
 
-// Keep only the current rotor's buffer. Each press gets a fresh source, so
-// neither an idle fan nor a muted tab needs a continuously running loop.
-export function fanPlayer(ctx){
+// Prepare the next playable rotor before a gesture unlocks the audio context.
+// The repair and ready events carry separate copies of the same model.
+export function fanPlayer(BufferType=globalThis.AudioBuffer){
   let current,buffer,voice
-  return function setFan(model,playing,samples){
-    if(voice&&(!playing||model!==current)){
-      const t=ctx.currentTime
-      voice.gain.gain.setTargetAtTime(0,t,.035)
-      voice.source.playbackRate.setTargetAtTime(.57,t,.11)
-      voice.source.stop(t+.24)
-      voice=null
-    }
-    if(!playing||voice)return
-    if(model!==current){
-      samples??=fanLoop(model)
-      buffer=ctx.createBuffer(1,samples.length,fanSampleRate)
-      buffer.copyToChannel(samples,0)
-      current=model
-    }
+  function prepare(model){
+    if(!BufferType||current===model.src)return
+    stop()
+    const samples=fanLoop(model)
+    buffer=new BufferType({numberOfChannels:1,length:samples.length,sampleRate:fanSampleRate})
+    buffer.copyToChannel(samples,0)
+    current=model.src
+  }
+  function stop(){
+    if(!voice)return
+    const t=voice.ctx.currentTime
+    voice.gain.gain.setTargetAtTime(0,t,.035)
+    voice.source.playbackRate.setTargetAtTime(.57,t,.11)
+    voice.source.stop(t+.24)
+    voice=null
+  }
+  function play(ctx){
+    if(!buffer||voice)return
     const source=ctx.createBufferSource(),gain=ctx.createGain()
     source.buffer=buffer
     source.loop=true
@@ -158,8 +161,9 @@ export function fanPlayer(ctx){
     gain.gain.setTargetAtTime(1,t,.004)
     source.onended=()=>{source.disconnect();gain.disconnect()}
     source.start(t)
-    voice={source,gain}
+    voice={ctx,source,gain}
   }
+  return {prepare,play,stop}
 }
 
 // The same visit can be delivered again when a tab resumes mid-dialogue.
