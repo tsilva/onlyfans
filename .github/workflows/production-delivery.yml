@@ -1,6 +1,14 @@
 name: Production delivery
+run-name: ${{ (github.event_name == 'schedule' || inputs.cache_audit) && 'Audit public HTML cache' || 'Production delivery' }}
 on:
+  schedule:
+    - cron: '42 5 * * *'
   workflow_dispatch:
+    inputs:
+      cache_audit:
+        description: Check the current release without deploying
+        type: boolean
+        default: false
 permissions:
   actions: read
   contents: read
@@ -10,21 +18,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  cache:
+    if: >-
+      github.repository == 'tsilva/onlyfans' && github.repository_id == '1514899483' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
+      (github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_dispatch' && github.actor_id == '26742' && github.triggering_actor == 'tsilva'))
+    uses: tsilva/.github/.github/workflows/cache-contract.yml@533b88de3f94f60546d5131fad54262eaa28b25d
+    with:
+      audit: ${{ github.event_name == 'schedule' || inputs.cache_audit }}
+
   scan:
     if: >-
+      github.event_name == 'workflow_dispatch' && !inputs.cache_audit &&
       github.repository == 'tsilva/onlyfans' && github.repository_id == '1514899483' &&
       github.ref == 'refs/heads/main' && github.actor_id == '26742' &&
       github.triggering_actor == 'tsilva' && github.run_attempt == '1'
     permissions:
       contents: read
-    uses: tsilva/.github/.github/workflows/secret-scanning.yml@623bff50d789a446da2c4dfe18c9252e52af13af
+    uses: tsilva/.github/.github/workflows/secret-scanning.yml@533b88de3f94f60546d5131fad54262eaa28b25d
     with:
       current_files: true
 
   sync:
     needs: scan
     if: needs.scan.outputs.verified == 'true'
-    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@623bff50d789a446da2c4dfe18c9252e52af13af
+    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@533b88de3f94f60546d5131fad54262eaa28b25d
     with:
       operation: sync
 

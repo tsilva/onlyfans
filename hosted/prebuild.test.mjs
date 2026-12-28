@@ -17,9 +17,10 @@ test('a fixture build keeps the game, catalogue and artwork off the public CDN',
   const manifest=await readFile(join(publication,'publication.json'))
   assert.equal(hash(manifest),digest)
   const {objects}=JSON.parse(manifest)
-  assert.equal(objects.length,16)
+  assert.equal(objects.length,21)
   const expected=new Set(['play.js','allocation.mjs','fans.mjs','layout.mjs','motion.mjs','resolution.mjs',
     'speech.mjs','world.mjs','crowd.css','neoprint.js','art/eye.webp','art/hand.webp','art/hat.webp',
+    'art/of.png','art/share.png','art/sky-portrait.webp','art/title-750.webp','art/title-1125.webp',
     'art/sky.webp','art/soot.webp','art/title.webp'])
   const graph=new Set()
   const urls=new Set(objects.map(o=>o.url))
@@ -51,11 +52,32 @@ test('a fixture build keeps the game, catalogue and artwork off the public CDN',
   assert.match(html,/<button id="count"[^>]+aria-label="Open fan register"/)
   const {routes}=JSON.parse(await readFile(join(output,'config.json')))
   const {headers}=routes[0]
-  assert.equal(headers['Cache-Control'],'private, no-store')
-  for(const name of ['crowd.css','art/title.webp']){
-    const file=objects.find(o=>o.key.endsWith('/'+name))
-    assert(headers.Link.includes('<'+file.url+'>; rel=preload'))
-    assert(html.includes(file.url))
+  assert.equal(routes[0].src,'^/$')
+  assert.equal(headers['Cache-Control'],'public, max-age=0, must-revalidate')
+  assert.equal(headers['Cloudflare-CDN-Cache-Control'],'public, max-age=86400')
+  assert.equal(routes[1].headers['Cache-Control'],'private, no-store')
+  assert(!routes.slice(1).some(r=>r.headers?.['Cloudflare-CDN-Cache-Control']))
+  assert(!headers.Link.includes('as=image'))
+  const sets=[...html.matchAll(/srcset="([^"]+)"/g)].map(m=>m[1])
+  assert.equal(sets.length,3)
+  assert.equal(sets[0],sets[2])
+  assert.equal(sets[0].split(', ').length,3)
+  for(const set of sets)for(const item of set.split(', '))assert(urls.has(item.split(' ')[0]))
+  const image=name=>objects.find(o=>o.key.endsWith('/art/'+name)).url
+  assert(html.includes('rel="icon" type="image/png" sizes="96x96" href="'+image('of.png')+'"'))
+  for(const property of ['og:image','twitter:image'])assert(html.includes('"'+property+'" content="'+image('share.png')+'"'))
+  const style=objects.find(o=>o.key.endsWith('/crowd.css'))
+  assert(headers.Link.includes('<'+style.url+'>; rel=preload'))
+  assert(html.includes(style.url))
+  const sizes=[...html.matchAll(/sizes="([^"]+)"/g)].map(m=>m[1]).filter(value=>value.includes('vw'))
+  assert.equal(sizes.length,2)
+  assert.equal(sizes[0],sizes[1])
+  for(const [name,width,height] of [['of.png',96,96],['share.png',1200,630]]){
+    const file=objects.find(o=>o.url===image(name))
+    assert.equal(file.contentType,'image/png')
+    const bytes=await readFile(join(publication,file.key))
+    assert.equal(bytes.readUInt32BE(16),width)
+    assert.equal(bytes.readUInt32BE(20),height)
   }
   const fn=join(output,'functions/game.func')
   const config=JSON.parse(await readFile(join(fn,'.vc-config.json')))

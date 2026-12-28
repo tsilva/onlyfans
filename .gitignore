@@ -6,6 +6,11 @@
 /public/art/*
 !/public/art/sky.webp
 !/public/art/title.webp
+!/public/art/title-750.webp
+!/public/art/title-1125.webp
+!/public/art/sky-portrait.webp
+!/public/art/of.png
+!/public/art/share.png
 !/public/art/hat.webp
 !/public/art/eye.webp
 !/public/art/soot.webp

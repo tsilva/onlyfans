@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   settings:
-    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@623bff50d789a446da2c4dfe18c9252e52af13af
+    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@533b88de3f94f60546d5131fad54262eaa28b25d
     with:
       operation: settings
 
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: tsilva/.github
-          ref: 623bff50d789a446da2c4dfe18c9252e52af13af
+          ref: 533b88de3f94f60546d5131fad54262eaa28b25d
           path: delivery
           persist-credentials: false
           sparse-checkout: .github/actions/production-delivery
@@ -46,7 +46,7 @@ jobs:
           npm ci --ignore-scripts --min-release-age=1
           npm ci --prefix hosted --ignore-scripts --min-release-age=1
           node hosted/release.mjs settings
-      - uses: tsilva/.github/.github/actions/sentry-browser-assets@623bff50d789a446da2c4dfe18c9252e52af13af
+      - uses: tsilva/.github/.github/actions/sentry-browser-assets@533b88de3f94f60546d5131fad54262eaa28b25d
         with:
           browser-sources: '["public/play.js","public/allocation.mjs","public/fans.mjs","public/layout.mjs","public/motion.mjs","public/resolution.mjs","public/speech.mjs","public/world.mjs"]'
           handoff: 'true'
@@ -91,13 +91,13 @@ jobs:
 
   upload:
     needs: build
-    uses: tsilva/.github/.github/workflows/production-sentry-upload.yml@623bff50d789a446da2c4dfe18c9252e52af13af
+    uses: tsilva/.github/.github/workflows/production-sentry-upload.yml@533b88de3f94f60546d5131fad54262eaa28b25d
     with:
       artifact_id: ${{ needs.build.outputs.maps }}
 
   publish-assets:
     needs: build
-    uses: tsilva/.github/.github/workflows/onlyfans-assets.yml@623bff50d789a446da2c4dfe18c9252e52af13af
+    uses: tsilva/.github/.github/workflows/onlyfans-assets.yml@533b88de3f94f60546d5131fad54262eaa28b25d
     with:
       artifact: ${{ needs.build.outputs.assets }}
       manifest: ${{ needs.build.outputs.manifest }}
@@ -125,7 +125,7 @@ jobs:
   verified-stage:
     needs: [settings, build, receipts]
     if: needs.settings.outputs.previous != ''
-    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@623bff50d789a446da2c4dfe18c9252e52af13af
+    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@533b88de3f94f60546d5131fad54262eaa28b25d
     with:
       operation: stage
       package: ${{ needs.build.outputs.package }}
@@ -136,8 +136,12 @@ jobs:
     needs: verified-stage
     runs-on: ubuntu-24.04
     timeout-minutes: 2
-    permissions: {}
+    permissions:
+      actions: read
     steps:
+      - uses: tsilva/.github/.github/actions/release-audit@533b88de3f94f60546d5131fad54262eaa28b25d
+        with:
+          mode: cache-gate
       - name: Require the broker's verified deployment and package digest
         env:
           DEPLOYMENT: ${{ needs.verified-stage.outputs.deployment }}
@@ -146,7 +150,7 @@ jobs:
 
   promotion:
     needs: [settings, build, verified-stage, verify, receipts, upload]
-    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@623bff50d789a446da2c4dfe18c9252e52af13af
+    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@533b88de3f94f60546d5131fad54262eaa28b25d
     with:
       operation: promote
       previous: ${{ needs.settings.outputs.previous }}
@@ -169,8 +173,12 @@ jobs:
           test "$RELEASE" = "gha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
 
+  refresh-pages:
+    needs: promote
+    uses: tsilva/.github/.github/workflows/refresh-onlyfans.yml@533b88de3f94f60546d5131fad54262eaa28b25d
+
   verify-pages:
-    needs: [promote, verified-stage, build]
+    needs: [promote, refresh-pages, verified-stage, build]
     permissions:
       contents: read
     runs-on: ubuntu-24.04

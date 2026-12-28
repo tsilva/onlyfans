@@ -7,13 +7,13 @@ import {setTimeout as delay} from 'node:timers/promises'
 
 // The final job checks out only hosted/. Load the same isolated Lighthouse
 // observer as the publisher and verify all its inputs before importing it.
-const revision='623bff50d789a446da2c4dfe18c9252e52af13af'
+const revision='533b88de3f94f60546d5131fad54262eaa28b25d'
 const files={
   'publish-r2-assets/observer.mjs':'cd1f9bfd3e3d48d8651f113826bf526e5fd3a7ec3253cf06a28bb4b34c795d2d',
   'publish-r2-assets/delivery.mjs':'9c37cd2ee81928b36d3777e1aee345736148d2dc31d2eb4132e32d20f40a13f3',
   'publish-r2-assets/assets.mjs':'a67c46fd84fd97c00f557dc3ab0a4b0fd5a25d7166061afbe59a68178dec4e64',
-  'publish-r2-assets/unfinished/policy.mjs':'f429721d7e9e3eae4ac7c413165fc0ae94126786d36b22ec3c4bfb05406071bd',
-  'release-audit/verify/pages.mjs':'24e9e69490fc70f355c361e64e4457fa8f538e94fa203093498fd1897ecd4379',
+  'publish-r2-assets/unfinished/policy.mjs':'1cf59932a358f44f438241257ea9f4640e5d6b1d65b9810c144653fc8e904ca3',
+  'release-audit/verify/pages.mjs':'2febc39fcec682d7cd50ecdae604396bf797a9f62cc07ce3967a0e227a449a5e',
   'release-audit/browser/package.json':'234200648456d115bd7887b5c158609484e3bd16b1a533f65e723b6f767ef979',
   'release-audit/browser/pnpm-lock.yaml':'4fd9e590a6e88eb51cafbdd0504d53a6e0a544538c197d2cec8b37a81eb195f6',
   'release-audit/browser/pnpm-workspace.yaml':'d49a9bfa64038a83e4481b0689a62ea82f64b45360b2d5b7b4663da325833e0d',

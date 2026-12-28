@@ -10,9 +10,10 @@ import {protection} from './turnstile.mjs'
 import {messageText} from './public/speech.mjs'
 
 const root=fileURLToPath(new URL('.',import.meta.url))
-const mime={html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',css:'text/css',webp:'image/webp'}
+const mime={html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',css:'text/css',webp:'image/webp',png:'image/png'}
 const routes=new Set(['index.html','crowd.css','play.js','layout.mjs','world.mjs','motion.mjs','resolution.mjs','fans.mjs','speech.mjs','allocation.mjs',
-  ...['sky','title','eye','hat','hand','soot'].map(name=>'art/'+name+'.webp')])
+  'art/of.png','art/share.png',
+  ...['sky','sky-portrait','title','title-750','title-1125','eye','hat','hand','soot'].map(name=>'art/'+name+'.webp')])
 
 export async function source(mode){
   if(mode==='sample'&&process.env.NODE_ENV!=='production')return localCatalogue(root+'sample')

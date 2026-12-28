@@ -42,8 +42,9 @@ export async function verifyRelease(release,manifest,read=probe){
   const index=await read(site+'/',{Accept:'text/html'})
   const html=await index.text()
   if(!html.includes('<meta name="release" content="'+release+'">'))throw Error('Stale game page')
-  assert.match(index.headers.get('cache-control')||'',/no-store/i)
-  assert(!['HIT','STALE','UPDATING'].includes(index.headers.get('cf-cache-status')))
+  assert.match(index.headers.get('cache-control')||'',/\bmax-age=0\b/i)
+  assert(!index.headers.has('set-cookie'))
+  assert.equal(index.headers.get('cf-cache-status'),'HIT')
   // Check all three resources even if another check fails. Report only
   // fixed check names, never the contents of a session or request headers.
   const source=html.match(/<script[^>]+src="([^"]+\/play[.]js)"/)?.[1]
@@ -52,10 +53,11 @@ export async function verifyRelease(release,manifest,read=probe){
   const checks=[
     ['manifest',async()=>{
       const data=await read(cdn+'/site-assets/'+manifest+'/publication.json?v='+manifest,headers)
+      assert.equal(data.headers.get('cf-cache-status'),'HIT')
       const bytes=new Uint8Array(await data.arrayBuffer())
       assert.equal(sha(bytes),manifest)
       const {objects}=JSON.parse(new TextDecoder().decode(bytes))
-      assert.equal(objects.length,16)
+      assert.equal(objects.length,21)
       const script=objects.find(o=>o.key.endsWith('/play.js'))
       assert.equal(source,cdn+'/'+script.key)
       assert.equal(script.url,source)

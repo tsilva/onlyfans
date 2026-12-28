@@ -6,9 +6,10 @@ import {fileURLToPath} from 'node:url'
 
 const root=fileURLToPath(new URL('../',import.meta.url))
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
-const types={mjs:'text/javascript',js:'text/javascript',webp:'image/webp',css:'text/css'}
+const types={mjs:'text/javascript',js:'text/javascript',webp:'image/webp',png:'image/png',css:'text/css'}
 const client=['play.js','allocation.mjs','fans.mjs','layout.mjs','motion.mjs','resolution.mjs',
-  'speech.mjs','world.mjs','crowd.css',...['eye','hand','hat','sky','soot','title'].map(n=>'art/'+n+'.webp')]
+  'speech.mjs','world.mjs','crowd.css','art/of.png','art/share.png',
+  ...['title-750','title-1125','sky-portrait','eye','hand','hat','sky','soot','title'].map(n=>'art/'+n+'.webp')]
 const server=['catalogue.mjs','game.mjs','r2.mjs','roster.mjs','turnstile.mjs','public/layout.mjs',
   'public/speech.mjs','hosted/handler.mjs','hosted/runtime.mjs','hosted/session.mjs','hosted/store.mjs','hosted/schema.sql']
 
@@ -42,7 +43,7 @@ export async function build({output,publication,cdn,release,sentry}){
   for(const [name,sha256] of pairs){
     const bytes=files.get(name),key=prefix+name
     const contentType=types[name.split('.').at(-1)]
-    if(contentType!=='image/webp')assert(!/sourceMappingURL\s*=\s*data:/i.test(bytes.toString()))
+    if(!contentType.startsWith('image/'))assert(!/sourceMappingURL\s*=\s*data:/i.test(bytes.toString()))
     await put(join(publication,key),bytes)
     objects.push({key,contentType,sha256,size:bytes.length,url:cdn+'/'+key,
       cacheControl:'public, max-age=31536000, immutable'})
@@ -53,14 +54,17 @@ export async function build({output,publication,cdn,release,sentry}){
   // library remains a dynamic import, only after the player earns a face.
   const modules=client.filter(name=>name.endsWith('.mjs'))
     .map(name=>'<link rel="modulepreload" href="/'+name+'">').join('\n')
+  function asset(name){
+    assert(files.has(name),'Unregistered interface asset')
+    return cdn+'/'+prefix+name
+  }
   const html=(await read('public/index.html')).toString()
     .replace('<html ','<html data-dpl-id="'+release+'" ')
     .replace('<head>','<head>\n<meta name="release" content="'+release+'">\n<link rel="preconnect" href="'+cdn+'" crossorigin>')
     .replace('</head>',modules+'\n</head>')
-    .replace(/(src|href)="\/([^"]+)"/g,(_,attr,name)=>{
-      assert(files.has(name),'Unregistered interface asset')
-      return attr+'="'+cdn+'/'+prefix+name+'"'
-    })
+    .replace(/(src|href|content)="\/([^"]+)"/g,(_,attr,name)=>attr+'="'+asset(name)+'"')
+    .replace(/srcset="([^"]+)"/g,(_,candidates)=>'srcset="'+
+      candidates.replace(/(^|,\s*)\/([^,\s]+)/g,(_,separator,name)=>separator+asset(name))+'"')
   await put(join(output,'static/index.html'),html)
   const fn=join(output,'functions/game.func')
   for(const path of server)await put(join(fn,path),await read(path))
@@ -76,15 +80,17 @@ export async function build({output,publication,cdn,release,sentry}){
   const analytics=sentry?' https://static.cloudflareinsights.com':''
   const metrics=sentry?' '+sentry+' https://*.google-analytics.com https://*.analytics.google.com'+tags:''
   const links=['<'+cdn+'>; rel=preconnect; crossorigin',
-    '<'+cdn+'/'+prefix+'crowd.css>; rel=preload; as=style; crossorigin',
-    '<'+cdn+'/'+prefix+'art/title.webp>; rel=preload; as=image; crossorigin; fetchpriority=high']
+    '<'+asset('crowd.css')+'>; rel=preload; as=style; crossorigin']
+  const policy=JSON.parse(await read('hosted/cache.json'))
+  const home=Object.fromEntries(policy.headers.find(rule=>rule.source==='/').headers.map(({key,value})=>[key,value]))
   const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',
     'X-Content-Type-Options':'nosniff','Link':links.join(', '),
     'Content-Security-Policy':"default-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'; "+
       "script-src 'self' "+cdn+' '+challenge+tags+analytics+"; frame-src "+challenge+"; img-src 'self' data: blob: "+cdn+metrics+
       "; connect-src 'self' "+challenge+metrics+"; style-src 'self' 'unsafe-inline' "+cdn}
   await put(join(output,'config.json'),JSON.stringify({version:3,routes:[
-    {src:'^/(?:index[.]html)?$',headers,dest:'/index.html'},
+    {src:'^/$',headers:{...headers,...home},dest:'/index.html'},
+    {src:'^/index[.]html$',headers,dest:'/index.html'},
     {src:'^/events(?:/.*)?$',dest:'/game'},
     {src:'^/.*$',status:404}
   ]}))

@@ -21,7 +21,7 @@ test('browser configuration accepts only the two public values without line brea
 test('release proof requires current HTML, verified CDN bytes and a private session',async t=>{
   const site='https://onlyfans.tsilva.eu',cdn='https://assets-onlyfans.tsilva.eu'
   const key='site-assets/bundle/'+sha('fixture')+'/play.js',url=cdn+'/'+key
-  const objects=Array.from({length:16},(_,i)=>i?{key:'unused-'+i}:{key,url,sha256:sha('fixture')})
+  const objects=Array.from({length:21},(_,i)=>i?{key:'unused-'+i}:{key,url,sha256:sha('fixture')})
   const manifest=JSON.stringify({objects}),digest=sha(manifest)
   const release='gha-123-1'
   const html='<meta name="release" content="'+release+'"><script src="'+url+'"></script>'
@@ -36,8 +36,9 @@ test('release proof requires current HTML, verified CDN bytes and a private sess
     assert.equal(options.headers['User-Agent'],'OnlyFans-Release-Verification/1.0 (+https://github.com/tsilva/onlyfans)')
     if(path.startsWith(cdn+'/'))assert.equal(options.headers.Origin,site)
     if(fixture.challenge===path)return new Response('Challenge',{status:403,headers:{'cf-mitigated':'challenge'}})
-    if(path===site+'/')return new Response(fixture.html??html,{headers:{'cache-control':'private, no-store','cf-cache-status':fixture.page??'DYNAMIC'}})
-    if(path===cdn+'/site-assets/'+digest+'/publication.json?v='+digest)return new Response(fixture.manifest??manifest)
+    if(path===site+'/')return new Response(fixture.html??html,{headers:{'cache-control':'public, max-age=0, must-revalidate','cf-cache-status':fixture.page??'HIT'}})
+    if(path===cdn+'/site-assets/'+digest+'/publication.json?v='+digest)return new Response(fixture.manifest??manifest,
+      {headers:{'cf-cache-status':fixture.manifestCache??'HIT'}})
     if(path===url)return new Response(fixture.js??'fixture',{headers:{
       'access-control-allow-origin':fixture.origin??site,'cf-cache-status':fixture.cache??'HIT'}})
     assert.equal(path,site+'/events')
@@ -52,7 +53,7 @@ test('release proof requires current HTML, verified CDN bytes and a private sess
     fixture={challenge}
     await assert.rejects(verifyRelease(release,digest),error=>/HTTP 403 .*Cloudflare challenge/.test((error.cause??error).message))
   }
-  for(fixture of [{page:'HIT'},{html:'old'},{manifest:'{}'},{js:'other'},{cache:'MISS'},{origin:'*'},
+  for(fixture of [{page:'MISS'},{manifestCache:'MISS'},{html:'old'},{manifest:'{}'},{js:'other'},{cache:'MISS'},{origin:'*'},
     {stream:'HIT'},{cookie:cookie.replace('Secure','')},{body:'event: other\n\n'}])
     await assert.rejects(verifyRelease(release,digest))
 })
