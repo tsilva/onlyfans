@@ -64,12 +64,32 @@ For private editing, keep `catalogue.json` and its images under `.local/catalogu
 
 ## Syncing private content
 
-The private working copy lives in `.local/catalogue/`. A sync publishes a snapshot to R2. It never downloads over local edits or deletes old objects. Include each finished WebP in the catalogue or its `archive` list. Keep drafts and working documents outside the media directories. Only the manifest and referenced WebPs are uploaded.
+### Restore on a new machine
 
-On a configured authoring host, use its trusted sync launcher. The portable command is `npm run catalogue:sync -- --executor /absolute/path/to/trusted-executor`. The executor is supplied explicitly and runs each operation separately. It must exit unsuccessfully on failure and print only the indicated result on success.
+A clone includes the fictional sample. The private cache, machine permissions and authoring launcher stay outside Git. Verify that `git check-ignore .local/` prints `.local/` and `git ls-files -- .local` prints nothing. Run `npm ci`, then configure approved [read-only R2 access](#private-r2) for the pull command. Keep credentials out of the checkout.
+
+```sh
+npm run catalogue:pull
+npm run catalogue:check
+```
+
+On a host with a trusted reader executable, use `npm run catalogue:pull -- --executor /absolute/path/to/trusted-executor` instead of injecting reader settings. The configured authoring host provides `./.local/authoring/sync pull`. No publishing access is needed.
+
+Pull downloads the current published JSON, including scripted text, and every referenced WebP, including the archive. It verifies the hashes, artwork and revision in a temporary directory before installing `.local/catalogue/` and recording `.local/catalogue.revision`. It cannot recover unpublished edits, source material, visitor messages, claims or databases.
+
+Pull again to refresh a clean cache. An identical revision leaves the cache in place. A replacement keeps the old tree in `.local/catalogue-backup-*/catalogue/`. Preserve these private backups until you have checked the new copy. If the cache has unverified changes, pull stops. Keep your work, restore into a separate authorized checkout and reconcile the edits before publishing. Neither direction merges changes automatically.
+
+### Publish changes
+
+Include each finished WebP in the catalogue or its `archive` list. Keep drafts and working documents outside the media directories. Only the manifest and referenced WebPs are uploaded. Publication never deletes old objects.
+
+On the configured authoring host, run `./.local/authoring/sync` to publish. The portable command is `npm run catalogue:sync -- push --executor /absolute/path/to/trusted-executor`. Omitting `push` still publishes. Both directions are disabled in CI.
+
+The trusted executor runs each operation separately. It must exit unsuccessfully on failure and print only the indicated result on success.
 
 | Executor arguments | Required result |
 | --- | --- |
+| `download STAGE` | Use only the reader to download the complete snapshot into the supplied empty directory and return its SHA-256 revision. |
 | `privacy` | Check the target bucket and return `private` only when public access is disabled. |
 | `publish TARGET [PREVIOUS]` | Check the local snapshot against TARGET, publish conditionally and return its SHA-256 revision. |
 | `verify TARGET` | Use the independent reader to verify the complete revision and return `verified`. |
@@ -84,7 +104,7 @@ Use a dedicated bucket with public access disabled, no custom domain, no public 
 
 - Both processes need `R2_ACCOUNT_ID` and `R2_PRIVATE_BUCKET`.
 - The publisher uses `R2_PUBLISH_ACCESS_KEY_ID` and `R2_PUBLISH_SECRET_ACCESS_KEY` with object read and write access.
-- The server uses `R2_READ_ACCESS_KEY_ID` and `R2_READ_SECRET_ACCESS_KEY` with object read access only.
+- The server and direct pull command use `R2_READ_ACCESS_KEY_ID` and `R2_READ_SECRET_ACCESS_KEY` with object read access only.
 
 Run `npm run catalogue:publish` outside public CI for the first approved upload. Keep the verified revision privately. For an update use `npm run catalogue:publish -- PREVIOUS_REVISION`. The publisher verifies immutable objects by reading them back before conditionally switching the manifest. A conflicting revision blocks replacement. Keep the previous local files for rollback. To restore them, publish that set with the current revision. Restart the server in `CATALOGUE_MODE=r2` to load the new manifest without changing the app build. Missing or corrupt artwork fails closed.
 

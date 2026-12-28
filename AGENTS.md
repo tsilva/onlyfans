@@ -14,6 +14,17 @@ Keep editable originals, prompts, draft artwork and research outside the
 catalogue under ignored `.local/`. Visitor messages, cookies, claims, progress
 and databases are runtime data and must never enter a catalogue sync.
 
+## Restore before editing
+
+A clone contains the sample only. On a new machine, verify that `.local/`
+is ignored and untracked, install dependencies with `npm ci`, and arrange
+approved bucket-scoped read access. Run `npm run catalogue:pull` with that
+reader or `./.local/authoring/sync pull` on the configured authoring host.
+Then run `npm run catalogue:check`. See [the sync guide](PLAY.md#syncing-private-content).
+Pull restores the published snapshot, including the archive. If local
+changes block it, preserve them and reconcile with a separate restored copy.
+Never seed a private working copy from the sample or copy machine credentials.
+
 ## Finish every private content change
 
 1. Check that `.local/` is ignored and `git ls-files -- .local` is empty.

@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "node server.mjs",
-    "test": "node --check public/play.js && node --test test.mjs catalogue.test.mjs",
+    "test": "node --check public/play.js && node --test test.mjs catalogue.test.mjs pull.test.mjs",
     "catalogue:check": "node scripts/catalogue.mjs check",
+    "catalogue:pull": "node scripts/sync-catalogue.mjs pull",
     "catalogue:sync": "node scripts/sync-catalogue.mjs",
     "catalogue:verify": "node scripts/catalogue.mjs verify",
     "catalogue:publish": "node scripts/catalogue.mjs publish"
