@@ -44,6 +44,8 @@ export function autosave(write,report){
   }
   return {
     get draft(){return draft},
+    // Keep a failed draft for editing, but only preview it while a save is pending.
+    get pendingText(){return !disposed&&(sending||timer!==undefined)?draft:null},
     edit(text){
       draft=text
       retries=0

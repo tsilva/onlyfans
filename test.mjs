@@ -142,6 +142,28 @@ test('speech saves the latest draft after a pause and clearing it removes the me
   assert.deepEqual(saved.at(-1),['Removed',''])
   assert.equal(writer.draft,null)
 })
+test('closing the bubble shows the edit immediately and rolls back a failed removal',async()=>{
+  let saved='Old',finish
+  const writer=autosave(()=>new Promise(resolve=>{finish=resolve}),(_,text)=>{
+    if(text!==undefined)saved=text
+  })
+  const displayed=()=>writer.pendingText??saved
+  writer.edit('New')
+  const saving=writer.flush()
+  assert.equal(displayed(),'New')
+  assert.equal(saved,'Old')
+  finish(204)
+  await saving
+  assert.equal(writer.pendingText,null)
+  assert.equal(displayed(),'New')
+  writer.edit('')
+  const removing=writer.flush()
+  assert.equal(displayed(),'')
+  finish(403)
+  await removing
+  assert.equal(displayed(),'New')
+  assert.equal(writer.draft,'')
+})
 test('speech serializes edits during slow writes and retries a throttled save',async t=>{
   t.mock.timers.enable({apis:['setTimeout']})
   const writes=[]
@@ -159,8 +181,10 @@ test('speech serializes edits during slow writes and retries a throttled save',a
   finish(204)
   await inflight
   assert.equal(writer.draft,'New')
+  assert.equal(writer.pendingText,'New')
   t.mock.timers.tick(1100)
   await Promise.resolve()
+  assert.equal(writer.pendingText,'New')
   t.mock.timers.tick(1200)
   await Promise.resolve()
   assert.deepEqual(writes,['Old','New','New'])

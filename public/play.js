@@ -1033,7 +1033,8 @@ function showSpeech(indicated,now){
   const busy=held||!visible()||now<movingUntil||!letter.hidden||!guest.hidden
   const direct=indicated||(now<echoUntil?myId:0)
   const random=idleSpeaker(now,heads,messages,W,H,busy||direct||quietMotion.matches)
-  const id=direct||random,a=byId.get(id),text=messages.get(id)
+  const id=direct||random,a=byId.get(id)
+  const text=(id===myId?writer?.pendingText:null)??messages.get(id)
   const face=a?.view??a
   if(busy||!text||!face||a.room<.4||face.x<0||face.x>W||face.y<0||face.y>H){
     bubble.hidden=true
@@ -1128,7 +1129,9 @@ input.onblur=()=>{
   $('#you').setAttribute('aria-expanded','false')
   if(homePan)returnTo(myId)
   writer?.flush()
-  echoUntil=performance.now()+2600
+  const now=performance.now()
+  echoUntil=now+2600
+  showSpeech(myId,now)
 }
 window.addEventListener('pagehide',()=>writer?.flush())
 document.addEventListener('visibilitychange',()=>{if(document.hidden)writer?.flush()})

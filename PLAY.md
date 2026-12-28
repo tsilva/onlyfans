@@ -32,7 +32,7 @@ The server checks Cloudflare's response for success, the hostname, the `claim_fa
 
 ## Visiting the crowd
 
-Select your portrait or yellow badge to type directly in your speech bubble. Your public message of up to 40 characters saves automatically when you pause typing. Clear the text to remove it. Press Enter or tap outside the bubble to finish editing. Losing the cookie also loses editing access. Sample previews keep edits in the current page only.
+Select your portrait or yellow badge to type directly in your speech bubble. Your public message of up to 40 characters saves automatically when you pause typing. Clear the text to remove it. Press Enter or tap outside the bubble to finish editing. You see the change immediately while it saves. If the save fails, the bubble returns to the last saved message. Reopen it to retry your edit. Losing the cookie also loses editing access. Sample previews keep edits in the current page only.
 
 Select another face to highlight it and read its message. Open the fan count and select **Share with potential leads** in the Fan Registry to copy a link to the game or, once assigned, to your fan. The button briefly confirms the copy. A shared fan link points out the fan and shows its message. While the crowd is idle, a random visible fan with a message speaks for a few seconds. Reduced motion turns off these spontaneous bubbles.
 
