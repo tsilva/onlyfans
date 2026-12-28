@@ -5,6 +5,16 @@ import {characterProfile} from './roster.mjs'
 export const unlockMs=10_000
 const step=0x6d2b79f5
 
+export function checkModels({models}){
+  const names=new Set()
+  for(const {displayName,rpm} of models){
+    const name=typeof displayName==='string'&&displayName.trim().toLowerCase()
+    if(!name||names.has(name))throw Error('Missing or duplicate fan display name')
+    if(!Number.isSafeInteger(rpm)||rpm<=0)throw Error('Invalid fan RPM')
+    names.add(name)
+  }
+}
+
 // Mulberry32 keeps the shuffle reproducible across browsers, including seed 0.
 export function* fanSequence(models,seed,first,previous,size=models.length){
   function randomIndex(length){
@@ -60,6 +70,9 @@ function deck(items,seed,saved={},first){
 // restore the latter so a receipt can arrive on a different worker.
 export function game(data,id,seed,saved={},first,live){
   const {models,events,notes,rules,phrases}=data
+  // Keep saved progress in catalogue units. Only the visible wagon trip runs at double speed.
+  const route=rules.wait-rules.delay
+  const deliveryMs=Math.ceil(route/2)
   const fans=deck(models,seed,saved.fans,first)
   // The instruction appears once. Banner draws never consume fan randomness.
   const lines=deck(phrases.length>1?phrases.slice(1):phrases,seed^0x74616773,saved.lines)
@@ -85,10 +98,10 @@ export function game(data,id,seed,saved={},first,live){
     detail=handle(detail)
     return {src,detail,sizes,srcset:src+' '+width+'w, '+detail+' '+(width*2)+'w'}
   }
+  function specs({displayName,rpm}){return {displayName,rpm}}
   function present(m){
     const {blades,span,hub,finish,axis,top,grille,profile,tall}=m
-    const displayName=m.name?.replaceAll('-',' ').replace(/\b[a-z]/g,c=>c.toUpperCase())
-    return {...art(m),rotor:art(m.rotor),displayName,blades,span,hub,finish,axis,top,grille,profile,tall}
+    return {...art(m),rotor:art(m.rotor),...specs(m),blades,span,hub,finish,axis,top,grille,profile,tall}
   }
   let model,repair,guest,replacementAssets
   function visit(){
@@ -125,8 +138,9 @@ export function game(data,id,seed,saved={},first,live){
   if(live){
     bannerId=live.bannerId
     bannerShown=live.bannerShown
-    model=live.model
-    repair=live.repair
+    // Keep session artwork handles, including for sessions opened before the model update.
+    model={...live.model,...specs(fans.value)}
+    repair=live.repair&&{...live.repair,model:{...live.repair.model,...specs(fans.upcoming)}}
     assets=new Map(live.assets)
     replacementAssets=live.replacementAssets&&new Map(live.replacementAssets)
   }
@@ -134,8 +148,8 @@ export function game(data,id,seed,saved={},first,live){
     return {phrase:intro?phrases[0]:lines.value,bannerId}
   }
   function notice(){
-    const deliveryMs=rules.wait-rules.delay
-    return {...repair,wait,deliveryMs,delay:Math.max(0,wait-deliveryMs)}
+    const delay=Math.max(0,wait-route)
+    return {...repair,wait:delay+Math.ceil(Math.min(wait,route)/2),deliveryMs,delay}
   }
   return {
     sid,
@@ -186,7 +200,7 @@ export function game(data,id,seed,saved={},first,live){
       }
       if(repair){
         // Keep the notice pending if the page went away before rendering it.
-        wait=Math.max(letterShown?0:rules.wait-rules.delay,wait-ms)
+        wait=letterShown?Math.max(0,wait-2*ms):Math.max(route,wait-ms)
         if(!wait){
           fans.next()
           notices?.next()

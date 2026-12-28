@@ -135,9 +135,10 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.ok(repair.ticket)
     now+=300
     await winner('shown/'+repair.ticket)
-    now+=3000
-    await winner('pulse',null,a)
-    now+=3000
+    assert.equal(repair.deliveryMs,(data.rules.wait-data.rules.delay)/2)
+    now+=repair.deliveryMs-1
+    assert.equal((await winner('pulse',null,a)).events.ready,undefined)
+    now+=1
     assert.ok((await winner('pulse')).events.ready)
     const idle=await connect()
     await idle('resume')

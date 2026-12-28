@@ -1,4 +1,5 @@
 import {checkArt,localCatalogue} from '../catalogue.mjs'
+import {checkModels} from '../game.mjs'
 import {checkProfiles,discoveryOrder} from '../roster.mjs'
 import {publish,r2,verifyR2} from '../r2.mjs'
 
@@ -15,6 +16,7 @@ try{
   }else{
     const catalogue=await localCatalogue('.local/catalogue')
     checkProfiles(catalogue.data)
+    checkModels(catalogue.data)
     discoveryOrder(catalogue.data.portraits,catalogue.data.roster)
     await checkArt(catalogue)
     if(command==='publish'){

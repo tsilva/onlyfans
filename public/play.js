@@ -213,8 +213,8 @@ function fitModel(model){
   fan.flow=airflowFor(model)
   if(!fan.broken)fanSound.prepare(model)
   soundLevel()
-  fanTip.querySelector('strong').textContent=model.displayName||'Desk fan'
-  fanTip.querySelector('span').textContent=model.blades+(model.blades===1?' blade':' blades')+' · '+model.finish+' finish'
+  fanTip.querySelector('strong').textContent=model.displayName
+  fanTip.querySelector('span').textContent=model.rpm+' RPM · '+model.blades+(model.blades===1?' blade':' blades')+' · '+model.finish+' finish'
   prop.classList.toggle('tall',Boolean(model.tall))
   prop.dataset.finish=model.finish
   prop.style.setProperty('--motor-top',model.top)
@@ -858,7 +858,8 @@ function showGuest(event,ticket){
     profile.addEventListener('close',visibility,{once:true})
     visibility()
   }
-  const duration=event.aside?event.duration*1.6:event.duration
+  // Fit both lines of a visit into the shorter trip.
+  const duration=Math.min(event.aside?event.duration*1.6:event.duration,fan.deliveryMs)
   guest.classList.toggle('left',event.left)
   guest.classList.toggle('glance',Boolean(event.aside))
   guest.style.setProperty('--duration',duration+'ms')
@@ -886,7 +887,7 @@ function showGuest(event,ticket){
         caption.hidden=false
         caption.textContent=event.aside
         shown(event.ticket)
-      },event.duration)
+      },duration/1.6)
     }else shown(event.ticket)
     guestTimer=setTimeout(()=>guest.hidden=true,duration)
   }
@@ -978,7 +979,7 @@ function syncFan({model,repair},opening=false){
   // Wait for the post-resume sync to start a guest visit, or it cuts off the voice cue.
   if(repair)showRepair(opening?{...repair,event:undefined}:repair)
   else clearRepair()
-  if(fan.model?.src!==model.src){
+  if(fan.model?.src!==model.src||fan.model.rpm!==model.rpm||fan.model.displayName!==model.displayName){
     fitModel(model)
     if(map)positionFan()
   }
@@ -1164,7 +1165,7 @@ function animate(now){
     else heading=now*.0026
   }
   advanceCamera(dt,blowing&&!fan.broken)
-  const swept=dt*(blowing?runningDegreesPerSecond:92)
+  const swept=dt*(blowing?runningDegreesPerSecond(fan.model):92)
   if(!fan.broken&&!quietMotion.matches){
     fan.angle+=swept
     fan.rotor.style.transform='rotate('+fan.angle+'deg)'

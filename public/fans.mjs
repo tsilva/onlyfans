@@ -13,9 +13,11 @@ export function section(profile,r){
 
 // Synthesize a seamless, mono fan loop on demand. A whole number of samples
 // per revolution keeps the pressure pulses at the blade-pass frequency.
-export const runningDegreesPerSecond=1460
+export const runningDegreesPerSecond=({rpm})=>rpm*6
+const loopDegreesPerSecond=1460
 const turn=5760,turns=16,tau=2*Math.PI
-export const fanSampleRate=turn*runningDegreesPerSecond/360
+export const fanSampleRate=turn*loopDegreesPerSecond/360
+export const motorRate=model=>runningDegreesPerSecond(model)/loopDegreesPerSecond
 
 // Sample the same outline used by the rotor renderer. Outer sections displace
 // more air and arrive at different times on a swept or bowed blade.
@@ -131,10 +133,11 @@ export function fanLoop({profile,blades}){
 // Prepare the next playable rotor before a gesture unlocks the audio context.
 // The repair and ready events carry separate copies of the same model.
 export function fanPlayer(BufferType=globalThis.AudioBuffer){
-  let current,buffer,voice
+  let current,buffer,voice,rate
   function prepare(model){
-    if(!BufferType||current===model.src)return
+    if(!BufferType||current===model.src&&rate===motorRate(model))return
     stop()
+    rate=motorRate(model)
     const samples=fanLoop(model)
     buffer=new BufferType({numberOfChannels:1,length:samples.length,sampleRate:fanSampleRate})
     buffer.copyToChannel(samples,0)
@@ -144,7 +147,7 @@ export function fanPlayer(BufferType=globalThis.AudioBuffer){
     if(!voice)return
     const t=voice.ctx.currentTime
     voice.gain.gain.setTargetAtTime(0,t,.035)
-    voice.source.playbackRate.setTargetAtTime(.57,t,.11)
+    voice.source.playbackRate.setTargetAtTime(.57*rate,t,.11)
     voice.source.stop(t+.24)
     voice=null
   }
@@ -155,8 +158,8 @@ export function fanPlayer(BufferType=globalThis.AudioBuffer){
     source.loop=true
     source.connect(gain).connect(ctx.destination)
     const t=ctx.currentTime
-    source.playbackRate.setValueAtTime(.63,t)
-    source.playbackRate.setTargetAtTime(1,t,.08)
+    source.playbackRate.setValueAtTime(.63*rate,t)
+    source.playbackRate.setTargetAtTime(rate,t,.08)
     gain.gain.setValueAtTime(0,t)
     gain.gain.setTargetAtTime(1,t,.004)
     source.onended=()=>{source.disconnect();gain.disconnect()}
@@ -171,13 +174,13 @@ function steamChug(ctx){
   const buffer=ctx.createBuffer(1,Math.round(.27*fanSampleRate),fanSampleRate)
   const samples=buffer.getChannelData(0)
   for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1
-  const exhaust=airBand(samples,290,1.7),hiss=airBand(samples,1350,.9)
+  const exhaust=airBand(samples,235,1.2),hiss=airBand(samples,850,.9)
   for(let i=0;i<samples.length;i++){
     const t=i/fanSampleRate
     const knock=Math.sin(tau*(85*t+1.6*(1-Math.exp(-45*t))))
-    const attack=1-Math.exp(-t*85)
+    const attack=1-Math.exp(-t*50)
     samples[i]=attack*clamp((.27-t)*50)*(
-      .036*knock*Math.exp(-36*t)+.048*exhaust[i]*Math.exp(-14*t)+.027*hiss[i]*Math.exp(-10*t))
+      .017*knock*Math.exp(-32*t)+.023*exhaust[i]*Math.exp(-14*t)+.009*hiss[i]*Math.exp(-10*t))
   }
   return buffer
 }
@@ -189,14 +192,14 @@ function steamWhistle(ctx){
   const buffer=ctx.createBuffer(1,Math.round(duration*fanSampleRate),fanSampleRate)
   const samples=buffer.getChannelData(0)
   for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1
-  const breath=airBand(samples,1700,1.4)
+  const breath=airBand(samples,1150,1)
   let phase=0
   for(let i=0;i<samples.length;i++){
     const t=i/fanSampleRate
-    const pressure=clamp(t/.045)*clamp((.36-t)/.11)
-    phase+=tau*(580+74*pressure+3*Math.sin(tau*6*t))/fanSampleRate
-    const pipes=Math.sin(phase)+.48*Math.sin(1.256*phase)+.2*Math.sin(2.01*phase)
-    samples[i]=.024*pressure**2*pipes+.009*breath[i]*clamp(t/.012)*clamp((duration-t)/.19)
+    const pressure=clamp(t/.065)*clamp((.36-t)/.14)
+    phase+=tau*(450+48*pressure+2*Math.sin(tau*6*t))/fanSampleRate
+    const pipes=Math.sin(phase)+.28*Math.sin(1.256*phase)+.1*Math.sin(2.01*phase)
+    samples[i]=.011*pressure**2*pipes+.004*breath[i]*clamp(t/.024)*clamp((duration-t)/.19)
   }
   return buffer
 }

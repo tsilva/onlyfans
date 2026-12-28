@@ -57,6 +57,8 @@
   "models": [
     {
       "name": "thin",
+      "displayName": "The Switchblade",
+      "rpm": 310,
       "blades": 2,
       "rotor": {
         "src": "art/thin-wheel.webp",
@@ -98,6 +100,8 @@
     },
     {
       "name": "wide",
+      "displayName": "Grand Typhoon",
+      "rpm": 215,
       "blades": 5,
       "rotor": {
         "src": "art/wide-wheel.webp",
@@ -139,6 +143,8 @@
     },
     {
       "name": "curved",
+      "displayName": "Sirocco Special",
+      "rpm": 280,
       "blades": 2,
       "rotor": {
         "src": "art/curved-wheel.webp",

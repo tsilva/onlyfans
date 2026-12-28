@@ -3,6 +3,7 @@ import {constants,copyFile,lstat,mkdir,mkdtemp,open,readFile,readdir,realpath,re
 import {isAbsolute,join,relative,resolve,sep} from 'node:path'
 import {promisify} from 'node:util'
 import {checkArt,localCatalogue} from '../catalogue.mjs'
+import {checkModels} from '../game.mjs'
 import {checkProfiles,discoveryOrder} from '../roster.mjs'
 import {manifest,r2} from '../r2.mjs'
 import {download} from './download-catalogue.mjs'
@@ -29,7 +30,10 @@ function executor(path){
 
 async function revision(root,{staged=false,publishing=false}={}){
   const catalogue=await localCatalogue(root)
-  if(publishing)checkProfiles(catalogue.data)
+  if(publishing){
+    checkProfiles(catalogue.data)
+    checkModels(catalogue.data)
+  }
   discoveryOrder(catalogue.data.portraits,catalogue.data.roster)
   for(const entry of await readdir(root,{recursive:true,withFileTypes:true})){
     if(entry.isDirectory())continue

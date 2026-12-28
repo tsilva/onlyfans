@@ -10,7 +10,7 @@ import {localCatalogue,checkArt,validate} from './catalogue.mjs'
 import {createServer,source} from './server.mjs'
 import {manifest,publish,r2,readR2,verifyR2} from './r2.mjs'
 import {sync} from './scripts/sync-catalogue.mjs'
-import {game,unlockMs} from './game.mjs'
+import {game,unlockMs,checkModels} from './game.mjs'
 import {characterProfile,checkProfiles} from './roster.mjs'
 import {protection,turnstile} from './turnstile.mjs'
 
@@ -147,19 +147,30 @@ test('fixture files are valid and catalogue paths cannot escape the content root
 })
 
 const {wear,wait,interval,delay}=sample.data.rules
+const travel=(wait-delay)/2
 function finishRepair(play){
   play.advance(delay,false)
   const {ticket}=play.state().repair
   assert.ok(play.shown(ticket))
-  return play.advance(wait-delay,false).ready
+  return play.advance(travel,false).ready
 }
+
+test('every fan needs a distinct display name and a positive whole RPM',()=>{
+  checkModels(sample.data)
+  const [a,b]=sample.data.models
+  for(const displayName of [undefined,' ',a.displayName.toUpperCase()+' '])
+    assert.throws(()=>checkModels({models:[a,{...b,displayName}]}),/display name/)
+  for(const rpm of [undefined,'250',0,-1,1.5])
+    assert.throws(()=>checkModels({models:[{...a,rpm}]}),/RPM/)
+})
 
 test('the displayed name and specs follow the installed fan through a replacement',()=>{
   const {data}=sample
   const play=game(data,12,42,{},data.models[0])
   const check=model=>{
     const source=data.models.find(m=>m.src===play.assets.get(model.src.split('/').at(-1)))
-    assert.equal(model.displayName,source.name[0].toUpperCase()+source.name.slice(1))
+    assert.equal(model.displayName,source.displayName)
+    assert.equal(model.rpm,source.rpm)
     assert.equal(model.blades,source.blades)
     assert.equal(model.finish,source.finish)
     assert.ok(!('name' in model))
@@ -167,7 +178,16 @@ test('the displayed name and specs follow the installed fan through a replacemen
   const initial=play.state().model
   check(initial)
   play.advance(wear,true)
+  const live=structuredClone(play.liveSession())
+  for(const model of [live.model,live.repair.model]){
+    delete model.rpm
+    delete model.displayName
+  }
+  const resumed=game(data,12,42,play.snapshot(),data.models[0],live)
+  assert.deepEqual(resumed.state().model,play.state().model)
+  assert.deepEqual(resumed.state().repair.model,play.state().repair.model)
   const ready=finishRepair(play)
+  assert.deepEqual(finishRepair(resumed),ready)
   assert.notEqual(ready.displayName,initial.displayName)
   check(ready)
 })
@@ -184,9 +204,10 @@ test('the server measures cumulative motor use, repair delay and breakdown miles
   assert.equal(repair.event,undefined)
   assert.equal(play.shown(repair.ticket),false)
   assert.deepEqual(play.advance(wait*2,true),{})
-  assert.equal(play.state().repair.wait,wait-delay)
+  assert.equal(play.state().repair.wait,travel)
   assert.ok(play.shown(repair.ticket))
-  assert.equal(play.advance(wait-delay,false).ready.src,repair.model.src)
+  assert.equal(play.advance(travel-1,false).ready,undefined)
+  assert.equal(play.advance(1,false).ready.src,repair.model.src)
   assert.equal(play.advance(wear,true).repair.event,undefined)
   finishRepair(play)
   const {event}=play.advance(wear,true).repair
@@ -198,7 +219,9 @@ test('the server measures cumulative motor use, repair delay and breakdown miles
 test('a resumed delivery retains the whole route and its remaining time',()=>{
   const play=game(sample.data,1,42)
   const {repair}=play.advance(wear,true)
-  assert.equal(repair.deliveryMs,wait-delay)
+  assert.equal(repair.delay,delay)
+  assert.equal(repair.deliveryMs,travel)
+  assert.equal(repair.wait,delay+travel)
   play.advance(delay,false)
   assert.ok(play.shown(repair.ticket))
   const elapsed=Math.floor(repair.deliveryMs/2)
@@ -209,6 +232,14 @@ test('a resumed delivery retains the whole route and its remaining time',()=>{
   assert.equal(pending.deliveryMs,repair.deliveryMs)
   assert.equal(pending.wait,repair.deliveryMs-elapsed)
   assert.equal(resumed.advance(pending.wait,false).ready.src,pending.model.src)
+})
+
+test('older delivery saves keep their position and round a partial millisecond up',()=>{
+  const play=game(sample.data,1,42,{failures:1,wait:2001,letterShown:true})
+  assert.equal(play.state().repair.wait,1001)
+  assert.equal(play.advance(1000,false).ready,undefined)
+  assert.equal(play.snapshot().wait,1)
+  assert.ok(play.advance(1,false).ready)
 })
 
 test('one motor draws every notice once per shuffle and keeps the pending letter across reloads',()=>{
@@ -542,7 +573,7 @@ test('only the current complaint reaches the browser and its receipt survives a 
     tab=await connect('',headers,true)
     assert.equal(tab.state.repair.event,undefined)
     await tab.post('resume')
-    advance(wait-delay)
+    advance(travel)
     await tab.post('pause')
   }
   await tab.reader.cancel()
@@ -634,7 +665,7 @@ test('tabs share one active clock and motor, pause offscreen and resume from dis
   await back.reader.cancel()
   await restart()
   const broken=await connect('',headers,true)
-  assert.equal(broken.state.repair.wait,wait)
+  assert.equal(broken.state.repair.wait,delay+travel)
   await broken.post('resume')
   advance(delay)
   await broken.post('shown/'+broken.state.repair.ticket)
@@ -644,7 +675,7 @@ test('tabs share one active clock and motor, pause offscreen and resume from dis
   await broken.reader.cancel()
   await restart()
   const resumed=await connect('',headers,true)
-  assert.equal(resumed.state.repair.wait,wait-delay-1000)
+  assert.equal(resumed.state.repair.wait,travel-1000)
   assert.equal(resumed.state.repair.event,undefined)
   assert.equal(resumed.state.phrase,back.state.phrase)
   await resumed.post('resume')

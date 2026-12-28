@@ -1,5 +1,5 @@
 import {pixelRatio,portraitCache,detailPath,retainPortraits,portraitRequests} from './public/resolution.mjs'
-import {fanLoop,fanSampleRate,fanPlayer,guestPlayer,wagonPlayer,whistleMs,runningDegreesPerSecond,airflowFor} from './public/fans.mjs'
+import {fanLoop,fanSampleRate,fanPlayer,guestPlayer,wagonPlayer,whistleMs,runningDegreesPerSecond,motorRate,airflowFor} from './public/fans.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -718,7 +718,10 @@ test('each fan has a distinct, level-matched sound pulsing at the blade-pass rat
   const sounds=new Set()
   for(const m of models){
     const samples=fanLoop(m)
-    const turns=samples.length/fanSampleRate*runningDegreesPerSecond/360
+    const seconds=samples.length/fanSampleRate/motorRate(m)
+    const turns=seconds*runningDegreesPerSecond(m)/360
+    assert.equal(runningDegreesPerSecond(m)*60/360,m.rpm)
+    assert.ok(Math.abs(turns-16)<1e-8)
     assert.ok(Math.abs(turns-Math.round(turns))<1e-8)
     let power=0,peak=0,real=0,imag=0
     for(let i=0;i<samples.length;i++){
@@ -799,7 +802,7 @@ test('wagon chugs once per new puff and skips muted, paused and missed strokes',
   assert.equal(sources[0].buffer,sources[2].buffer)
   const samples=sources[0].buffer.getChannelData(0)
   const rms=Math.sqrt(samples.reduce((sum,v)=>sum+v*v,0)/samples.length)
-  assert(rms>.003&&rms<.02)
+  assert(rms>.002&&rms<.006)
   assert(samples.length/fanSampleRate<.36)
   frame(16,ctx,'two')
   assert.equal(sources.length,4)
@@ -819,7 +822,7 @@ test('one steam burst per arrival shares the whistle duration and works while mu
   assert.equal(samples.length,Math.round(whistleMs/1000*fanSampleRate))
   assert(whistleMs<500)
   const rms=Math.sqrt(samples.reduce((sum,v)=>sum+v*v,0)/samples.length)
-  assert(rms>.005&&rms<.03)
+  assert(rms>.004&&rms<.008)
   player.stop()
   assert(sources[1].stopAt)
   assert.equal(player.arrive(null,'muted'),true)
@@ -869,8 +872,8 @@ test('the replacement buffer is ready before the first press and survives resync
       buffers.push(this)
     }
   })
-  let attack
-  const param={setValueAtTime(){},setTargetAtTime(){}}
+  let attack,rate
+  const param={setValueAtTime(){},setTargetAtTime(value){rate=value}}
   const ctx={
     currentTime:1,
     createGain(){return {gain:{...param,setTargetAtTime(value,time,rate){
@@ -886,6 +889,7 @@ test('the replacement buffer is ready before the first press and survives resync
   assert.equal(sources.length,0)
   player.play(ctx)
   assert.equal(sources[0].buffer,buffers[0])
+  assert.equal(rate,motorRate(models[0]))
   assert.equal(sources[0].startAt,ctx.currentTime)
   assert.equal(attack.time,ctx.currentTime)
   assert.ok(attack.rate<=.005)
@@ -906,6 +910,7 @@ test('the replacement buffer is ready before the first press and survives resync
   assert.equal(buffers.length,2)
   assert.equal(sources[2].startAt,5)
   assert.equal(sources[2].buffer,buffers[1])
+  assert.equal(rate,motorRate(models[1]))
   assert.notEqual(sources[2].buffer,sources[1].buffer)
   player.stop()
   assert.ok(sources[2].stopAt)
@@ -957,7 +962,7 @@ test('every rotor produces a distinct trajectory and lets the head return',()=>{
     const fan={x:500,y:300,d:200,angle:0,flow:airflowFor(model)}
     const a=head(740,300,45)
     let gust=0,exited=false
-    const dt=1/120,step=runningDegreesPerSecond*dt
+    const dt=1/120,step=runningDegreesPerSecond(model)*dt
     for(let i=0;i<840;i++){
       const on=i<240
       gust+=(Number(on)-gust)*(1-Math.exp(-dt*(on?fan.flow.attack:fan.flow.release)))

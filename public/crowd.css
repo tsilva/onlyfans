@@ -54,7 +54,7 @@ h1.flutter img:first-child{visibility:hidden}
 .prop:focus-visible{outline:2px dashed var(--ink);outline-offset:3px}
 #fan-tip{
   position:absolute;z-index:5;top:calc(100% + .75em);left:50%;translate:-50% 0;
-  width:max-content;max-width:94vw;text-align:center;padding:.45em .9em;
+  width:max-content;max-width:94vw;text-align:center;text-wrap:balance;padding:.45em .9em;
   font-size:clamp(12px,1.8dvh,18px);line-height:1.25;overflow-wrap:anywhere;
   background:#fff8df;border:2px solid;border-radius:.65em;filter:var(--shadow)
 }
