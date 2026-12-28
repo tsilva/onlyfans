@@ -1,5 +1,6 @@
 const $=selector=>document.querySelector(selector)
 const register=$('#roster'),sheets=$('.sheets'),notice=$('#assignment')
+const rosterError=$('.roster-error')
 const application=$('#application'),meter=$('.ticket progress'),retry=$('.ticket button')
 const status=$('.ticket span'),verify=$('#verify')
 
@@ -21,8 +22,8 @@ export async function roster(base,mine,go){
     if(!response.ok)throw Error()
     const {size,ids}=await response.json()
     if(!register.open||revision!==current)return
-    $('.ledger span').textContent=!ids.length?'Blow for 10 seconds to join':ids.length===size?'Collection complete':'Select a face to find it'
-    $('.ledger strong').textContent=ids.length+' / '+size
+    rosterError.hidden=true
+    $('.recruit').hidden=ids.length===size
     if(sheets.dataset.base!==base){
       sheets.dataset.base=base
       lazy.disconnect()
@@ -54,7 +55,7 @@ export async function roster(base,mine,go){
         button.disabled=true
         button.append($('#silhouette').content.cloneNode(true))
         button.classList.toggle('next',i===ids.length)
-        label.textContent=i===ids.length?'Next':'#'+(i+1)
+        label.textContent='#'+(i+1)
         button.setAttribute('aria-label','Undiscovered face '+(i+1))
       }
       button.append(label)
@@ -66,16 +67,16 @@ export async function roster(base,mine,go){
       else if(old!==slot)old.replaceWith(slot)
     }
   }catch{
-    if(current===revision)$('.ledger span').textContent='Could not load the register. Reopen to retry.'
+    if(current===revision)rosterError.hidden=false
   }
 }
 register.onclose=()=>{
   revision++
   lazy.disconnect()
   sheets.replaceChildren()
-  $('.ledger strong').textContent=''
+  rosterError.hidden=true
 }
-for(const button of register.querySelectorAll('button'))button.onclick=()=>register.close()
+$('#roster .dismiss').onclick=$('#roster .close').onclick=()=>register.close()
 $('#assignment .dismiss').onclick=()=>notice.close()
 
 let loading

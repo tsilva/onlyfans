@@ -26,9 +26,9 @@ The server checks Cloudflare's response for success, the hostname, the `claim_fa
 
 ## Visiting the crowd
 
-Select the speech bubble beside the count to give your fan one public message of up to 40 characters. Open it again to edit or remove the message from the same browser. Losing the cookie also loses editing access. Sample previews keep edits in the current page only.
+Once you have a face, a speech bubble appears beside the count. Select it and type directly in the bubble next to your portrait. Save to publish one message of up to 40 characters. Open it again to edit or remove the message from the same browser. Losing the cookie also loses editing access. Sample previews keep edits in the current page only.
 
-Hover or tap a face to read its message. A shared link shows it while pointing out the fan. While the crowd is idle, a random visible fan with a message speaks for a few seconds. Reduced motion turns off these spontaneous bubbles.
+Hover or tap a face to read its message. Share copies a link to the game or, once assigned, to your fan. The register also offers Share while faces remain undiscovered. A shared fan link points out the fan and shows its message. While the crowd is idle, a random visible fan with a message speaks for a few seconds. Reduced motion turns off these spontaneous bubbles.
 
 ## Travelling through the crowd
 
@@ -146,7 +146,7 @@ The hosted function serves the original `/events` path and subpaths. Preserve th
 
 Run `npm ci --prefix hosted` and `npm test --prefix hosted` after the root install. The integration test needs a local PostgreSQL installation with `pg_config` and permission to run `initdb` as a non-root user. It uses a fresh Unix socket and disposable data directory. It does not read a database connection string or production credentials.
 
-After push CI passes for the current main commit, the owner can dispatch **Production delivery** from GitHub Actions on main. Use a fresh run for each attempt. The workflow synchronizes allowlisted runtime settings to the registered Vercel project, builds once in GitHub Actions and hands encrypted browser source maps to the trusted Sentry uploader. Only the public browser identifiers enter the interface. Visitors can opt into Google Analytics in Help. Browser error reports exclude game state, player messages and fingerprint data.
+After push CI passes for the current main commit, the owner can dispatch **Production delivery** from GitHub Actions on main. Use a fresh run for each attempt. The workflow synchronizes allowlisted runtime settings to the registered Vercel project, builds once in GitHub Actions and hands encrypted browser source maps to the trusted Sentry uploader. Only the public browser identifiers enter the interface. Google Analytics stays off by default. Help offers only visitors who previously opted in a way to turn it off. Browser error reports exclude game state, player messages and fingerprint data.
 
 The first release requires a disconnected project with the verified domain and no production deployment. Later releases check the previous deployment before promotion. The workflow verifies the release marker, the public manifest, cached JavaScript and a new secure event stream through the production hostname. The final check uses the publisher’s pinned Lighthouse browser on the GitHub-hosted runner. It opens the live game in a fresh browser context, checks the register and fan artwork, and validates the session stream and cookie without logging either or claiming a face. Update the observer file hashes and its revision together when upgrading the shared delivery workflows. If a check fails after promotion, inspect the live release before retrying. Restore the last verified deployment through the approved rollback process when available. Keep previous bundles available for rollback.
 

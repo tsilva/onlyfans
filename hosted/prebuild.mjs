@@ -49,9 +49,14 @@ export async function build({output,publication,cdn,release,sentry}){
   }
   const manifest=JSON.stringify({objects})+'\n'
   await put(join(publication,'publication.json'),manifest)
+  // Discover the static module graph alongside play.js. The fingerprinting
+  // library remains a dynamic import, only after the player earns a face.
+  const modules=client.filter(name=>name.endsWith('.mjs'))
+    .map(name=>'<link rel="modulepreload" href="/'+name+'">').join('\n')
   const html=(await read('public/index.html')).toString()
     .replace('<html ','<html data-dpl-id="'+release+'" ')
     .replace('<head>','<head>\n<meta name="release" content="'+release+'">\n<link rel="preconnect" href="'+cdn+'" crossorigin>')
+    .replace('</head>',modules+'\n</head>')
     .replace(/(src|href)="\/([^"]+)"/g,(_,attr,name)=>{
       assert(files.has(name),'Unregistered interface asset')
       return attr+'="'+cdn+'/'+prefix+name+'"'
@@ -70,8 +75,11 @@ export async function build({output,publication,cdn,release,sentry}){
   const tags=sentry?' https://www.googletagmanager.com':''
   const analytics=sentry?' https://static.cloudflareinsights.com':''
   const metrics=sentry?' '+sentry+' https://*.google-analytics.com https://*.analytics.google.com'+tags:''
+  const links=['<'+cdn+'>; rel=preconnect; crossorigin',
+    '<'+cdn+'/'+prefix+'crowd.css>; rel=preload; as=style; crossorigin',
+    '<'+cdn+'/'+prefix+'art/title.webp>; rel=preload; as=image; crossorigin; fetchpriority=high']
   const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',
-    'X-Content-Type-Options':'nosniff','Link':'<'+cdn+'>; rel=preconnect; crossorigin',
+    'X-Content-Type-Options':'nosniff','Link':links.join(', '),
     'Content-Security-Policy':"default-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'; "+
       "script-src 'self' "+cdn+' '+challenge+tags+analytics+"; frame-src "+challenge+"; img-src 'self' data: blob: "+cdn+metrics+
       "; connect-src 'self' "+challenge+metrics+"; style-src 'self' 'unsafe-inline' "+cdn}

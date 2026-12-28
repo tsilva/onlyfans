@@ -2,6 +2,37 @@ import {randomBytes,createHmac} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {discoveryOrder} from '../roster.mjs'
 
+export const sessionLifetime=120000
+
+// Lock before computing the token balance so parallel image requests and
+// game transitions cannot spend the same credit or overwrite each other.
+// Only stream/control transitions advance play or renew the session.
+export async function readContent(pool,owner,sid,now,{media,portrait,roster}){
+  const {rows}=await pool.query(`WITH visitor AS (
+    SELECT owner, greatest($3::bigint,(session->>'updated')::bigint) AS stamp,
+      least(120,(session->>'credits')::numeric+
+        greatest(0,$3::bigint-(session->>'updated')::bigint)/50.0) AS balance
+    FROM fan_game.players
+    WHERE owner=$1 AND session#>>'{live,sid}'=$2
+      AND (session->>'last')::bigint >= $3::bigint-$4::bigint
+    FOR UPDATE
+  ), charged AS (
+    UPDATE fan_game.players p SET session=p.session ||
+      jsonb_build_object('credits',v.balance-1,'updated',v.stamp)
+    FROM visitor v WHERE p.owner=v.owner AND v.balance>=1
+    RETURNING p.session#>'{live,assets}' AS assets
+  )
+  SELECT c.assets IS NOT NULL AS allowed,
+    CASE WHEN $5::text IS NOT NULL THEN
+      (SELECT entry->>1 FROM jsonb_array_elements(c.assets) entry WHERE entry->>0=$5) END AS media,
+    CASE WHEN $6::int IS NOT NULL AND c.assets IS NOT NULL THEN
+      (SELECT json_build_object('portrait',portrait,'slot',slot) FROM fan_game.claims WHERE id=$6) END AS face,
+    CASE WHEN $7::boolean AND c.assets IS NOT NULL THEN
+      ARRAY(SELECT id FROM fan_game.claims WHERE slot IS NOT NULL ORDER BY slot) END AS ids
+  FROM visitor LEFT JOIN charged c ON true`,[owner,sid,now,sessionLifetime,media,portrait,roster])
+  return rows[0]
+}
+
 export async function transaction(pool,work){
   const db=await pool.connect()
   try{
@@ -16,22 +47,29 @@ export async function transaction(pool,work){
 }
 
 export async function prepare(pool,data){
-  const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8')
-  return transaction(pool,async db=>{
-    // Serialize first boot and allocation, including concurrent cold starts.
-    await db.query('SELECT pg_advisory_xact_lock(86421893)')
-    if(!(await db.query("SELECT to_regclass('fan_game.registry') AS installed")).rows[0].installed)
-      await db.query(schema)
-    const {salt}=(await db.query('SELECT salt FROM fan_game.registry')).rows[0]
-    const digest=(kind,value)=>createHmac('sha256',salt).update(kind+'|'+value).digest('hex')
-    const byKey=new Map(data.portraits.map(p=>[p.key,p]))
-    const pinned=(await db.query('SELECT slot,portrait FROM fan_game.claims WHERE slot IS NOT NULL ORDER BY slot')).rows
-    const order=discoveryOrder(data.portraits,data.roster,pinned.map(({slot,portrait},i)=>{
-      if(slot!==i+1||!byKey.has(portrait))throw Error('Restore the original register')
-      return byKey.get(portrait)
-    }))
-    return {digest,byKey,order}
+  // One snapshot of the immutable salt and allocated slots. Only an empty
+  // database needs the bootstrap lock shared with first-time allocation.
+  const snapshot=()=>pool.query(`SELECT salt,slot,portrait FROM fan_game.registry
+    LEFT JOIN fan_game.claims ON slot IS NOT NULL ORDER BY slot`)
+  const {rows}=await snapshot().catch(async error=>{
+    if(error.code!=='42P01')throw error
+    const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8')
+    await transaction(pool,async db=>{
+      await db.query('SELECT pg_advisory_xact_lock(86421893)')
+      if(!(await db.query("SELECT to_regclass('fan_game.registry') AS installed")).rows[0].installed)
+        await db.query(schema)
+    })
+    return snapshot()
   })
+  const {salt}=rows[0]
+  const digest=(kind,value)=>createHmac('sha256',salt).update(kind+'|'+value).digest('hex')
+  const byKey=new Map(data.portraits.map(p=>[p.key,p]))
+  const pinned=rows.filter(row=>row.slot!==null)
+  const order=discoveryOrder(data.portraits,data.roster,pinned.map(({slot,portrait},i)=>{
+    if(slot!==i+1||!byKey.has(portrait))throw Error('Restore the original register')
+    return byKey.get(portrait)
+  }))
+  return {digest,byKey,order}
 }
 
 export async function admit(db,bucket){
@@ -41,19 +79,29 @@ export async function admit(db,bucket){
       expires=CASE WHEN l.expires<=now() THEN excluded.expires ELSE l.expires END
     RETURNING hits`,[bucket])
   if(result.rows[0].hits===1){
-    await db.query('DELETE FROM fan_game.limits WHERE expires<now()')
-    await db.query(`DELETE FROM fan_game.players p WHERE touched<now()-interval '1 day'
+    await db.query(`WITH expired AS (DELETE FROM fan_game.limits WHERE expires<now())
+      DELETE FROM fan_game.players p WHERE touched<now()-interval '1 day'
       AND progress='{}' AND NOT EXISTS (SELECT FROM fan_game.claims c WHERE c.owner=p.owner)`)
   }
   return result.rows[0].hits<=12
 }
 
-export async function player(db,owner,create){
+export async function player(db,owner,create,pulseChannel){
   if(create)await db.query('INSERT INTO fan_game.players(owner,seed) VALUES ($1,$2) ON CONFLICT DO NOTHING',
     [owner,randomBytes(4).readUInt32LE()])
   // Wait for this player's previous transition before reading their claim.
   const row=(await db.query('SELECT * FROM fan_game.players WHERE owner=$1 FOR UPDATE',[owner])).rows[0]
   if(!row)return
+  if(create||pulseChannel){
+    const ids=row.session?.tabs[pulseChannel]?.nearby??[]
+    const {rows:[current]}=await db.query(`SELECT
+      (SELECT coalesce(max(id),0) FROM fan_game.claims) AS total,
+      (SELECT json_agg(json_build_object('id',id,'text',message) ORDER BY id)
+        FROM fan_game.claims WHERE id=ANY($2::int[]) AND message<>'') AS nearby,
+      (SELECT row_to_json(c) FROM (SELECT id,unread,message FROM fan_game.claims WHERE owner=$1) c) AS claim`,
+      [owner,ids])
+    return {id:0,message:'',...row,...current.claim,total:current.total,nearby:current.nearby??[]}
+  }
   const claim=(await db.query('SELECT id,unread,message FROM fan_game.claims WHERE owner=$1',[owner])).rows[0]
   return {id:0,message:'',...row,...claim}
 }

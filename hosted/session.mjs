@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {game,unlockMs} from '../game.mjs'
 import {messageText} from '../public/speech.mjs'
-import {admit,allocate,player,transaction} from './store.mjs'
+import {admit,allocate,player,sessionLifetime,transaction} from './store.mjs'
 
 const lease=6000
 export function requireState(ok,status=404){
@@ -15,13 +15,13 @@ export function sessions(pool,data,store,guard,clock){
     return transaction(pool,async db=>{
       const opening=action==='open'
       if(opening)requireState(await admit(db,store.digest('address',input)),429)
-      const row=await player(db,owner,opening)
+      const row=await player(db,owner,opening,action==='pulse'?channel:null)
       const now=clock()
       requireState(row)
       let s=row.session
-      if(opening&&(!s||now-s.last>120000))
+      if(opening&&(!s||now-s.last>sessionLifetime))
         s={last:now,tabs:{},challenge:randomUUID(),credits:120,updated:now}
-      requireState(s&&(opening||s.live.sid===sid&&now-s.last<=120000))
+      requireState(s&&(opening||s.live.sid===sid&&now-s.last<=sessionLifetime))
       const play=game(data,row.id,Number(row.seed),row.progress,undefined,s.live)
       const tabs=Object.values(s.tabs)
       const active=tabs.filter(t=>t.visible)
@@ -45,24 +45,14 @@ export function sessions(pool,data,store,guard,clock){
       if(opening){
         requireState(Object.keys(s.tabs).length<8,429)
         s.tabs[channel]={visible:false,blowing:false,until:now+lease,events:{}}
-        result={...state(),channel,message:row.message}
-      }else if(action==='read'){
-        s.credits=Math.min(120,s.credits+Math.max(0,now-s.updated)/50)
-        s.updated=now
-        requireState(s.credits>=1,429)
-        s.credits--
-        result=play.assets.get(input)
+        result={...state(),channel,message:row.message,total:row.total}
       }else{
         const tab=s.tabs[channel]
         requireState(tab,403)
         if(action==='close')delete s.tabs[channel]
         else if(action==='pulse'){
           tab.until=now+lease
-          const {total}=(await db.query('SELECT coalesce(max(id),0) AS total FROM fan_game.claims')).rows[0]
-          const nearby=tab.nearby?.length?(await db.query(
-            "SELECT id,message AS text FROM fan_game.claims WHERE id=ANY($1::int[]) AND message<>'' ORDER BY id",
-            [tab.nearby])).rows:[]
-          result={total,nearby,events:tab.events,blown:play.blownMs,message:row.message,
+          result={total:row.total,nearby:row.nearby,events:tab.events,blown:play.blownMs,message:row.message,
             id:row.id,fast:tab.visible&&(tab.blowing||play.broken)}
           tab.events={}
         }else if(action==='pause')tab.visible=tab.blowing=false

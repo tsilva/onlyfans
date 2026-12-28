@@ -11,19 +11,23 @@
 <meta property="og:url" content="https://onlyfans.tsilva.eu/">
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%23bb2915' d='M1 4L60 0L64 61L4 64Z'/%3E%3Ctext x='11' y='51' font-size='55' font-weight='900' font-family='serif' fill='%23fff2d6'%3EF%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="/crowd.css">
+<link rel="stylesheet" href="/crowd.css" crossorigin>
+<link rel="preload" href="/art/title.webp" as="image" crossorigin fetchpriority="high">
 </head>
 <body>
 <main>
-<img class="sky" src="/art/sky.webp" alt="">
+<img class="sky" src="/art/sky.webp" width="1672" height="941" crossorigin alt="">
 <div class="controls fan-tools">
-<button id="count" aria-live="polite" aria-haspopup="dialog" disabled><span></span></button>
-<button class="speak" aria-label="Edit your fan’s message" title="Give your fan a message" aria-haspopup="dialog" disabled><span>
+<button id="count" aria-label="Open fan register" aria-live="polite" aria-haspopup="dialog" disabled><span></span></button>
+<button class="speak" aria-label="Edit your fan’s message" title="Give your fan a message" aria-haspopup="dialog" hidden><span>
 <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" aria-hidden="true"><path d="M29 14c0 6-5.8 10-13 10l-8 5 1-6.5C5 21 3 18 3 14 3 8 8 4 16 4s13 4 13 10Z"/><path stroke-width="3.6" stroke-linecap="round" d="M10 14h.1m5.9 0h.1m5.9 0h.1"/></svg>
 </span></button>
-<button class="share" aria-label="Share your face" title="Copy a link to your face"><span>
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M8 11 17 6M8 13l9 5"/><g fill="currentColor"><circle cx="6" cy="12" r="2.7"/><circle cx="18" cy="5" r="2.7"/><circle cx="18" cy="19" r="2.7"/></g></svg>
+<div class="share-link">
+<button class="share" aria-label="Share the game" title="Share the game"><span>
+<svg id="share-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M8 11 17 6M8 13l9 5"/><g fill="currentColor"><circle cx="6" cy="12" r="2.7"/><circle cx="18" cy="5" r="2.7"/><circle cx="18" cy="19" r="2.7"/></g></svg>
 </span></button>
+<div role="status" class="copied"></div>
+</div>
 </div>
 <nav class="controls" aria-label="Fan controls">
 <a class="github" href="https://github.com/tsilva" target="_blank" rel="noopener noreferrer" aria-label="Tiago Silva on GitHub" title="Tiago Silva on GitHub"><span>
@@ -41,7 +45,7 @@
   <div id="verify"></div>
 </aside>
 <div id="receipt" role="status" hidden></div>
-<header><h1><img src="/art/title.webp" width="1500" height="352" style="height:auto" alt="Only Fans"></h1><p class="tag">Hold to blow.</p></header>
+<header><h1><img src="/art/title.webp" width="1500" height="352" crossorigin fetchpriority="high" style="height:auto" alt="Only Fans"></h1><p class="tag">Hold to blow.</p></header>
 <canvas id="stage" aria-label="Hold and drag to blow. Aim at an edge to travel, or use arrow keys. Press Home to return. Hover or tap to inspect a face."></canvas>
 <canvas id="portrait" hidden aria-hidden="true"></canvas>
 
@@ -82,9 +86,16 @@
   <button class="close" aria-label="Close roster">×</button>
   <div class="office">Ministry of Facial Allocation</div>
   <h2 id="rosterTitle">Fan register</h2>
-  <div class="ledger"><span></span><strong></strong></div>
+  <div class="recruit">
+    <span>More people unlock more faces.</span>
+    <div class="share-link">
+      <button class="share"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#share-icon"/></svg>Share</button>
+      <div role="status" class="copied"></div>
+    </div>
+  </div>
+  <p class="roster-error" role="alert" hidden>Could not load the register. Reopen to retry.</p>
   <div class="sheets" tabindex="0" aria-label="Faces in discovery order"></div>
-  <footer><span class="stamp">Public record</span><button class="dismiss">Back to the crowd</button></footer>
+  <footer><span class="stamp">Public record</span><button class="dismiss">Back to blowing</button></footer>
 </dialog>
 <template id="silhouette">
   <svg viewBox="0 0 100 100" aria-hidden="true" fill="currentColor">
@@ -107,7 +118,7 @@
 <h2 id="formTitle"></h2>
 <div class="reference"><span></span><span></span></div>
 <div class="diagram" aria-hidden="true">
-<img src="/art/hand.webp" alt=""><b>→</b><img src="/art/eye.webp" alt=""><b>→</b><img src="/art/hat.webp" alt="">
+<img src="/art/hand.webp" loading="lazy" crossorigin alt=""><b>→</b><img src="/art/eye.webp" loading="lazy" crossorigin alt=""><b>→</b><img src="/art/hat.webp" loading="lazy" crossorigin alt="">
 </div>
 <div class="fig"></div>
 <div class="body"></div>
@@ -119,7 +130,12 @@
   <div class="office"></div>
   <h2 id="messageTitle"><label for="message">Have your say</label></h2>
   <p id="audience">Anyone can read your message. It appears when people hover or tap your fan, and sometimes on its own.</p>
-  <textarea rows="2" enterkeyhint="done" id="message" dir="auto" autocomplete="off" placeholder="I’m blown away!" aria-describedby="audience length" autofocus></textarea>
+  <div class="speech-preview">
+    <canvas width="360" height="360" role="img" aria-label="Your assigned face"></canvas>
+    <label class="draft-bubble">
+      <textarea rows="2" enterkeyhint="done" id="message" dir="auto" autocomplete="off" placeholder="I’m blown away!" aria-describedby="audience length" autofocus></textarea>
+    </label>
+  </div>
   <div class="feedback"><span role="alert"></span><span id="length"></span></div>
   <footer><button type="button" class="remove">Remove</button><button type="submit" class="dismiss">Save</button></footer>
 </form>

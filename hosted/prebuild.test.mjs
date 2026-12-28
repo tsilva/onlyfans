@@ -28,6 +28,7 @@ test('a fixture build keeps the game, catalogue and artwork off the public CDN',
     graph.add(id)
     assert(expected.delete(name))
     assert.equal(file.url,options.cdn+'/'+file.key)
+    assert.equal(file.cacheControl,'public, max-age=31536000, immutable')
     const bytes=await readFile(join(publication,file.key))
     assert.equal(hash(bytes),file.sha256)
     assert.equal(bytes.length,file.size)
@@ -43,6 +44,19 @@ test('a fixture build keeps the game, catalogue and artwork off the public CDN',
   assert(html.includes('data-dpl-id="gha-123-1"'))
   assert(!/(?:src|href)="\//.test(html))
   for(const [,url] of html.matchAll(/(?:src|href)="(https:\/\/assets[.]example[.]org\/[^"]+)"/g))assert(urls.has(url))
+  const modules=Array.from(html.matchAll(/rel="modulepreload" href="([^"]+)"/g),m=>m[1])
+  assert.deepEqual(modules.sort(),[...urls].filter(url=>url.endsWith('.mjs')).sort())
+  assert(!html.includes('/neoprint.js'))
+  assert.match(html,/<img src="[^"]+\/title.webp"[^>]+fetchpriority="high"/)
+  assert.match(html,/<button id="count"[^>]+aria-label="Open fan register"/)
+  const {routes}=JSON.parse(await readFile(join(output,'config.json')))
+  const {headers}=routes[0]
+  assert.equal(headers['Cache-Control'],'private, no-store')
+  for(const name of ['crowd.css','art/title.webp']){
+    const file=objects.find(o=>o.key.endsWith('/'+name))
+    assert(headers.Link.includes('<'+file.url+'>; rel=preload'))
+    assert(html.includes(file.url))
+  }
   const fn=join(output,'functions/game.func')
   const config=JSON.parse(await readFile(join(fn,'.vc-config.json')))
   assert.equal(typeof (await import(pathToFileURL(join(fn,config.handler)))).default,'function')

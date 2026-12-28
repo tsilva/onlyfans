@@ -229,12 +229,12 @@
     "title": "Sample crowd",
     "reference": "DEMO",
     "label": "Local edition",
-    "figure": "Try blowing at the paper.",
+    "figure": "Fig. 1. Preliminary evidence of a breeze.",
     "lines": [
-      "Hold and drag to aim. Try Space to aim at your own face.",
-      "Use the arrow keys to explore and Home to return."
+      "Please face the wind until the wind faces you.",
+      "If a second face arrives, keep the receipt."
     ],
     "stamp": "SAMPLE",
-    "dismiss": "Play"
+    "dismiss": "Duly noted"
   }
 }

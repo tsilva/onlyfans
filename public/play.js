@@ -7,18 +7,26 @@ import {facePop,fanPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {messageLimit,messageText,bubblePosition,chatter} from './speech.mjs'
 
 const $=s=>document.querySelector(s)
-// The shared opt-in control defaults to the first footer. Keep it in Help.
+// Keep withdrawal available to visitors who opted in before the prompt was retired.
 function placePreference(){
   const choice=$('.site-analytics-preference')
-  if(choice)$('#help footer').before(choice)
+  if(!choice||choice.closest('#help'))return
+  if(choice.getAttribute('aria-pressed')!=='true')return choice.remove()
+  choice.textContent='Turn off Google Analytics'
+  choice.addEventListener('click',()=>choice.remove(),{once:true})
+  $('#help footer').before(choice)
 }
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',placePreference,{once:true})
-else placePreference()
+
+// Dialog autofocus must not paint a focus ring on pointer users' controls.
+document.addEventListener('keydown',e=>{
+  if(e.key==='Tab')document.body.classList.add('keyboard')
+})
+document.addEventListener('pointerdown',()=>document.body.classList.remove('keyboard'),true)
 const scene=$('main'),canvas=$('#stage'),ink=canvas.getContext('2d')
 const portrait=$('#portrait'),detail=portrait.getContext('2d')
 const quietMotion=matchMedia('(prefers-reduced-motion: reduce)')
 const artwork={}
-const pictures=['eye','hat','soot','hand']
+const loadingPictures=new Set()
 let base
 let W,H,heads=[],total=0,myId=0
 let held=false,speed=0,aim={x:0,y:0},gust=0,last=0,hover=0,tapped=0
@@ -52,7 +60,7 @@ const letters=seams.slice(1).map((right,i)=>{
   title.append(el)
   return {el,center}
 })
-const widgets=[...document.querySelectorAll('.controls > *')].map(el=>({el,paper:el.firstElementChild}))
+let widgets=[]
 function flutterControls(wind,now){
   for(const [i,widget] of widgets.entries()){
     const offset=widgetFlutter(wind,widget.box,i,now)
@@ -153,8 +161,11 @@ function watchDensity(){
 }
 watchDensity()
 async function loadPicture(name,retry=true){
+  if(artwork[name]||loadingPictures.has(name))return
+  loadingPictures.add(name)
   const img=new Image()
   img.crossOrigin='anonymous'
+  img.fetchPriority='low'
   img.src=new URL('./art/'+name+'.webp',import.meta.url).href
   try{
     await img.decode()
@@ -162,7 +173,7 @@ async function loadPicture(name,retry=true){
     if(retry)setTimeout(()=>loadPicture(name,false),1500)
     else console.warn('Could not load '+img.src)
     return
-  }
+  }finally{loadingPictures.delete(name)}
   artwork[name]=img
 }
 
@@ -237,19 +248,24 @@ function fillPortraits(){
     }
   }
 }
+async function loadPortrait(id,signal){
+  const response=await fetch(base+'portrait/'+id,{signal})
+  if(!response.ok)throw Error()
+  return {
+    flip:response.headers.has('X-Flip'),
+    decoration:response.headers.has('X-Decoration'),
+    image:await createImageBitmap(await response.blob())
+  }
+}
 async function requestPortrait(id){
   if(pending>=4)return
   pending++
   const entry={controller:new AbortController()}
   portraits.set(id,entry)
   try{
-    const response=await fetch(base+'portrait/'+id,{signal:entry.controller.signal})
-    if(!response.ok)throw Error()
-    entry.flip=response.headers.has('X-Flip')
-    entry.decoration=response.headers.has('X-Decoration')
-    const image=await createImageBitmap(await response.blob())
-    if(portraits.get(id)===entry)entry.image=image
-    else image.close()
+    const face=await loadPortrait(id,entry.controller.signal)
+    if(portraits.get(id)===entry)Object.assign(entry,face)
+    else face.image.close()
   }catch{
     if(!entry.controller.signal.aborted)setTimeout(()=>{
       if(portraits.get(id)!==entry)return
@@ -302,7 +318,10 @@ function returnTo(id){
   skyX=skyY=0
   sky.style.translate=''
   refreshHeads(true)
-  if(id&&id===focusId)pointingUntil=performance.now()+5100
+  if(id&&id===focusId){
+    loadPicture('hand')
+    pointingUntil=performance.now()+5100
+  }
 }
 function travel(dx,dy){
   if(!map||(!dx&&!dy))return
@@ -326,7 +345,8 @@ function layout(){
   titleBox=title.getBoundingClientRect()
   measurePhrase()
   posePhrase(0,0)
-  for(const widget of widgets)widget.box=widget.el.getBoundingClientRect()
+  widgets=[...document.querySelectorAll('.controls :is(button,a):not([hidden])')]
+    .map(el=>({el,paper:el.firstElementChild,box:el.getBoundingClientRect()}))
   const blocks=[titleBox,$('.fan-tools').getBoundingClientRect(),$('nav').getBoundingClientRect()]
   // During a resize the header can briefly exceed the whole stage.
   // Reserve space for the motor so its clipping radius stays positive.
@@ -505,30 +525,33 @@ $('.help').onclick=async()=>{
     $('.reference span').textContent=help.reference
     $('.reference span:last-child').textContent=help.label
     $('.fig').textContent=help.figure
-    writeLines('#help .body',['Blow for ten seconds to earn a face. Tap the fan count to see the register.',
-      'A cookie keeps your face. A device fingerprint checks for repeat claims. Clearing cookies loses access.',
-      'Blow at an edge to travel. You can also scroll or drag with two fingers. Select your yellow number to return.',
-      'Use the speech bubble beside the count to give your fan a short message. Hover or tap a face to read theirs.',...help.lines])
+    writeLines('#help .body',help.lines)
     $('#help .stamp').textContent=help.stamp
     $('#help .dismiss').textContent=help.dismiss
+    placePreference()
     dialog.showModal()
     visibility()
   }catch{notice('Could not load help. Try again.')}
 }
 $('#help .dismiss').onclick=$('#help .close').onclick=()=>dialog.close()
-let receiptTimer
-$('.share').onclick=async()=>{
-  const link=location.origin+'/'+(preview?'?preview='+preview:'')+(myId?'#fan-'+myId:'')
-  if(navigator.share){
-    try{await navigator.share({title:'Only Fans',url:link});return}
-    catch(err){if(err.name==='AbortError')return}
+for(const button of document.querySelectorAll('.share')){
+  const status=button.nextElementSibling
+  let timer
+  button.onclick=async()=>{
+    const link=location.origin+'/'+(preview?'?preview='+preview:'')+(myId?'#fan-'+myId:'')
+    try{
+      await navigator.clipboard.writeText(link)
+      status.textContent='Fan link copied!\nShare it with others.'
+      clearTimeout(timer)
+      timer=setTimeout(()=>status.textContent='',3600)
+    }catch{
+      if(navigator.share){
+        try{await navigator.share({title:'Only Fans',url:link});return}
+        catch(err){if(err.name==='AbortError')return}
+      }
+      window.prompt('Copy this link to share with others',link)
+    }
   }
-  try{
-    await navigator.clipboard.writeText(link)
-    const notice=$('#receipt')
-    notice.hidden=false;notice.textContent='Fan link copied!'
-    clearTimeout(receiptTimer);receiptTimer=setTimeout(()=>notice.hidden=true,2300)
-  }catch{window.prompt('Copy your fan link',link)}
 }
 function cutout(img,x,y,w,a=0,pen=ink){
   if(!img)return
@@ -605,14 +628,17 @@ function drawHead(h,now,pen=ink){
   pen.save()
   pen.translate(x,y)
   pen.rotate(turn);pen.scale(side*scale,scale)
-  const ratio=Math.min(d/sprite.width,d/sprite.height)
-  const w=sprite.width*ratio,b=sprite.height*ratio
-  if(face.flip)pen.scale(-1,1)
-  pen.drawImage(sprite,-w/2,-b/2,w,b)
+  paintPortrait(pen,sprite,d,face.flip)
   pen.restore()
   if(face.decoration&&scale>0){
     rosette(pen,h.id,x,y,d*scale)
   }
+}
+function paintPortrait(pen,sprite,d,flip){
+  const ratio=Math.min(d/sprite.width,d/sprite.height)
+  const w=sprite.width*ratio,b=sprite.height*ratio
+  if(flip)pen.scale(-1,1)
+  pen.drawImage(sprite,-w/2,-b/2,w,b)
 }
 // Lift the selected face above the grille without moving the wind or crowd.
 function showPortrait(a,now){
@@ -714,7 +740,7 @@ assignment.addEventListener('close',()=>{
 })
 function updateOwner(state){
   myId=state.id||0
-  $('.speak').disabled=!myId
+  $('.speak').hidden=!myId
   $('.share').title=myId?'Share your face':'Share the game'
   $('.share').setAttribute('aria-label',$('.share').title)
   applicationState(base,channel,state.allocation)
@@ -808,6 +834,7 @@ function showGuest(event,ticket){
 }
 $('.fold').onclick=()=>{folded=fan.ticket;letter.hidden=true}
 function showRepair({ticket,model,note,event,wait,delay}){
+  loadPicture('soot')
   clearRepair()
   fan.ticket=ticket
   fan.broken=performance.now()+wait
@@ -901,8 +928,35 @@ input.onkeydown=e=>{
     if(!save.disabled)input.form.requestSubmit()
   }
 }
+async function previewFace(id){
+  const paper=$('.speech-preview canvas'),pen=paper.getContext('2d'),d=paper.width
+  pen.clearRect(0,0,d,d)
+  const cached=portraits.get(id)
+  const request=new AbortController()
+  editor.addEventListener('close',()=>request.abort(),{once:true})
+  let face
+  try{
+    // The owner can be outside the visible crowd and its portrait cache.
+    face=cached?.image?cached:await loadPortrait(id,request.signal)
+    if(request.signal.aborted)return
+    pen.save()
+    pen.translate(d/2,d/2)
+    paintPortrait(pen,face.image,d,face.flip)
+    pen.restore()
+    if(face.decoration)rosette(pen,id,d/2,d/2,d)
+  }catch{
+    if(request.signal.aborted)return
+    pen.font='bold 80px Georgia'
+    pen.textAlign='center'
+    pen.fillText('#'+id,d/2,d*.58)
+  }finally{
+    if(face&&face!==cached)face.image.close()
+  }
+}
 $('.speak').onclick=()=>{
+  if(!myId)return
   stop()
+  previewFace(myId)
   $('#editor .office').textContent='Fan #'+myId
   if(preview)$('#audience').textContent='Only you can see this preview. It resets on reload.'
   input.value=messages.get(myId)||''
@@ -1039,7 +1093,9 @@ function animate(now){
   requestAnimationFrame(animate)
 }
 function start(){
-  for(const name of pictures)loadPicture(name)
+  loadPicture('eye')
+  loadPicture('hat')
+  if(focusId)loadPicture('hand')
   const query=new URLSearchParams()
   if(preview){
     query.set('preview',preview)

@@ -8,8 +8,8 @@ import {once} from 'node:events'
 import http from 'node:http'
 import {Pool} from 'pg'
 import {localCatalogue} from '../catalogue.mjs'
-import {createHandler} from './handler.mjs'
-import {prepare} from './store.mjs'
+import {artworkReader,createHandler} from './handler.mjs'
+import {prepare,readContent} from './store.mjs'
 import {sessions} from './session.mjs'
 
 const sample=await localCatalogue(new URL('../sample',import.meta.url).pathname)
@@ -18,6 +18,20 @@ const hostname='fans.example'
 const portrait=sample.data.portraits
 const data={...sample.data,roster:{first:3,interval:2,through:3,laterInterval:4,
   historicalOrder:[portrait[3].key,portrait[1].key]}}
+
+test('artwork cache coalesces reads, retries failures and evicts by byte size',async()=>{
+  const reads=[]
+  const read=artworkReader({async read(key){
+    reads.push(key)
+    if(reads.length===1)throw Error('offline')
+    return Buffer.from(key)
+  }},4)
+  await assert.rejects(read('aa'),/offline/)
+  const [first,second]=await Promise.all([read('aa'),read('aa')])
+  assert.equal(first,second)
+  for(const key of ['bb','aa','cc','bb','large','large'])assert.equal((await read(key)).toString(),key)
+  assert.deepEqual(reads,['aa','aa','bb','cc','bb','large','large'])
+})
 
 test('disposable PostgreSQL register across workers',async t=>{
   const bin=execFileSync('pg_config',['--bindir'],{encoding:'utf8'}).trim()
@@ -42,6 +56,18 @@ test('disposable PostgreSQL register across workers',async t=>{
     return (op,arg,worker=b)=>worker(owner,sid,channel,op,arg)
   }
   try{
+    const owner=randomUUID(),channel=randomUUID()
+    const session=await a(owner,null,channel,'open','fixture')
+    const media=session.model.src.split('/').at(-1)
+    const access=(pool,index=0)=>readContent(pool,owner,session.sid,now+index,{media})
+    assert.equal(await readContent(pools[0],owner,randomUUID(),now,{media}),undefined)
+    assert.equal(await readContent(pools[1],randomUUID(),session.sid,now,{media}),undefined)
+    const batch=await Promise.all(Array.from({length:125},(_,i)=>access(pools[i%2])))
+    assert.equal(batch.filter(r=>r.allowed).length,120)
+    assert(batch.every(r=>r.allowed?Boolean(r.media):r.media===null))
+    assert.equal((await access(pools[0],49)).allowed,false)
+    assert.equal((await access(pools[1],50)).allowed,true)
+    assert.equal(await access(pools[0],120001),undefined)
     const first=await connect(),second=await connect()
     for(const visit of [first,second]){
       await visit('resume')
@@ -63,6 +89,10 @@ test('disposable PostgreSQL register across workers',async t=>{
     await assert.rejects(other('message','wrong owner'),{status:403})
     assert.equal((await winner('pulse')).events.assigned.id,1)
     await winner('message','Hello')
+    await other('nearby','1,2')
+    const pulse=await other('pulse',null,a)
+    assert.equal(pulse.total,1)
+    assert.deepEqual(pulse.nearby,[{id:1,text:'Hello'}])
     now+=5000
     const {events:{repair}}=await winner('pulse',null,a)
     assert.ok(repair.ticket)
@@ -101,14 +131,28 @@ test('disposable PostgreSQL register across workers',async t=>{
       }
       const state=JSON.parse(block.match(/^data: (.+)$/m)[1])
       const headers={cookie,'X-Play':state.channel}
-      const get=path=>request(1,'/events/'+state.sid+'/'+path,{headers})
+      const get=(path,worker=1)=>request(worker,'/events/'+state.sid+'/'+path,{headers})
       const read=async r=>{const chunks=[];for await(const c of r)chunks.push(c);return Buffer.concat(chunks)}
+      const register=async worker=>{
+        const response=await get('roster',worker)
+        assert.equal(response.statusCode,200,'Register HTTP status on worker '+worker)
+        assert.match(response.headers['content-type'],/^application\/json/)
+        assert.match(response.headers['cache-control'],/no-store/)
+        return JSON.parse(await read(response))
+      }
       assert.equal((await request(1,'/events/'+state.sid+'/roster')).statusCode,404)
-      assert.deepEqual(JSON.parse(await read(await get('roster'))),{size:3,ids:[1]})
+      assert.equal((await request(1,'/events/'+randomUUID()+'/roster',{headers})).statusCode,404)
+      // Register reads use the session cookie and ID, even on another worker.
+      for(const roster of await Promise.all([register(0),register(1)]))
+        assert.deepEqual(roster,{size:3,ids:[1]})
       assert.equal((await get('portrait/2')).statusCode,404)
       assert.equal((await get('portrait/1')).statusCode,200)
       assert.equal((await get('verified')).statusCode,404)
-      assert.equal((await request(1,state.model.src,{headers})).statusCode,200)
+      const art=await request(1,state.model.src,{headers})
+      assert.equal(art.statusCode,200)
+      assert.equal(art.headers['cache-control'],'private, no-store')
+      assert.equal((await request(1,state.model.src)).statusCode,404)
+      assert.equal((await get('media/'+randomUUID())).statusCode,404)
       assert.equal((await request(1,'/events/'+state.sid+'/verified',{method:'POST',headers})).statusCode,404)
       const post=(path,body='')=>request(1,'/events/'+state.sid+'/'+path,{headers,method:'POST',body})
       await post('resume')
@@ -122,7 +166,8 @@ test('disposable PostgreSQL register across workers',async t=>{
       assert.equal((await claim('wrong')).statusCode,422)
       now+=2000
       assert.deepEqual(JSON.parse(await read(await claim('ok'))),{id:2})
-      assert.deepEqual(JSON.parse(await read(await get('roster'))),{size:3,ids:[1,2]})
+      for(const roster of await Promise.all([register(0),register(1)]))
+        assert.deepEqual(roster,{size:3,ids:[1,2]})
       events.destroy()
     }finally{
       for(const server of servers){

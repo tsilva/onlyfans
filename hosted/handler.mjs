@@ -1,7 +1,7 @@
 import {randomBytes,randomUUID} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
 import {sessions,requireState} from './session.mjs'
-import {prepare} from './store.mjs'
+import {prepare,readContent} from './store.mjs'
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 async function body(req,limit){
@@ -21,7 +21,7 @@ async function body(req,limit){
 async function stream(res,update,address,cookie){
   const channel=randomUUID()
   const send=(event,value)=>res.write((event?'event: '+event+'\n':'')+'data: '+JSON.stringify(value)+'\n\n')
-  const state=await update(null,channel,'open',address)
+  const {total:initial,...state}=await update(null,channel,'open',address)
   const {sid}=state
   const stop=new AbortController()
   res.once('close',()=>stop.abort())
@@ -31,7 +31,11 @@ async function stream(res,update,address,cookie){
       'Set-Cookie':'__Host-fan='+cookie+'; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax'})
     res.write('retry: 1500\nid: '+sid+'\n')
     send('session',state)
-    let lastCount,lastMessages,lastBlown,lastOwn=state.message
+    send('',initial)
+    if(!state.id)send('blown',state.allocation.blown)
+    let lastCount=initial,lastMessages='[]',lastBlown=state.allocation?.blown,lastOwn=state.message
+    // The opening snapshot already contains the first heartbeat.
+    await delay(700,null,{signal:stop.signal})
     while(!res.destroyed&&Date.now()<deadline){
       const {events,total,nearby,blown,id,message,fast}=await update(sid,channel,'pulse')
       for(const [name,value] of Object.entries(events))send(name,value)
@@ -53,8 +57,40 @@ async function stream(res,update,address,cookie){
   }
 }
 
+// One bounded cache per verified R2 snapshot. Never store responses, player
+// state or session URLs here. Every request still goes through readContent.
+export function artworkReader(catalogue,limit=16*1024*1024){
+  const cache=new Map(),pending=new Map()
+  let size=0
+  return async key=>{
+    if(cache.has(key)){
+      const bytes=cache.get(key)
+      cache.delete(key)
+      cache.set(key,bytes)
+      return bytes
+    }
+    if(pending.has(key))return pending.get(key)
+    const loading=catalogue.read(key)
+    pending.set(key,loading)
+    try{
+      const bytes=await loading
+      if(bytes.length<=limit){
+        while(size+bytes.length>limit){
+          const oldest=cache.keys().next().value
+          size-=cache.get(oldest).length
+          cache.delete(oldest)
+        }
+        cache.set(key,bytes)
+        size+=bytes.length
+      }
+      return bytes
+    }finally{pending.delete(key)}
+  }
+}
+
 export async function createHandler({pool,catalogue,guard,hostname,clock=Date.now}){
   const {data}=catalogue
+  const artwork=artworkReader(catalogue)
   const store=await prepare(pool,data)
   const transition=sessions(pool,data,store,guard,clock)
   return async(req,res)=>{
@@ -108,15 +144,17 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
       const portrait=/^portrait\/([1-9]\d{0,9})(\/detail)?$/.exec(action)
       const media=action.startsWith('media/')&&uuid.test(action.slice(6))
       requireState(media||portrait||action==='roster'||action==='help')
-      let key=await update(sid,null,'read',media?action.slice(6):null)
+      if(portrait)requireState(Number(portrait[1])<=2147483647)
+      const content=await readContent(pool,owner,sid,clock(),{
+        media:media?action.slice(6):null,portrait:portrait?.[1],roster:action==='roster'
+      })
+      requireState(content)
+      requireState(content.allowed,429)
+      let key=content.media
       if(action==='help')return json(data.help)
-      if(action==='roster'){
-        const {rows}=await pool.query('SELECT id FROM fan_game.claims WHERE slot IS NOT NULL ORDER BY slot')
-        return json({size:store.order.length,ids:rows.map(r=>r.id)})
-      }
+      if(action==='roster')return json({size:store.order.length,ids:content.ids})
       if(portrait){
-        requireState(Number(portrait[1])<=2147483647)
-        const {rows:[row]}=await pool.query('SELECT portrait,slot FROM fan_game.claims WHERE id=$1',[portrait[1]])
+        const row=content.face
         const face=store.byKey.get(row?.portrait)
         requireState(face)
         if(face.flip)res.setHeader('X-Flip','1')
@@ -124,7 +162,7 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
         key=portrait[2]?face.detail:face.src
       }
       requireState(key)
-      const bytes=await catalogue.read(key)
+      const bytes=await artwork(key)
       res.setHeader('Content-Type','image/webp')
       res.end(bytes)
     }catch(error){
