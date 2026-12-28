@@ -10,22 +10,25 @@ function suspension(progress,trackInRadii){
   }
 }
 
+const puffMs=360,cycleMs=3*puffMs
 // Derive the whole journey from the repair clock, including after a pause or reload.
 export function wagonMotion(progress,duration,trackInRadii){
   const elapsed=progress*duration
+  // Only sound a fresh puff. Never play a backlog after a stall or resync.
+  const chug=progress>0&&progress<1&&elapsed%puffMs<90?Math.floor(elapsed/puffMs):null
   const puffs=[]
   for(let i=0;i<3;i++){
-    const age=((elapsed-i*360)%1080)/1080
+    const age=((elapsed-i*puffMs)%cycleMs)/cycleMs
     if(age<0||progress===1){puffs.push(null);continue}
     // Let each puff drift free of the chimney after it leaves the moving body.
-    const launch=suspension((elapsed-age*1080)/duration,trackInRadii)
+    const launch=suspension((elapsed-age*cycleMs)/duration,trackInRadii)
     const chimneyY=launch.bounce+1.32*Math.sin(launch.pitch)
     puffs.push({
       x:-age*2.7,y:chimneyY*(1-age)-.14-.62*Math.sqrt(age),scale:.26+age*.85,
       opacity:Math.min(1,age*8,1-age,(duration-elapsed)/220)*.85
     })
   }
-  return {angle:progress*trackInRadii,...suspension(progress,trackInRadii),puffs}
+  return {angle:progress*trackInRadii,...suspension(progress,trackInRadii),puffs,chug}
 }
 
 export function fanWind(fan,heading,gust,swept,steady=false){

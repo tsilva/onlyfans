@@ -76,19 +76,19 @@ h1.flutter img:first-child{visibility:hidden}
 dialog{--wax:#ac2812;color:#332419;border:.3em double;outline:.36em solid #edd7a9;box-shadow:.6em .9em #38261366;text-align:center;padding:1.5em 1.65em;font-size:clamp(13px,min(3.55vw,2.25dvh),21px);width:min(86vw,29em);max-height:87dvh;transform:rotate(-2deg);background:linear-gradient(93deg,transparent 48%,#7d442216 49.7%,#fff5 50%,transparent 53%),radial-gradient(ellipse,#fff5d8 10%,#f8e6bf 68%,#dec392)}
 dialog::backdrop{background:#241c154a}
 @media(forced-colors:none){
-  :is(dialog,.sheets,.letter,#message)::-webkit-scrollbar{width:13px;height:13px}
+  :is(dialog,.sheets,.file-copy,.letter,#message)::-webkit-scrollbar{width:13px;height:13px}
   :is(dialog:not(#roster),.letter,#message)::-webkit-scrollbar-track{
     background:#edd7a9;box-shadow:inset 0 0 0 1px #80502d66
   }
-  :is(dialog,.sheets,.letter,#message)::-webkit-scrollbar-thumb{
+  :is(dialog,.sheets,.file-copy,.letter,#message)::-webkit-scrollbar-thumb{
     min-height:32px;background:#ac2812;border:2px solid #edd7a9;border-radius:4px;
     box-shadow:inset 0 0 0 1px #632613
   }
-  :is(dialog,.sheets,.letter,#message)::-webkit-scrollbar-thumb:hover{background-color:#732211}
-  :is(#roster,.sheets)::-webkit-scrollbar-thumb{border-color:transparent;background-clip:padding-box}
+  :is(dialog,.sheets,.file-copy,.letter,#message)::-webkit-scrollbar-thumb:hover{background-color:#732211}
+  :is(#roster,.sheets,.file-copy)::-webkit-scrollbar-thumb{border-color:transparent;background-clip:padding-box}
   @supports not selector(::-webkit-scrollbar){
     :is(dialog,.letter,#message){scrollbar-color:#ac2812 #edd7a9}
-    :is(#roster,.sheets){scrollbar-color:#ac2812 transparent}
+    :is(#roster,.sheets,.file-copy){scrollbar-color:#ac2812 transparent}
   }
 }
 .close{position:absolute;right:.25em;top:.16em;width:1.45em;height:1.45em;font-size:1.45em}
@@ -307,9 +307,16 @@ dialog .stamp{white-space:pre-line}
 .file-hint{margin-bottom:.35em;font:italic 1.05em Georgia,serif}
 #roster:has(+ #profile[open]),#roster:has(+ #profile[open])::backdrop{opacity:0}
 #profile{width:min(89vw,34em);transform:rotate(1deg)}
+/* Reserve the reading area before the fan's file arrives. Guests already have their text. */
+#profile[open]:has(.dismiss:not([hidden])){
+  display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:25em
+}
 #profile .office{margin:0 2em .8em}
-.file-body{display:grid;grid-template-columns:auto 1fr;gap:1.35em;align-items:center;
+.file-body{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:1.35em;align-items:center;
   padding:.8em 0 1.2em;border-top:3px double;text-align:left;overflow-wrap:anywhere}
+#profile:has(.dismiss:not([hidden])) .file-copy{
+  align-self:stretch;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable
+}
 .file-body .mug{margin:.4em auto;rotate:-5deg;text-align:center}
 .file-body figcaption{font-size:.9em;padding:.35em 0 .1em}
 #file-name{border:none;text-transform:none;padding:0;line-height:1.03;text-wrap:balance}
@@ -317,11 +324,19 @@ dialog .stamp{white-space:pre-line}
 #file-bio{margin-bottom:0;line-height:1.35;text-wrap:pretty}
 #profile .back{padding:.65em 0;text-decoration:underline;text-underline-offset:.2em}
 #profile .back:hover{color:var(--wax)}
-@media(max-width:550px){
+@media(max-width:550px) and (min-height:500px){
   #profile{padding:1.25em}
-  .file-body{grid-template-columns:1fr;gap:.3em}
+  #profile[open]:has(.dismiss:not([hidden])){height:38em}
+  .file-body{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr);gap:.3em}
+  #profile:has(.dismiss:not([hidden])) .file-copy{scrollbar-gutter:stable both-edges}
   .file-body,.file-body p{text-align:center;text-wrap:balance}
   #file-bio{font-size:1.22em}
+}
+@media(max-height:499px){
+  #profile{padding:1em}
+  .file-body{gap:1em;padding:.5em 0}
+  .file-body .mug img{width:min(20vw,22dvh)}
+  #file-name{font-size:1.55em}
 }
 .sheets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(5.3em,27%),1fr));gap:.5em;min-height:min(7em,49dvh);max-height:49dvh;overflow:auto;overscroll-behavior:contain;padding:.35em .25em;margin:0 0 .85em;align-content:start}
 .sheets button{position:relative;background:#fff2d6a8;border:1px solid #81643877;padding:.25em;box-shadow:1px 2px #84552b40;font-size:1em}

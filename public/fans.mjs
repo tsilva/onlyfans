@@ -166,6 +166,54 @@ export function fanPlayer(BufferType=globalThis.AudioBuffer){
   return {prepare,play,stop}
 }
 
+// A piston knock under a short burst of steam. Keep the exhaust below the fan motor.
+function steamChug(ctx){
+  const buffer=ctx.createBuffer(1,Math.round(.27*fanSampleRate),fanSampleRate)
+  const samples=buffer.getChannelData(0)
+  for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1
+  const exhaust=airBand(samples,290,1.7),hiss=airBand(samples,1350,.9)
+  for(let i=0;i<samples.length;i++){
+    const t=i/fanSampleRate
+    const knock=Math.sin(tau*(85*t+1.6*(1-Math.exp(-45*t))))
+    const attack=1-Math.exp(-t*85)
+    samples[i]=attack*clamp((.27-t)*50)*(
+      .036*knock*Math.exp(-36*t)+.048*exhaust[i]*Math.exp(-14*t)+.027*hiss[i]*Math.exp(-10*t))
+  }
+  return buffer
+}
+
+export function wagonPlayer(){
+  let buffer,voice,lastTicket,lastPuff
+  function stop(){
+    if(!voice)return
+    const {ctx,gain,source}=voice
+    gain.gain.setTargetAtTime(0,ctx.currentTime,.005)
+    source.stop(ctx.currentTime+.025)
+    voice=null
+  }
+  function play(ctx,ticket,puff){
+    if(ticket===lastTicket&&puff<=lastPuff)return
+    lastTicket=ticket
+    lastPuff=puff
+    if(ctx?.state!=='running')return
+    stop()
+    buffer??=steamChug(ctx)
+    const source=ctx.createBufferSource(),gain=ctx.createGain()
+    source.buffer=buffer
+    source.playbackRate.value=puff%2?.94:1.04
+    gain.gain.value=puff%2?.8:1
+    source.connect(gain).connect(ctx.destination)
+    source.onended=()=>{
+      if(voice?.source===source)voice=null
+      source.disconnect()
+      gain.disconnect()
+    }
+    source.start()
+    voice={ctx,source,gain}
+  }
+  return {play,stop}
+}
+
 // The same visit can be delivered again when a tab resumes mid-dialogue.
 export function guestPlayer(){
   let last,pending,source

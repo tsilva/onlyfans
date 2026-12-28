@@ -1,5 +1,5 @@
 import {pixelRatio,portraitCache,detailPath,retainPortraits,portraitRequests} from './public/resolution.mjs'
-import {fanLoop,fanSampleRate,fanPlayer,guestPlayer,runningDegreesPerSecond,airflowFor} from './public/fans.mjs'
+import {fanLoop,fanSampleRate,fanPlayer,guestPlayer,wagonPlayer,runningDegreesPerSecond,airflowFor} from './public/fans.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -747,6 +747,57 @@ test('sound changes with both blade count and shape, even at the same speed',()=
     const difference=baseline.reduce((sum,v,i)=>sum+(v-other[i])**2,0)
     assert.ok(Math.sqrt(difference/baseline.length)>.015)
   }
+})
+
+test('wagon chugs once per new puff and skips muted, paused and missed strokes',()=>{
+  const player=wagonPlayer(),sources=[]
+  const ctx={
+    state:'running',currentTime:1,
+    createBuffer(channels,length,rate){
+      assert.equal(channels,1)
+      assert.equal(rate,fanSampleRate)
+      const data=new Float32Array(length)
+      return {getChannelData:()=>data}
+    },
+    createGain(){return {gain:{setTargetAtTime(){}},connect(){},disconnect(){}}},
+    createBufferSource(){
+      return {playbackRate:{},connect(gain){return gain},disconnect(){},
+        start(){sources.push(this)},stop(t){this.stopAt=t}}
+    }
+  }
+  function frame(ms,audio=ctx,ticket='one'){
+    const {chug,puffs}=wagonMotion(ms/6000,6000,30)
+    if(chug===null)return
+    assert(puffs[chug%3].opacity>0)
+    player.play(audio,ticket,chug)
+  }
+  frame(0)
+  assert.equal(sources.length,0)
+  frame(16)
+  frame(32)
+  assert.equal(sources.length,1)
+  player.stop()
+  assert(sources[0].stopAt>1&&sources[0].stopAt<1.04)
+  frame(48)
+  frame(370,null)
+  frame(390)
+  ctx.state='suspended'
+  frame(740)
+  ctx.state='running'
+  frame(1240)
+  assert.equal(sources.length,1)
+  frame(1450)
+  frame(1810)
+  frame(6000)
+  assert.equal(sources.length,3)
+  assert.notEqual(sources[1].playbackRate.value,sources[2].playbackRate.value)
+  assert.equal(sources[0].buffer,sources[2].buffer)
+  const samples=sources[0].buffer.getChannelData(0)
+  const rms=Math.sqrt(samples.reduce((sum,v)=>sum+v*v,0)/samples.length)
+  assert(rms>.003&&rms<.02)
+  assert(samples.length/fanSampleRate<.36)
+  frame(16,ctx,'two')
+  assert.equal(sources.length,4)
 })
 
 test('guest sound plays once per visible visit and cancels pending or active audio',async()=>{

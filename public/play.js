@@ -3,7 +3,7 @@ import {world,edgeDrive} from './world.mjs'
 import {appliance,overFan,noise,clamp,magnify} from './layout.mjs'
 import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,wagonMotion} from './motion.mjs'
 import {pixelRatio,portraitCache,retainPortraits,portraitRequests} from './resolution.mjs'
-import {facePop,fanPlayer,guestPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
+import {facePop,fanPlayer,guestPlayer,wagonPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {messageLimit,messageText,bubblePosition,chatter,autosave} from './speech.mjs'
 
 const $=s=>document.querySelector(s)
@@ -117,7 +117,7 @@ function flutter(wind,now){
   title.classList.toggle('flutter',fluttering)
 }
 
-const guestSound=guestPlayer(),fanSound=fanPlayer()
+const guestSound=guestPlayer(),fanSound=fanPlayer(),wagonSound=wagonPlayer()
 let ctx,sound=true
 function enableAudio(){
   if(!sound||!window.AudioContext)return
@@ -128,6 +128,7 @@ function enableAudio(){
 document.addEventListener('touchend',enableAudio,{passive:true})
 function soundLevel(){
   if(!sound)guestSound.stop()
+  if(!sound||!visible())wagonSound.stop()
   if(ctx&&sound&&held&&!fan.broken&&visible())fanSound.play(ctx)
   else fanSound.stop()
 }
@@ -818,6 +819,7 @@ function showPhrase({phrase,bannerId}){
 function pauseRepair(){
   // Keep the wagon in place until the server sends the remaining time on resume.
   fan.deliveryPaused=true
+  wagonSound.stop()
   guestSound.stop()
   clearTimeout(repairTimer)
   clearTimeout(guestTimer)
@@ -914,6 +916,8 @@ function deliveryProgress(remaining){
   const position=quietMotion.matches?stop/(milestones.length-1):progress
   truck.style.left=position*100+'%'
   const motion=wagonMotion(quietMotion.matches?0:progress,fan.deliveryMs,trackInRadii)
+  if(quietMotion.matches||!remaining)wagonSound.stop()
+  else if(motion.chug!==null)wagonSound.play(sound&&visible()?ctx:null,fan.ticket,motion.chug)
   truck.style.setProperty('--roll',motion.angle+'rad')
   truck.style.setProperty('--bounce',motion.bounce+'em')
   truck.style.setProperty('--pitch',motion.pitch+'rad')

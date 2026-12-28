@@ -16,6 +16,7 @@ function openFile(src,label){
   $('#profile figcaption').textContent=label
   file.showModal()
   file.scrollTop=0
+  $('.file-copy').scrollTop=0
 }
 back.onclick=$('#profile .close').onclick=()=>file.close()
 file.onclose=()=>{
