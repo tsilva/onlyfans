@@ -1,5 +1,5 @@
 import {pixelRatio,portraitCache,detailPath,retainPortraits,portraitRequests} from './public/resolution.mjs'
-import {fanLoop,fanSampleRate,fanPlayer,guestPlayer,wagonPlayer,runningDegreesPerSecond,airflowFor} from './public/fans.mjs'
+import {fanLoop,fanSampleRate,fanPlayer,guestPlayer,wagonPlayer,whistleMs,runningDegreesPerSecond,airflowFor} from './public/fans.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -805,24 +805,25 @@ test('wagon chugs once per new puff and skips muted, paused and missed strokes',
   assert.equal(sources.length,4)
 })
 
-test('arrival whistles once, outlasts the notice and respects mute',()=>{
+test('one steam burst per arrival shares the whistle duration and works while muted',()=>{
   const {player,ctx,sources}=wagonAudio()
   player.play(ctx,'one',15)
-  player.arrive(ctx,'one')
+  assert.equal(player.arrive(ctx,'one'),true)
   player.stopChug()
-  player.arrive(ctx,'one')
+  assert.equal(player.arrive(ctx,'one'),false)
   player.play(ctx,'one',16)
   assert.equal(sources.length,2)
   assert(sources[0].stopAt)
   assert.equal(sources[1].stopAt,undefined)
   const samples=sources[1].buffer.getChannelData(0)
-  assert(samples.length/fanSampleRate<.5)
+  assert.equal(samples.length,Math.round(whistleMs/1000*fanSampleRate))
+  assert(whistleMs<500)
   const rms=Math.sqrt(samples.reduce((sum,v)=>sum+v*v,0)/samples.length)
   assert(rms>.005&&rms<.03)
   player.stop()
   assert(sources[1].stopAt)
-  player.arrive(null,'muted')
-  player.arrive(ctx,'muted')
+  assert.equal(player.arrive(null,'muted'),true)
+  assert.equal(player.arrive(ctx,'muted'),false)
   player.arrive({...ctx,state:'suspended'},'paused')
   player.arrive(ctx,'paused')
   assert.equal(sources.length,2)

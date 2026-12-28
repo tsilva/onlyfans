@@ -182,9 +182,11 @@ function steamChug(ctx){
   return buffer
 }
 
+export const whistleMs=420
 // Steam pressure builds quickly, then the pipes dip in pitch as the valve closes.
 function steamWhistle(ctx){
-  const buffer=ctx.createBuffer(1,Math.round(.42*fanSampleRate),fanSampleRate)
+  const duration=whistleMs/1000
+  const buffer=ctx.createBuffer(1,Math.round(duration*fanSampleRate),fanSampleRate)
   const samples=buffer.getChannelData(0)
   for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1
   const breath=airBand(samples,1700,1.4)
@@ -194,7 +196,7 @@ function steamWhistle(ctx){
     const pressure=clamp(t/.045)*clamp((.36-t)/.11)
     phase+=tau*(580+74*pressure+3*Math.sin(tau*6*t))/fanSampleRate
     const pipes=Math.sin(phase)+.48*Math.sin(1.256*phase)+.2*Math.sin(2.01*phase)
-    samples[i]=.024*pressure**2*pipes+.009*breath[i]*clamp(t/.012)*clamp((.42-t)/.19)
+    samples[i]=.024*pressure**2*pipes+.009*breath[i]*clamp(t/.012)*clamp((duration-t)/.19)
   }
   return buffer
 }
@@ -232,12 +234,15 @@ export function wagonPlayer(){
     start(ctx,chug,puff%2?.94:1.04,puff%2?.8:1)
   }
   function arrive(ctx,ticket){
-    if(ticket===delivered)return
+    if(ticket===delivered)return false
     delivered=ticket
     stop()
-    if(ctx?.state!=='running')return
-    whistle??=steamWhistle(ctx)
-    start(ctx,whistle)
+    if(ctx?.state==='running'){
+      whistle??=steamWhistle(ctx)
+      start(ctx,whistle)
+    }
+    // Signal the visual cue once per delivery, even with sound off.
+    return true
   }
   function stopChug(){
     if(voice&&voice.source.buffer===chug)stop()

@@ -3,7 +3,7 @@ import {world,edgeDrive} from './world.mjs'
 import {appliance,overFan,noise,clamp,magnify} from './layout.mjs'
 import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,wagonMotion} from './motion.mjs'
 import {pixelRatio,portraitCache,retainPortraits,portraitRequests} from './resolution.mjs'
-import {facePop,fanPlayer,guestPlayer,wagonPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
+import {facePop,fanPlayer,guestPlayer,wagonPlayer,whistleMs,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {messageLimit,messageText,bubblePosition,chatter,autosave} from './speech.mjs'
 
 const $=s=>document.querySelector(s)
@@ -830,7 +830,8 @@ function pauseRepair(){
 }
 function clearRepair(){
   pauseRepair()
-  letter.hidden=true
+  // The new fan can start immediately while the last puff fades on the notice.
+  if(!arrivalSteam)letter.hidden=true
   fan.broken=0
   fan.ticket=undefined
   fan.el.style.filter=''
@@ -898,6 +899,22 @@ function showGuest(event,ticket){
 }
 const truck=$('.truck'),milestones=[...document.querySelectorAll('.delivery li')]
 const puffs=truck.querySelectorAll('img')
+let arrivalSteam
+function wagonArrives(){
+  const first=wagonSound.arrive(sound&&visible()?ctx:null,fan.ticket)
+  if(!first||quietMotion.matches)return
+  // The travelling puffs have cleared. Reuse one at the chimney for the whistle.
+  arrivalSteam=puffs[0].animate([
+    {transform:'translate(0,-.08em) scale(.3)',opacity:.55},
+    {transform:'translate(-.48em,-.53em) scale(1.65)',opacity:1,offset:.24},
+    {transform:'translate(-.9em,-.8em) scale(2.2)',opacity:.8,offset:.58},
+    {transform:'translate(-1.48em,-1.05em) scale(2.7)',opacity:0}
+  ],whistleMs)
+  arrivalSteam.onfinish=()=>{
+    arrivalSteam=null
+    if(!fan.broken)letter.hidden=true
+  }
+}
 let trackInRadii=0
 new ResizeObserver(([entry])=>{
   const radius=parseFloat(getComputedStyle(truck.querySelector('.rear')).width)/2
@@ -917,7 +934,7 @@ function deliveryProgress(remaining){
   const position=quietMotion.matches?stop/(milestones.length-1):progress
   truck.style.left=position*100+'%'
   const motion=wagonMotion(quietMotion.matches?0:progress,fan.deliveryMs,trackInRadii)
-  if(!remaining)wagonSound.arrive(sound&&visible()?ctx:null,fan.ticket)
+  if(!remaining)wagonArrives()
   else if(quietMotion.matches)wagonSound.stopChug()
   else if(motion.chug!==null)wagonSound.play(sound&&visible()?ctx:null,fan.ticket,motion.chug)
   truck.style.setProperty('--roll',motion.angle+'rad')
@@ -931,6 +948,11 @@ function deliveryProgress(remaining){
 }
 function showRepair({ticket,model,note,event,wait,delay,deliveryMs}){
   loadPicture('soot')
+  if(ticket!==fan.ticket&&arrivalSteam){
+    arrivalSteam.cancel()
+    arrivalSteam=null
+    letter.hidden=true
+  }
   pauseRepair()
   fan.ticket=ticket
   fan.broken=performance.now()+wait
