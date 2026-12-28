@@ -8,7 +8,7 @@ import {once} from 'node:events'
 import http from 'node:http'
 import {Pool} from 'pg'
 import {localCatalogue} from '../catalogue.mjs'
-import {artworkReader,createHandler} from './handler.mjs'
+import {artworkReader,createHandler,pulseDelay} from './handler.mjs'
 import {prepare,readContent} from './store.mjs'
 import {sessions} from './session.mjs'
 
@@ -18,6 +18,18 @@ const hostname='fans.example'
 const portrait=sample.data.portraits
 const data={...sample.data,roster:{first:3,interval:2,through:3,laterInterval:4,
   historicalOrder:[portrait[3].key,portrait[1].key]}}
+
+test('each stream backs off quietly but reacts to events and active play',()=>{
+  const next=pulseDelay(),other=pulseDelay()
+  const idle={visible:true,fast:false},active={visible:true,fast:true}
+  assert.deepEqual([next(idle),next(idle),next(idle),next(idle)],[2000,2000,3000,3000])
+  assert.equal(other(idle),2000)
+  assert.equal(next(idle,true),2000)
+  assert.equal(next({visible:false}),4000)
+  assert.equal(next(active),700)
+  assert.equal(next(idle),2000)
+  assert.equal(next(active,true),700)
+})
 
 test('artwork cache coalesces reads, retries failures and evicts by byte size',async()=>{
   const reads=[]
@@ -72,6 +84,21 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal((await access(pools[0],49)).allowed,false)
     assert.equal((await access(pools[1],50)).allowed,true)
     assert.equal(await access(pools[0],120001),undefined)
+    const paused=await connect()
+    await paused('resume')
+    assert.equal((await paused('pulse')).visible,true)
+    await paused('pause')
+    now+=4000
+    const hidden=await paused('pulse',null,a)
+    assert.equal(hidden.visible,false)
+    assert.equal(hidden.blown,0)
+    await paused('resume')
+    await paused('start')
+    now+=700
+    const active=await paused('pulse',null,a)
+    assert.equal(active.fast,true)
+    assert.equal(active.blown,700)
+    await paused('close')
     const first=await connect(),second=await connect()
     for(const visit of [first,second]){
       await visit('resume')
