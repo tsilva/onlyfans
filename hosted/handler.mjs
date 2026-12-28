@@ -1,0 +1,135 @@
+import {randomBytes,randomUUID} from 'node:crypto'
+import {setTimeout as delay} from 'node:timers/promises'
+import {sessions,requireState} from './session.mjs'
+import {prepare} from './store.mjs'
+
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
+async function body(req,limit){
+  const size=Number(req.headers['content-length'])
+  requireState(Number.isInteger(size)&&size>=0&&size<=limit,413)
+  const chunks=[]
+  let length=0
+  for await(const chunk of req){
+    length+=chunk.length
+    requireState(length<=limit,413)
+    chunks.push(chunk)
+  }
+  try{return new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))}
+  catch{requireState(false,400)}
+}
+
+async function stream(res,update,address,cookie){
+  const channel=randomUUID()
+  const send=(event,value)=>res.write((event?'event: '+event+'\n':'')+'data: '+JSON.stringify(value)+'\n\n')
+  const state=await update(null,channel,'open',address)
+  const {sid}=state
+  const stop=new AbortController()
+  res.once('close',()=>stop.abort())
+  const deadline=Date.now()+240000
+  try{
+    res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no',
+      'Set-Cookie':'__Host-fan='+cookie+'; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax'})
+    res.write('retry: 1500\nid: '+sid+'\n')
+    send('session',state)
+    let lastCount,lastMessages,lastBlown,lastOwn=state.message
+    while(!res.destroyed&&Date.now()<deadline){
+      const {events,total,nearby,blown,id,message,fast}=await update(sid,channel,'pulse')
+      for(const [name,value] of Object.entries(events))send(name,value)
+      if(!id&&blown!==lastBlown)send('blown',blown)
+      if(lastCount!==total)send('',total)
+      if(lastOwn!==message)send('speech',{id,text:message})
+      const messages=JSON.stringify(nearby)
+      if(messages!==lastMessages)send('nearby',nearby)
+      lastMessages=messages
+      lastCount=total
+      lastBlown=blown
+      lastOwn=message
+      res.write(': heartbeat\n\n')
+      await delay(fast?700:2000,null,{signal:stop.signal})
+    }
+  }finally{
+    await update(sid,channel,'close').catch(()=>{})
+    res.end()
+  }
+}
+
+export async function createHandler({pool,catalogue,guard,hostname,clock=Date.now}){
+  const {data}=catalogue
+  const store=await prepare(pool,data)
+  const transition=sessions(pool,data,store,guard,clock)
+  return async(req,res)=>{
+    const finish=status=>{res.writeHead(status);res.end()}
+    const json=value=>{
+      res.setHeader('Content-Type','application/json')
+      res.end(JSON.stringify(value))
+    }
+    res.setHeader('Cache-Control','private, no-store')
+    res.setHeader('Cross-Origin-Resource-Policy','same-origin')
+    res.setHeader('X-Content-Type-Options','nosniff')
+    try{
+      const get=req.method==='GET'
+      requireState(req.headers.host===hostname&&(!req.headers.origin||req.headers.origin==='https://'+hostname)
+        &&req.headers['sec-fetch-site']!=='cross-site',403)
+      const cookie=req.headers.cookie?.match(/(?:^|;\s*)__Host-fan=([a-f0-9]{64})(?:;|$)/)?.[1]
+      const opening=get&&req.url==='/events'
+      requireState(cookie||opening)
+      const value=cookie||randomBytes(32).toString('hex')
+      const owner=store.digest('owner',value)
+      const update=(...args)=>transition(owner,...args)
+      if(opening){
+        const address=req.headers['x-vercel-forwarded-for']?.split(',')[0].trim()||req.socket.remoteAddress
+        return await stream(res,update,address,value)
+      }
+      const [,prefix,sid,...rest]=req.url.split('/')
+      requireState(prefix==='events'&&uuid.test(sid))
+      const action=rest.join('/')
+      if(req.method==='POST'){
+        const channel=req.headers['x-play']
+        requireState(uuid.test(channel),403)
+        if(action==='claim'){
+          const raw=await body(req,2500)
+          let input
+          try{input=JSON.parse(raw)}catch{return finish(400)}
+          requireState(typeof input?.device==='string'&&/^[a-f0-9]{32}$/.test(input.device)&&
+            typeof input.token==='string'&&input.token&&input.token.length<=2048,400)
+          const {id,challenge}=await update(sid,channel,'claim')
+          if(id)return json({id})
+          // Never hold a row lock while waiting for the external verifier.
+          requireState(await guard.verify(input.token,challenge),422)
+          return json(await update(sid,channel,'verified',{challenge,device:input.device}))
+        }
+        const text=action==='message'||action==='nearby'
+        requireState(text||['start','stop','pause','resume','acknowledge'].includes(action)||
+          action.startsWith('shown/')&&uuid.test(action.slice(6)))
+        await update(sid,channel,action,text?await body(req,action==='message'?320:3000):undefined)
+        return finish(204)
+      }
+      requireState(get,405)
+      const portrait=/^portrait\/([1-9]\d{0,9})(\/detail)?$/.exec(action)
+      const media=action.startsWith('media/')&&uuid.test(action.slice(6))
+      requireState(media||portrait||action==='roster'||action==='help')
+      let key=await update(sid,null,'read',media?action.slice(6):null)
+      if(action==='help')return json(data.help)
+      if(action==='roster'){
+        const {rows}=await pool.query('SELECT id FROM fan_game.claims WHERE slot IS NOT NULL ORDER BY slot')
+        return json({size:store.order.length,ids:rows.map(r=>r.id)})
+      }
+      if(portrait){
+        requireState(Number(portrait[1])<=2147483647)
+        const {rows:[row]}=await pool.query('SELECT portrait,slot FROM fan_game.claims WHERE id=$1',[portrait[1]])
+        const face=store.byKey.get(row?.portrait)
+        requireState(face)
+        if(face.flip)res.setHeader('X-Flip','1')
+        if(row.slot===null)res.setHeader('X-Decoration','1')
+        key=portrait[2]?face.detail:face.src
+      }
+      requireState(key)
+      const bytes=await catalogue.read(key)
+      res.setHeader('Content-Type','image/webp')
+      res.end(bytes)
+    }catch(error){
+      if(res.headersSent||res.destroyed)return res.end()
+      finish([400,403,404,405,409,413,422,429].includes(error.status)?error.status:503)
+    }
+  }
+}

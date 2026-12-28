@@ -8,3 +8,9 @@ runs:
       env:
         CATALOGUE_MODE: sample
       run: npm test
+    - name: Test hosted sessions on disposable PostgreSQL
+      shell: bash
+      working-directory: hosted
+      run: |
+        npm ci --ignore-scripts
+        npm test

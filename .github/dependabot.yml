@@ -11,7 +11,9 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
   - package-ecosystem: npm
-    directory: /
+    directories:
+      - /
+      - /hosted
     schedule:
       interval: weekly
     cooldown:

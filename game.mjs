@@ -55,9 +55,9 @@ function deck(items,seed,saved={},first){
   }
 }
 
-// Only snapshots go to SQLite. All media handles and display receipts are
-// scoped to the live session and recreated when a visitor comes back.
-export function game(data,id,seed,saved={},first){
+// Durable saves and short-lived session data are separate. Hosted workers
+// restore the latter so a receipt can arrive on a different worker.
+export function game(data,id,seed,saved={},first,live){
   const {models,events,notes,rules,phrases}=data
   const fans=deck(models,seed,saved.fans,first)
   // The instruction appears once. Banner draws never consume fan randomness.
@@ -72,7 +72,7 @@ export function game(data,id,seed,saved={},first){
   // An old one-off receipt covers the original visit only.
   let guestShown=saved.guestShown??Boolean(wait&&regular?.after===failures&&seen.has(eventKey(regular)))
   let bannerId=randomUUID(),bannerShown=false
-  const sid=randomUUID(),base='/events/'+sid+'/'
+  const sid=live?.sid??randomUUID(),base='/events/'+sid+'/'
   let assets=new Map()
   function handle(key){
     const token=randomUUID()
@@ -118,6 +118,14 @@ export function game(data,id,seed,saved={},first){
   }
   if(wait)prepareRepair()
   else model=present(fans.value)
+  if(live){
+    bannerId=live.bannerId
+    bannerShown=live.bannerShown
+    model=live.model
+    repair=live.repair
+    assets=new Map(live.assets)
+    replacementAssets=live.replacementAssets&&new Map(live.replacementAssets)
+  }
   function banner(){
     return {phrase:intro?phrases[0]:lines.value,bannerId}
   }
@@ -131,6 +139,10 @@ export function game(data,id,seed,saved={},first){
     assign(number){id=number},
     get assets(){return assets},
     get broken(){return Boolean(repair)},
+    liveSession(){
+      return {sid,bannerId,bannerShown,model,repair,assets:[...assets],
+        replacementAssets:repair&&[...replacementAssets]}
+    },
     state(){
       return {id,sid,model,...banner(),repair:repair&&notice()}
     },

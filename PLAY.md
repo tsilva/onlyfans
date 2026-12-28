@@ -137,3 +137,13 @@ Before serving a revision, run `npm run catalogue:verify -- REVISION` with only 
 ## Hosting boundary
 
 This preview uses a single Node process and local disk. It ignores forwarded IP headers. A public deployment needs HTTPS, secure cookies, a trusted visitor address for throttling, durable shared claims and coordinated live sessions. Bypass shared caches for all event and content routes. Keep the register private and out of public assets.
+
+### Hosted game
+
+The [hosted handler](hosted/runtime.mjs) uses a dedicated Neon Postgres database and the read-only R2 catalogue. Local play keeps using SQLite. The hosted database starts with an empty register. There is no automatic import from local games. Use a pooled Neon connection with verified TLS for `DATABASE_URL`. The database role needs permission to create the isolated `fan_game` schema on first use. Production bindings are unavailable to previews.
+
+The hosted function serves the original `/events` path and subpaths. Preserve the request path, host, cookies and streaming response. Disable body parsing, response buffering and shared caching on those routes. The browser reconnects when a stream ends. Set the function duration above four minutes. Keep the game origin and the Turnstile hostname identical. Public interface assets need a separate approved CDN manifest. Never include the private catalogue in a build.
+
+Run `npm ci --prefix hosted` and `npm test --prefix hosted` after the root install. The integration test needs a local PostgreSQL installation with `pg_config` and permission to run `initdb` as a non-root user. It uses a fresh Unix socket and disposable data directory. It does not read a database connection string or production credentials.
+
+The manual Production workflow synchronizes allowlisted runtime settings only. It checks the owner, current main commit, successful push CI and disconnected Vercel destination. A successful sync does not publish a deployment. App staging and promotion require separate asset verification and broker registration.

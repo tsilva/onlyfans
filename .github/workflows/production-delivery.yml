@@ -1,0 +1,19 @@
+name: Production runtime settings
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+  id-token: write
+concurrency:
+  group: onlyfans-production
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: >-
+      github.repository == 'tsilva/onlyfans' && github.repository_id == '1514899483' &&
+      github.ref == 'refs/heads/main' && github.actor_id == '26742' &&
+      github.triggering_actor == 'tsilva' && github.run_attempt == '1'
+    uses: tsilva/.github/.github/workflows/vercel-fleet.yml@0c2079e5f61155dd87859f698f69308cd576c4b3
+    with:
+      operation: sync

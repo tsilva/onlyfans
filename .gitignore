@@ -11,3 +11,6 @@
 !/public/art/soot.webp
 !/public/art/hand.webp
 /.runbox.yaml
+
+/hosted/node_modules/
+/hosted/.register-test-*/
