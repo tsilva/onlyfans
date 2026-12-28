@@ -47,7 +47,7 @@ export function sessions(pool,data,store,guard,clock){
       if(opening){
         requireState(Object.keys(s.tabs).length<8,429)
         s.tabs[channel]={visible:false,blowing:false,until:now+lease,events:{}}
-        result={...state(),channel,message:row.message,total:row.total,roster}
+        result={...state(),channel,message:row.message,total:row.total,roster,registryNotice:data.registryNotice}
       }else{
         const tab=s.tabs[channel]
         requireState(tab,403)

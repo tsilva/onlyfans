@@ -11,10 +11,33 @@ import {createServer,source} from './server.mjs'
 import {manifest,publish,r2,readR2,verifyR2} from './r2.mjs'
 import {sync} from './scripts/sync-catalogue.mjs'
 import {game,unlockMs,checkModels} from './game.mjs'
-import {characterProfile,checkProfiles} from './roster.mjs'
+import {characterProfile,checkNotices,checkProfiles} from './roster.mjs'
+import {privateText} from './scripts/check-private.mjs'
 import {protection,turnstile} from './turnstile.mjs'
 
 const sample=await localCatalogue('sample')
+
+test('notices are optional plain text, never arbitrary catalogue objects',()=>{
+  checkNotices({})
+  checkNotices(sample.data)
+  for(const assignment of [null,{}, {lines:[]},{lines:[' ']},{lines:[{}]}])
+    assert.throws(()=>checkNotices({assignment}),/assignment letter/)
+  for(const registryNotice of [null,' ',{draft:true}])
+    assert.throws(()=>checkNotices({registryNotice}),/registry notice/)
+})
+
+test('the local content check rejects copied catalogue text without quoting it',()=>{
+  const {data,files}=sample
+  const inspect=privateText(data,files)
+  inspect('const placeholder = "Loading…"')
+  for(const value of [data.registryNotice,data.assignment.lines[0],data.phrases[0],
+    data.portraits[0].profile.name,data.models[0].displayName,data.events[0].caption,
+    data.events[0].repeat.complaints[1],data.events[0].repeat.milestones[10][1],
+    data.portraits[0].src]){
+    assert.throws(()=>inspect(JSON.stringify(value.toUpperCase())),
+      {message:'Private catalogue text in a tracked file'})
+  }
+})
 
 test('every character has a complete profile and only public fields are served',()=>{
   checkProfiles(sample.data)
@@ -379,18 +402,18 @@ test('resume the broken fan, pending guest and original shuffle without saving m
 
 test('recurring visits survive reloads, shuffle only between milestones and continue indefinitely',()=>{
   const {data}=sample
-  const [{caption,repeat}]=data.events
+  const [{after,caption,repeat}]=data.events
   let play=game(data,1,123)
   const reload=()=>game(data,1,123,JSON.parse(JSON.stringify(play.snapshot())))
   const pool=new Set()
   let previous
   for(let n=1;n<=120;n++){
     const {event}=play.advance(wear,true).repair
-    if(n===1){
+    if(n<after){
       assert.equal(event,undefined)
     }else{
       assert.equal(event.left,n>=repeat.switchAt)
-      const line=n===2?caption:repeat.milestones[n]
+      const line=n===after?caption:repeat.milestones[n]
       if(line){
         assert.deepEqual([event.caption,event.aside],Array.isArray(line)?line:[line,undefined])
       }else{
@@ -469,7 +492,7 @@ test('pose files must belong to the catalogue and follow valid thresholds',()=>{
   const files=validate(data)
   assert.ok(files.has(poses[0].src)&&files.has(poses[0].detail))
   const original=poses[0]
-  for(const change of [{after:2},{after:8},{after:9},{motion:'spin'},{alt:''},
+  for(const change of [{after:1},{after:8},{after:9},{motion:'spin'},{alt:''},
     {src:'../guest.webp'},{detail:'art/../guest.webp'}]){
     poses[0]={...original,...change}
     assert.throws(()=>validate(data))
@@ -479,6 +502,7 @@ test('pose files must belong to the catalogue and follow valid thresholds',()=>{
 test('an old one-off receipt only suppresses the original visit',()=>{
   const data=structuredClone(sample.data)
   delete data.events[0].id
+  data.events[0].after=2
   const play=game(data,1,42,{failures:2,wait,seen:['breakdown:2']})
   assert.equal(play.state().repair.event,undefined)
   finishRepair(play)
@@ -486,8 +510,8 @@ test('an old one-off receipt only suppresses the original visit',()=>{
 })
 
 test('invalid recurring guest schedules are rejected',()=>{
-  for(const change of [{complaints:[]},{complaints:['a','a']},{switchAt:1},
-    {milestones:{2:'overlap'}},{milestones:{'03':'typo'}},{milestones:{3:['missing aside']}}]){
+  for(const change of [{complaints:[]},{complaints:['a','a']},{switchAt:0},
+    {milestones:{1:'overlap'}},{milestones:{'03':'typo'}},{milestones:{3:['missing aside']}}]){
     const data=structuredClone(sample.data)
     Object.assign(data.events[0].repeat,change)
     assert.throws(()=>validate(data))
@@ -549,7 +573,7 @@ test('only the current complaint reaches the browser and its receipt survives a 
   let tab=await connect('',{},true)
   const headers={cookie:tab.cookie}
   const [{caption,repeat}]=sample.data.events
-  for(const expected of [undefined,caption,repeat.milestones[3],repeat.complaints]){
+  for(const expected of [caption,repeat.complaints,repeat.milestones[3],repeat.complaints]){
     await tab.post('resume')
     await tab.post('start')
     advance(wear)
@@ -587,11 +611,12 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
   }
   const {state,base,cookie}=await connect()
   assert.equal(state.id,0)
-  assert.deepEqual(Object.keys(state).sort(),['allocation','bannerId','channel','id','message','model','phrase','roster','sid'])
+  assert.deepEqual(Object.keys(state).sort(),['allocation','bannerId','channel','id','message','model','phrase','registryNotice','roster','sid'])
   assert.deepEqual(state.roster,{size:sample.data.portraits.length,ids:[]})
   assert.equal(state.message,'')
+  assert.equal(state.registryNotice,sample.data.registryNotice)
   const payload=JSON.stringify(state)
-  for(const value of [sample.data.phrases[1],sample.data.help.title,sample.data.notes[0].heading,
+  for(const value of [sample.data.assignment.lines[0],sample.data.phrases[1],sample.data.help.title,sample.data.notes[0].heading,
     sample.data.events[0].caption,'art/','"note"','"name"','"seed"','"capacity"'])assert.ok(!payload.includes(value))
   const headers={cookie}
   for(const path of [base+'portrait/1',base+'portrait/1/detail'])assert.equal((await get(path,{headers})).status,404)
@@ -909,7 +934,7 @@ test('only ten cumulative seconds of visible motor use qualify, including after 
   await restart()
   const owner=await connect('',headers,true)
   assert.equal(owner.state.id,1)
-  assert.ok(owner.state.allocation.letter)
+  assert.deepEqual(owner.state.allocation.letter,sample.data.assignment)
   await owner.post('acknowledge')
   await owner.reader.cancel()
   assert.equal((await connect('',headers)).state.allocation,undefined)

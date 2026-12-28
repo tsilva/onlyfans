@@ -86,7 +86,9 @@ To schedule discoveries, add a private `roster` object. List every historical ke
 
 The register stops at the first slot it cannot fill. Append fictional portraits to reach later milestones. Only active slots count toward the displayed total. Existing assignments stay fixed, and numbered rosettes reuse revealed faces without advancing the schedule. The server keeps rankings and unrevealed art private. Run `npm run catalogue:check` before syncing and restart the game server to load the updated catalogue.
 
-Optional `assignment.lines` supplies the Ministry letter and supports `{id}` for the assigned number. Model and event images use standard and double-width files. Times are milliseconds. Notes accept `{id}` for the visitor number. The optional `archive` array lists other private WebPs kept for recovery. No HTTP route serves archive entries.
+Optional `assignment.lines` supplies the Ministry letter and supports `{id}` for the assigned number. The server sends it only to the owner while the letter is unread. Optional `registryNotice` supplies the invitation shown in an incomplete registry. The opening session supplies this text and the initial banner. Keep real copy out of static HTML, browser fallbacks and fixtures.
+
+Model and event images use standard and double-width files. Times are milliseconds. Notes accept `{id}` for the visitor number. The optional `archive` array lists other private WebPs kept for recovery. No HTTP route serves archive entries.
 
 Keep each fan’s `name` stable for preview links. Give it a unique `displayName` and a positive whole-number `rpm`. The running speed drives the rotor, blade pulses and motor sound.
 
@@ -99,6 +101,8 @@ Use the optional `repeat.poses` array to change the guest’s appearance as brea
 For a short arrival sound, set the guest event’s optional `arrivalMp3` to base64-encoded MP3 data without a URL prefix. Keep it within 16,384 encoded characters. The clip travels with the visit and applies to all its poses.
 
 For private editing, keep `catalogue.json` and its images under `.local/catalogue/`. Run `npm run catalogue:check` to verify the files, then `CATALOGUE_MODE=local npm run dev -- --port auto`. Keep source material, authoring scripts, catalogue files, secrets and registers out of Git, CI artifacts and public build directories.
+
+Run the check again after staging. It compares tracked working files with private artwork and catalogue text without printing the matches. Review the staged diff too. The check cannot detect every paraphrase, re-encoded image or earlier commit. The sample uses independent fictional content and timings. Players can inspect what their sessions receive.
 
 ## Syncing private content
 

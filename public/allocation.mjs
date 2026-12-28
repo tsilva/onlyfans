@@ -67,7 +67,8 @@ const lazy=new IntersectionObserver(entries=>{
 },{root:sheets})
 // The stream supplies the slot order before the count becomes clickable.
 export function roster(base,mine,{size,ids},go){
-  $('.recruit>span').hidden=ids.length===size
+  const message=$('.recruit>span')
+  message.hidden=!message.textContent||ids.length===size
   if(sheets.dataset.base!==base){
     sheets.dataset.base=base
     lazy.disconnect()

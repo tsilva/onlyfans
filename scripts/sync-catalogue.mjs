@@ -4,7 +4,7 @@ import {isAbsolute,join,relative,resolve,sep} from 'node:path'
 import {promisify} from 'node:util'
 import {checkArt,localCatalogue} from '../catalogue.mjs'
 import {checkModels} from '../game.mjs'
-import {checkProfiles,discoveryOrder} from '../roster.mjs'
+import {checkNotices,checkProfiles,discoveryOrder} from '../roster.mjs'
 import {manifest,r2} from '../r2.mjs'
 import {download} from './download-catalogue.mjs'
 
@@ -31,6 +31,7 @@ function executor(path){
 async function revision(root,{staged=false,publishing=false}={}){
   const catalogue=await localCatalogue(root)
   if(publishing){
+    checkNotices(catalogue.data)
     checkProfiles(catalogue.data)
     checkModels(catalogue.data)
   }

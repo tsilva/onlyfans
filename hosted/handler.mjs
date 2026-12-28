@@ -2,7 +2,7 @@ import {randomBytes,randomUUID} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
 import {sessions,requireState} from './session.mjs'
 import {prepare,readContent} from './store.mjs'
-import {characterProfile} from '../roster.mjs'
+import {characterProfile,checkNotices} from '../roster.mjs'
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 async function body(req,limit){
@@ -108,6 +108,7 @@ export function artworkReader(catalogue,limit=16*1024*1024){
 
 export async function createHandler({pool,catalogue,guard,hostname,clock=Date.now}){
   const {data}=catalogue
+  checkNotices(data)
   const artwork=artworkReader(catalogue)
   const store=await prepare(pool,data)
   const transition=sessions(pool,data,store,guard,clock)

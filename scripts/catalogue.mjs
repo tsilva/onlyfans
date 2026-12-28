@@ -1,6 +1,7 @@
 import {checkArt,localCatalogue} from '../catalogue.mjs'
+import {checkPrivate} from './check-private.mjs'
 import {checkModels} from '../game.mjs'
-import {checkProfiles,discoveryOrder} from '../roster.mjs'
+import {checkNotices,checkProfiles,discoveryOrder} from '../roster.mjs'
 import {publish,r2,verifyR2} from '../r2.mjs'
 
 const [command,revision,...extra]=process.argv.slice(2)
@@ -15,10 +16,12 @@ try{
     console.log('Read-only verification passed')
   }else{
     const catalogue=await localCatalogue('.local/catalogue')
+    checkNotices(catalogue.data)
     checkProfiles(catalogue.data)
     checkModels(catalogue.data)
     discoveryOrder(catalogue.data.portraits,catalogue.data.roster)
     await checkArt(catalogue)
+    if(command==='check')await checkPrivate(catalogue)
     if(command==='publish'){
       const published=await publish(catalogue,r2(process.env,true),revision)
       console.log('Verified revision',published)

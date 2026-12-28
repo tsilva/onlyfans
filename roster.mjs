@@ -7,6 +7,13 @@ export function characterProfile({profile}){
   return {name,identity,bio}
 }
 
+export function checkNotices({assignment,registryNotice}){
+  const valid=value=>typeof value==='string'&&value.trim()
+  if(assignment!==undefined&&(!Array.isArray(assignment?.lines)||!assignment.lines.length||
+    !assignment.lines.every(valid)))throw Error('Invalid assignment letter')
+  if(registryNotice!==undefined&&!valid(registryNotice))throw Error('Invalid registry notice')
+}
+
 export function checkProfiles({portraits,events}){
   if(![...portraits,...events].every(characterProfile))throw Error('Missing character profile')
 }

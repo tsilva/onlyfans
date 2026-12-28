@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {isIPv4} from 'node:net'
 import {openCrowd} from './crowd.mjs'
-import {characterProfile} from './roster.mjs'
+import {characterProfile,checkNotices} from './roster.mjs'
 import {localCatalogue} from './catalogue.mjs'
 import {game,unlockMs} from './game.mjs'
 import {protection} from './turnstile.mjs'
@@ -30,8 +30,7 @@ export async function source(mode){
 
 export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=protection(sample?'sample':'r2',process.env)}={}){
   const {data}=catalogue
-  if(data.assignment!==undefined&&(!Array.isArray(data.assignment?.lines)||!data.assignment.lines.length||
-    data.assignment.lines.some(line=>typeof line!=='string'||!line.trim())))throw Error('Invalid assignment letter')
+  checkNotices(data)
   if(data.portraits.some(p=>p.historical!==undefined&&typeof p.historical!=='boolean'))throw Error('Invalid historical flag')
   const crowd=openCrowd(dir,data.portraits,data.roster)
   const sessions=new Map(),visitors=new Map(),limits=new Map()
@@ -183,7 +182,7 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
         })
         res.writeHead(200,{'Content-Type':'text/event-stream','Connection':'keep-alive'})
         res.write('retry: 1800\nid: '+s.play.sid+'\n')
-        send(peer,'session',{...state(s),channel,message:preview?'':crowd.message(s.play.id),roster:registry(preview)})
+        send(peer,'session',{...state(s),channel,message:preview?'':crowd.message(s.play.id),roster:registry(preview),registryNotice:data.registryNotice})
         res.write('data: '+peer.count+'\n\n')
         tick()
         return

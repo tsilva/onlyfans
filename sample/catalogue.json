@@ -1,5 +1,7 @@
 {
   "version": 1,
+  "assignment": {"lines": ["Welcome to the workshop, #{id}."]},
+  "registryNotice": "The workshop has empty seats.",
   "phrases": [
     "Hold to test the breeze.",
     "Sample breeze",
@@ -186,7 +188,7 @@
     }
   ],
   "rules": {
-    "wear": 15000,
+    "wear": 13500,
     "wait": 6000,
     "interval": 4000,
     "delay": 250
@@ -228,9 +230,9 @@
         "identity": "Workshop forewoman",
         "bio": "Has a spare part for everything. Somewhere in the workshop a second Nell is very nearly complete."
       },
-      "after": 2,
+      "after": 1,
       "duration": 3200,
-      "caption": "Two motors already?",
+      "caption": "First trip to the workshop?",
       "repeat": {
         "switchAt": 5,
         "poses": [

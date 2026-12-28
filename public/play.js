@@ -1286,6 +1286,7 @@ function start(){
     }
     syncFan(state,true)
     updateOwner(state)
+    $('.recruit>span').textContent=state.registryNotice??''
     registry=state.roster
     if(register.open)refreshRoster()
     visibility()
