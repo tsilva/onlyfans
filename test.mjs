@@ -1,5 +1,5 @@
 import {pixelRatio,portraitCache,detailPath,retainPortraits,portraitRequests} from './public/resolution.mjs'
-import {fanLoop,fanSampleRate,fanPlayer,guestPlayer,wagonPlayer,whistleMs,runningDegreesPerSecond,motorRate,airflowFor} from './public/fans.mjs'
+import {fanLoop,fanSampleRate,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,motorRate,airflowFor} from './public/fans.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,7 +13,7 @@ import {openCrowd} from './crowd.mjs'
 import {discoveryOrder,interleave} from './roster.mjs'
 import {arrange,appliance,overFan,magnify} from './public/layout.mjs'
 import {chatter,messageText,bubblePosition,autosave} from './public/speech.mjs'
-import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,wagonMotion} from './public/motion.mjs'
+import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion} from './public/motion.mjs'
 
 import {world,seat,fanAt,edgeDrive} from './public/world.mjs'
 import {fanSequence} from './game.mjs'
@@ -28,19 +28,19 @@ function register(crowd,device){
   return {cookie,id:crowd.assign(cookie,seed,{},device??cookie)}
 }
 
-test('discovery order distributes historical portraits without reordering either group',()=>{
-  const roster=Array.from({length:12},(_,index)=>({index,historical:index>=9}))
+test('discovery order distributes grouped entries without reordering either group',()=>{
+  const roster=Array.from({length:12},(_,index)=>({index,group:index>=9}))
   assert.deepEqual(interleave(roster).map(p=>p.index),[0,1,2,9,3,4,5,10,6,7,8,11])
 })
 
-test('scheduled discoveries hide the reserve, pin claims and expand past rosettes',t=>{
+test('scheduled discoveries hide the reserve, pin claims and expand past variants',t=>{
   const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
   t.after(()=>rmSync(dir,{recursive:true}))
   const regular=Array.from({length:6},(_,index)=>({index,key:'face-'+index}))
-  const guests=['a','b','c','d'].map((key,i)=>({key,index:i+20,historical:true}))
-  const faces=regular.concat(guests)
-  const plan={first:5,interval:2,through:7,laterInterval:3,historicalOrder:['c','a','d','b']}
-  const expected=[...regular.slice(0,4),guests[2],regular[4],guests[0],...regular.slice(5)]
+  const presenters=['a','b','c','d'].map((key,i)=>({key,index:i+20,group:true}))
+  const faces=regular.concat(presenters)
+  const plan={bands:[{start:5,end:7,every:2},{start:10,every:3}],order:['c','a','d','b']}
+  const expected=[...regular.slice(0,4),presenters[2],regular[4],presenters[0],...regular.slice(5)]
   assert.deepEqual(discoveryOrder(faces,plan),expected)
   const old=openCrowd(dir,faces)
   const founder=register(old)
@@ -59,26 +59,26 @@ test('scheduled discoveries hide the reserve, pin claims and expand past rosette
   const more=[...faces,next,{index:8,key:'another'},{index:9,key:'last'}]
   const expanded=openCrowd(dir,more,plan)
   assert.deepEqual(expanded.portrait(extra.id),decorated)
-  for(const p of [next,guests[3],...more.slice(-2),guests[1]])assert.deepEqual(expanded.portrait(register(expanded).id),p)
+  for(const p of [next,presenters[3],...more.slice(-2),presenters[1]])assert.deepEqual(expanded.portrait(register(expanded).id),p)
   assert.equal(expanded.roster().length,more.length)
   assert(!expanded.roster().includes(extra.id))
   expanded.close()
 })
 
 test('invalid rankings or milestones cannot silently change the queue',()=>{
-  const faces=[{key:'one'},{key:'two',historical:true},{key:'three',historical:true}]
-  const plan={first:2,interval:2,through:4,laterInterval:4,historicalOrder:['two','three']}
-  for(const change of [{first:0},{through:3},{laterInterval:0},{historicalOrder:['two']},
-    {historicalOrder:['two','two']},{historicalOrder:['one','three']},{historicalOrder:['two','missing']}]){
+  const faces=[{key:'one'},{key:'two',group:true},{key:'three',group:true}]
+  const plan={bands:[{start:2,end:4,every:2},{start:8,every:4}],order:['two','three']}
+  for(const change of [{bands:[]},{bands:[{start:0,every:1}]},{bands:[{start:1,every:0}]},{bands:[plan.bands[0],plan.bands[0]]},{order:['two']},
+    {order:['two','two']},{order:['one','three']},{order:['two','missing']}]){
     assert.throws(()=>discoveryOrder(faces,{...plan,...change}),/Invalid roster schedule/)
   }
 })
 
-test('reranking preserves revealed guests and keeps the remaining milestones in place',()=>{
-  const faces=Array.from({length:10},(_,i)=>({key:String(i),historical:i>=7}))
-  const plan={first:4,interval:2,through:6,laterInterval:4,historicalOrder:['8','7','9']}
+test('reranking preserves revealed presenters and keeps the remaining milestones in place',()=>{
+  const faces=Array.from({length:10},(_,i)=>({key:String(i),group:i>=7}))
+  const plan={bands:[{start:4,end:6,every:2},{start:10,every:4}],order:['8','7','9']}
   const claimed=discoveryOrder(faces,plan).slice(0,5)
-  const revised=discoveryOrder(faces,{...plan,historicalOrder:['9','7','8']},claimed)
+  const revised=discoveryOrder(faces,{...plan,order:['9','7','8']},claimed)
   assert.deepEqual(revised.slice(0,5),claimed)
   assert.deepEqual(revised.map(p=>p.key),['0','1','2','8','3','9','4','5','6','7'])
 })
@@ -413,7 +413,7 @@ test('original visitor order migrates once and new portraits never displace it',
   assert.equal(readFileSync(join(dir,'fans.txt'),'utf8'),rows)
 })
 
-test('founders keep their portraits and later visitors keep unique rosettes past the old limit',t=>{
+test('founders keep their portraits and later visitors keep unique variants past the old limit',t=>{
   const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
   t.after(()=>rmSync(dir,{recursive:true}))
   const crowd=openCrowd(dir,portraits)
@@ -432,7 +432,7 @@ test('founders keep their portraits and later visitors keep unique rosettes past
   assert.throws(()=>portraitKey(0))
   const seed=crowd.fanSeed(newcomer.id)
   crowd.close()
-  // Extending the catalogue cannot strip an existing visitor's rosette.
+  // Extending the catalogue cannot strip an existing visitor's variant.
   const extra={...portraits[0],key:'later-edition',index:capacity+1000}
   const again=openCrowd(dir,[...portraits,extra])
   assert.equal(again.visit(newcomer.cookie).id,capacity+1)
@@ -702,8 +702,8 @@ test('cache retains visible portraits and only four idle enlargements',async()=>
   assert.equal(cache.pick(11,base,640,21),zoom)
 })
 
-test('wagon rolls by distance and releases staggered smoke only during delivery',()=>{
-  const at=ms=>wagonMotion(ms/6000,6000,12*Math.PI)
+test('marker rolls by distance and releases particles only while moving',()=>{
+  const at=ms=>markerMotion(ms/6000,6000,12*Math.PI)
   assert(at(0).puffs.every(p=>!p?.opacity))
   assert.equal(at(1000).angle,2*Math.PI)
   const early=at(180).puffs, later=at(540).puffs
@@ -713,14 +713,38 @@ test('wagon rolls by distance and releases staggered smoke only during delivery'
   assert(at(6000).puffs.every(p=>!p?.opacity))
 })
 
-test('wagon suspension settles at both stops and follows distance, independent of speed',()=>{
-  const frames=Array.from({length:101},(_,i)=>wagonMotion(i/100,6000,30))
+test('marker suspension settles at both endpoints and follows distance, independent of speed',()=>{
+  const frames=Array.from({length:101},(_,i)=>markerMotion(i/100,6000,30))
   for(const frame of [frames[0],frames.at(-1)])assert(frame.bounce===0&&frame.pitch===0)
   assert(frames.every(({bounce,pitch})=>Math.abs(bounce)<.08&&Math.abs(pitch)<.02))
   assert(frames.some(({bounce})=>bounce<-.05)&&frames.some(({bounce})=>bounce>.05))
-  const slower=wagonMotion(.4,9000,30)
+  const slower=markerMotion(.4,9000,30)
   assert.equal(slower.bounce,frames[40].bounce)
   assert.equal(slower.pitch,frames[40].pitch)
+})
+
+test('the eye and hat only fly away in their own gust and settle independently',()=>{
+  const eye=cutoutMotion(),hat=cutoutMotion()
+  const breeze=windFor('thin',0,0,true)
+  let top,bottom
+  function aim(wind){
+    for(let i=0;i<120;i++){
+      top=eye(wind,600,300,120,1/60)
+      bottom=hat(wind,550,570,80,1/60)
+    }
+  }
+  aim({...breeze,dx:-1})
+  assert.deepEqual(top,{x:600,y:300,turn:0})
+  assert.deepEqual(bottom,{x:550,y:570,turn:0})
+  aim(breeze)
+  assert.ok(top.x>1000&&top.turn>0)
+  assert.deepEqual(bottom,{x:550,y:570,turn:0})
+  const angle=Math.atan2(270,350)
+  aim({...breeze,dx:Math.cos(angle),dy:Math.sin(angle)})
+  assert.ok(Math.abs(top.x-600)<.01&&top.turn<.01)
+  assert.ok(bottom.y>650&&bottom.turn>0)
+  aim(null)
+  assert.ok(Math.hypot(bottom.x-550,bottom.y-570)<.01&&bottom.turn<.01)
 })
 
 test('only visible widgets in the path of a gust flutter',()=>{
@@ -776,8 +800,8 @@ test('sound changes with both blade count and shape, even at the same speed',()=
   }
 })
 
-function wagonAudio(){
-  const player=wagonPlayer(),sources=[]
+function markerAudio(){
+  const player=markerPlayer(),sources=[]
   const ctx={
     state:'running',currentTime:1,
     createBuffer(channels,length,rate){
@@ -795,13 +819,13 @@ function wagonAudio(){
   return {player,ctx,sources}
 }
 
-test('wagon chugs once per new puff and skips muted, paused and missed strokes',()=>{
-  const {player,ctx,sources}=wagonAudio()
+test('marker plays once per new puff and skips muted, paused and missed strokes',()=>{
+  const {player,ctx,sources}=markerAudio()
   function frame(ms,audio=ctx,ticket='one'){
-    const {chug,puffs}=wagonMotion(ms/6000,6000,30)
-    if(chug===null)return
-    assert(puffs[chug%3].opacity>0)
-    player.play(audio,ticket,chug)
+    const {beat,puffs}=markerMotion(ms/6000,6000,30)
+    if(beat===null)return
+    assert(puffs[beat%3].opacity>0)
+    player.play(audio,ticket,beat)
   }
   frame(0)
   assert.equal(sources.length,0)
@@ -832,19 +856,19 @@ test('wagon chugs once per new puff and skips muted, paused and missed strokes',
   assert.equal(sources.length,4)
 })
 
-test('one steam burst per arrival shares the whistle duration and works while muted',()=>{
-  const {player,ctx,sources}=wagonAudio()
+test('one final pulse per arrival shares the tone duration and works while muted',()=>{
+  const {player,ctx,sources}=markerAudio()
   player.play(ctx,'one',15)
   assert.equal(player.arrive(ctx,'one'),true)
-  player.stopChug()
+  player.stopPulse()
   assert.equal(player.arrive(ctx,'one'),false)
   player.play(ctx,'one',16)
   assert.equal(sources.length,2)
   assert(sources[0].stopAt)
   assert.equal(sources[1].stopAt,undefined)
   const samples=sources[1].buffer.getChannelData(0)
-  assert.equal(samples.length,Math.round(whistleMs/1000*fanSampleRate))
-  assert(whistleMs<500)
+  assert.equal(samples.length,Math.round(toneMs/1000*fanSampleRate))
+  assert(toneMs<500)
   const rms=Math.sqrt(samples.reduce((sum,v)=>sum+v*v,0)/samples.length)
   assert(rms>.004&&rms<.008)
   player.stop()
@@ -859,8 +883,8 @@ test('one steam burst per arrival shares the whistle duration and works while mu
   assert.equal(sources[2].buffer,sources[1].buffer)
 })
 
-test('guest sound plays once per visible visit and cancels pending or active audio',async()=>{
-  const player=guestPlayer(),played=[]
+test('presenter sound plays once per visible visit and cancels pending or active audio',async()=>{
+  const player=presenterPlayer(),played=[]
   const ctx={
     state:'running',
     async decodeAudioData(bytes){return new Uint8Array(bytes)},
@@ -1003,14 +1027,14 @@ test('every rotor produces a distinct trajectory and lets the head return',()=>{
   assert.equal(trajectories.size,models.length)
 })
 
-test('adding historical portraits redistributes only the undiscovered tail',t=>{
+test('adding grouped entries redistributes only the undiscovered tail',t=>{
   const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
   t.after(()=>rmSync(dir,{recursive:true}))
-  const original=portraits.map(face=>({...face,historical:false}))
+  const original=portraits.map(face=>({...face,group:false}))
   const first=openCrowd(dir,original)
   const owner=register(first)
   first.close()
-  const extended=original.concat([0,1].map(i=>({...original[i],index:100+i,key:'guest-'+i,historical:true})))
+  const extended=original.concat([0,1].map(i=>({...original[i],index:100+i,key:'presenter-'+i,group:true})))
   const next=openCrowd(dir,extended)
   assert.equal(next.visit(owner.cookie).id,1)
   assert.deepEqual(next.portrait(1),original[0])

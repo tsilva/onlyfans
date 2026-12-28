@@ -38,6 +38,12 @@
   <svg viewBox="0 0 20 22" fill="currentColor" aria-hidden="true"><circle cx="10" cy="5.5" r="5"/><path d="M.5 21c0-6 4-9 9.5-9s9.5 3 9.5 9Z"/></svg>
   <span class="fan-count"></span>
 </span></button>
+<button id="mail" aria-label="Messages" title="Messages" aria-haspopup="dialog" disabled><span>
+  <svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linejoin="round" aria-hidden="true">
+    <rect x="2" y="2" width="28" height="20" rx="2"/><path d="m3 4 13 10L29 4M3 21l9-10m17 10-9-10"/>
+  </svg>
+  <small hidden></small>
+</span></button>
 </div>
 <nav class="controls" aria-label="Fan controls">
 <button type="button" class="sound" aria-label="Fan sound" aria-pressed="true" title="Mute sound"><span>
@@ -50,7 +56,7 @@
 </nav>
 <aside id="application" hidden>
   <div class="ticket"><span role="status"></span> <button hidden>Retry</button>
-    <progress max="10000" value="0" aria-label="Time spent blowing"></progress>
+    <progress value="0" aria-label="Time spent blowing"></progress>
   </div>
   <div id="verify"></div>
 </aside>
@@ -69,10 +75,10 @@
     <div class="feedback"><span id="save-state" role="status"></span><span id="length"></span></div>
   </div>
 </div>
-<aside id="guest" hidden>
-  <div id="guest-tip" role="tooltip" aria-live="polite"></div>
-  <button type="button" aria-describedby="guest-tip"><img alt=""></button>
-  <button id="guest-file" aria-haspopup="dialog" hidden>View profile</button>
+<aside id="presenter" hidden>
+  <div id="presenter-tip" role="tooltip" aria-live="polite"></div>
+  <button type="button" aria-describedby="presenter-tip"><img alt=""></button>
+  <button id="presenter-file" aria-haspopup="dialog" hidden>View profile</button>
 </aside>
 <div class="paper"></div>
 <div class="machine" hidden>
@@ -100,37 +106,43 @@
   <div class="letterhead"></div>
   <div class="body"></div>
   <footer>
-    <div class="delivery">
-      <ol aria-label="Delivery progress">
-        <li>Ordered</li><li>Packed</li><li>Shipped</li><li>Out for<br>delivery</li><li>Delivered</li>
-      </ol>
-      <span class="truck" aria-hidden="true">
-        <span class="wheel rear"></span><span class="wheel front"></span>
-        <img src="/art/soot.webp" loading="lazy" crossorigin alt="">
-        <img src="/art/soot.webp" loading="lazy" crossorigin alt="">
-        <img src="/art/soot.webp" loading="lazy" crossorigin alt="">
-      </span>
+    <div class="timeline">
+      <ol></ol>
+      <span class="marker" aria-hidden="true"></span>
     </div>
   </footer>
 </aside>
 </main>
+<dialog id="inbox" aria-labelledby="mail-title">
+  <button class="close" aria-label="Close messages" autofocus>×</button>
+  <div class="office"></div>
+  <div class="mail-sender" hidden></div>
+  <h2 id="mail-title" tabindex="-1">Inbox</h2>
+  <div class="mail-body" aria-live="polite"></div>
+  <div class="mail-error" role="alert"></div>
+  <footer>
+    <button class="back">← Inbox</button>
+    <span class="stamp"></span>
+    <button class="dismiss">Close</button>
+  </footer>
+</dialog>
 <dialog id="roster" aria-labelledby="rosterTitle">
   <button class="close" aria-label="Close roster">×</button>
-  <div class="office">Ministry of Facial Allocations</div>
+  <div class="office"></div>
   <h2 id="rosterTitle">Fan Registry</h2>
   <div class="recruit">
     <span hidden></span>
     <button class="share">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M8 11 17 6M8 13l9 5"/><g fill="currentColor"><circle cx="6" cy="12" r="2.7"/><circle cx="18" cy="5" r="2.7"/><circle cx="18" cy="19" r="2.7"/></g></svg>
-      <span aria-live="polite">Share with potential leads</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M4 20 19 5M5 5h14v14"/></svg>
+      <span aria-live="polite"></span>
     </button>
   </div>
   <div class="sheets" tabindex="0" aria-label="Faces in discovery order"></div>
-  <footer><span class="stamp">Public record</span><button class="dismiss">Back to blowing</button></footer>
+  <footer><span class="stamp"></span><button class="dismiss"></button></footer>
 </dialog>
 <dialog id="profile" aria-labelledby="file-name" aria-describedby="file-identity file-bio">
   <button class="close" aria-label="Close profile" autofocus>×</button>
-  <div class="office">Ministry of Facial Allocations</div>
+  <div class="office"></div>
   <div class="file-body">
     <figure class="mug"><img alt=""><figcaption></figcaption></figure>
     <div class="file-copy" aria-live="polite" tabindex="0">
@@ -153,11 +165,11 @@
   </svg>
 </template>
 <dialog id="assignment" aria-labelledby="assignedTitle">
-  <div class="office">Ministry of Facial Allocations</div>
-  <h2 id="assignedTitle">Notice of assignment</h2>
+  <div class="office"></div>
+  <h2 id="assignedTitle"></h2>
   <div class="mug"><img alt="Your assigned face"><strong></strong></div>
   <div class="body"></div>
-  <footer><span class="stamp">Assigned</span><button class="dismiss" autofocus>Find my face</button></footer>
+  <footer><span class="stamp"></span><button class="dismiss" autofocus></button></footer>
 </dialog>
 <dialog id="help" aria-labelledby="formTitle">
 <button class="close" aria-label="Close">×</button>

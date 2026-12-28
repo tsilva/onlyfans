@@ -7,33 +7,49 @@ const lines=a=>Array.isArray(a)&&a.length>0&&a.every(text)
 const validPath=s=>text(s)&&/^art(?:\/[a-zA-Z0-9_-]+)+\.webp$/.test(s)
 const image=a=>validPath(a.src)&&validPath(a.detail)&&positive(a.width)&&text(a.sizes)
 
-// Existing guest appearances were identified by their breakdown number.
-export const eventKey=e=>e.id??'breakdown:'+e.after
+function validOverlay(o){
+  if(o===undefined)return true
+  return Array.isArray(o.offset)&&o.offset.length===2&&o.offset.every(Number.isFinite)&&
+    Number.isFinite(o.scale)&&o.scale>0&&lines(o.colors)&&o.colors.every(c=>/^#[a-f0-9]{6}$/i.test(c))&&
+    Array.isArray(o.shapes)&&o.shapes.every(a=>Array.isArray(a)&&a.length>=6&&a.length%2===0&&a.every(Number.isFinite))&&
+    positive(o.points)&&positive(o.range)&&o.points+o.range<=128&&Number.isFinite(o.inner)
+}
 
-function validRepeat({repeat,after}){
-  if(repeat===undefined)return true
-  const {complaints,milestones,switchAt,poses=[]}=repeat??{}
-  return lines(complaints)&&new Set(complaints).size===complaints.length&&
-    Array.isArray(poses)&&poses.every((p,i)=>positive(p?.after)&&p.after>(i?poses[i-1].after:after)&&
-      validPath(p.src)&&validPath(p.detail)&&text(p.alt)&&
-      ['firm','sigh','tired','still'].includes(p.motion))&&
-    (switchAt===undefined||positive(switchAt)&&switchAt>=after)&&
-    milestones&&typeof milestones==='object'&&!Array.isArray(milestones)&&
-    Object.entries(milestones).every(([key,value])=>
-      positive(+key)&&String(+key)===key&&+key>after&&
-      (text(value)||lines(value)&&value.length===2))
+function validLayout(value){
+  if(value===undefined)return true
+  const tuple=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite)
+  const {width,height,mask,parts,diameter,crop,origin}=value??{}
+  return tuple([width,height,diameter],3)&&Math.min(width,height,diameter)>0&&
+    tuple(crop,2)&&tuple(origin,2)&&Array.isArray(mask)&&mask.length>=3&&mask.every(v=>tuple(v,2))&&
+    Array.isArray(parts)&&parts.length>0&&parts.every(v=>tuple(v,3)&&v[2]>0)
+}
+
+function validEvent(e){
+  const {id,once,pool,slot,tracks}=e
+  if(!text(id)||!text(e.label)||typeof once!=='boolean'||(slot!==undefined&&!text(slot))||
+    (pool!==undefined&&(!lines(pool)||new Set(pool).size!==pool.length)))return false
+  return Array.isArray(tracks)&&tracks.length>0&&tracks.every((t,i)=>
+    positive(t.from)&&(!i||t.from>tracks[i-1].from)&&positive(t.duration)&&
+    (t.left===undefined||typeof t.left==='boolean')&&
+    Array.isArray(t.frames)&&t.frames.length>0&&t.frames.every((f,j)=>
+      Number.isSafeInteger(f.at)&&(j?f.at>t.frames[j-1].at:f.at===0)&&f.at<t.duration&&
+      (f.caption===undefined?!!pool:text(f.caption))&&text(f.alt)&&image(f.image)&&
+      (f.flip===undefined||typeof f.flip==='boolean')&&
+      (f.motion===undefined||[0,1,2,3,4].includes(f.motion))))
 }
 
 export function validate(data){
-  const {portraits,models,notes,phrases,rules,help,events,archive=[]}=data
-  if(data.version!==1||!lines(phrases)||!portraits.length||!models.length||
-    ![rules.wear,rules.wait,rules.interval].every(positive)||!Number.isSafeInteger(rules.delay)||
+  const {portraits,models,notes,phrases,rules,help,events,panel,ui,archive=[]}=data
+  if(data.version!==1||!validOverlay(data.overlay)||!lines(phrases)||!portraits.length||!models.length||
+    !validLayout(panel?.layout)||!lines(panel?.steps)||panel.steps.length<2||!text(panel.label)||!validPath(panel.sprite)||
+    ![ui?.office,ui?.share,ui?.stamp,ui?.dismiss].every(text)||
+    !['input','active'].includes(rules.clock)||typeof rules.opening!=='boolean'||typeof rules.rotate!=='boolean'||
+    (rules.effect!==undefined&&typeof rules.effect!=='boolean')||
+    ![rules.goal,rules.rate,rules.period,rules.wait,rules.interval].every(positive)||!Number.isSafeInteger(rules.delay)||
     rules.delay<0||rules.delay>=rules.wait||
     !lines(help.lines)||![help.office,help.title,help.reference,help.label,help.figure,help.stamp,help.dismiss].every(text)||
     !Array.isArray(notes)||!notes.length||!notes.every(n=>lines(n.lines)&&[n.heading,n.due,n.stamp].every(text))||
-    new Set(events.map(eventKey)).size!==events.length||
-    events.filter(e=>e.repeat).length>1||!events.every(validRepeat)||
-    !events.every(e=>(e.id===undefined||text(e.id))&&positive(e.after)&&positive(e.duration)&&text(e.caption)&&text(e.alt)&&image(e.image))||
+    new Set(events.map(e=>e.id)).size!==events.length||!events.every(validEvent)||
     !portraits.every(p=>text(p.key)&&Number.isSafeInteger(p.index)&&p.index>=0&&validPath(p.src)&&validPath(p.detail))||
     !archive.every(path=>/^(art|artwork)(\/[a-zA-Z0-9_-]+)+\.webp$/.test(path))||
     new Set(portraits.map(p=>p.index)).size!==portraits.length||
@@ -43,16 +59,16 @@ export function validate(data){
       [m.axis,m.span].every(n=>Number.isFinite(n)&&n>0)&&[m.top,m.grille,m.finish].every(text)&&
       m.profile.length===6&&m.profile[1].length===6&&m.profile.slice(1).flat().every(Number.isFinite)))
     throw Error('Invalid catalogue')
-  const guests=events.flatMap(e=>[e.image,...(e.repeat?.poses??[])])
-  return new Set([...portraits,...models,...models.map(m=>m.rotor),...guests]
-    .flatMap(a=>[a.src,a.detail]).concat(archive))
+  const images=events.flatMap(e=>e.tracks.flatMap(t=>t.frames.map(f=>f.image)))
+  return new Set([...portraits,...models,...models.map(m=>m.rotor),...images]
+    .flatMap(a=>[a.src,a.detail]).concat(panel.sprite,archive))
 }
 
 export function portraitFor(portraits,id){
   if(!positive(id))throw RangeError('Invalid fan number')
   const face=portraits[(id-1)%portraits.length]
   if(id<=portraits.length)return face
-  return {...face,key:'rosette:'+id+':'+face.index,decoration:true}
+  return {...face,key:'copy:'+id+':'+face.index,decoration:true}
 }
 
 // Local and remote readers have the same allowlist. No request path is a file path.

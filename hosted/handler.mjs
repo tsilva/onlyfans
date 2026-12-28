@@ -2,7 +2,7 @@ import {randomBytes,randomUUID} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
 import {sessions,requireState} from './session.mjs'
 import {prepare,readContent} from './store.mjs'
-import {characterProfile,checkNotices} from '../roster.mjs'
+import {characterProfile,checkNotices,decorationContent,helpContent,inboxRoute,inboxContent} from '../roster.mjs'
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 async function body(req,limit){
@@ -20,7 +20,7 @@ async function body(req,limit){
 }
 
 // Keep a two-second margin under the six-second tab lease. Never slow
-// motor or repair updates. Each connection owns its own idle counter.
+// motor or transition updates. Each connection owns its own idle counter.
 export function pulseDelay(){
   let quiet=0
   return ({visible,fast},changed)=>{
@@ -156,7 +156,7 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
           return json(await update(sid,channel,'verified',{challenge,device:input.device}))
         }
         const text=action==='message'||action==='nearby'
-        requireState(text||['start','stop','pause','resume','acknowledge'].includes(action)||
+        requireState(text||['start','stop','pause','resume','acknowledge'].includes(action)||/^read\/[1-9]\d{0,15}$/.test(action)||
           action.startsWith('shown/')&&uuid.test(action.slice(6)))
         await update(sid,channel,action,text?await body(req,action==='message'?320:3000):undefined)
         return finish(204)
@@ -164,7 +164,7 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
       requireState(get,405)
       const portrait=/^portrait\/([1-9]\d{0,9})(\/detail|\/profile)?$/.exec(action)
       const media=action.startsWith('media/')&&uuid.test(action.slice(6))
-      requireState(media||portrait||action==='roster'||action==='help')
+      requireState(media||portrait||action==='roster'||action==='help'||inboxRoute.test(action))
       if(portrait)requireState(Number(portrait[1])<=2147483647)
       const content=await readContent(pool,owner,sid,clock(),{
         media:media?action.slice(6):null,portrait:portrait?.[1],roster:action==='roster'
@@ -172,7 +172,12 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
       requireState(content)
       requireState(content.allowed,429)
       let key=content.media
-      if(action==='help')return json(data.help)
+      if(action==='help')return json(helpContent(data))
+      if(inboxRoute.test(action)){
+        const value=inboxContent(data,content.messageOffset??0,action)
+        requireState(value)
+        return json(value)
+      }
       if(action==='roster')return json({size:store.order.length,ids:content.ids})
       if(portrait){
         const row=content.face
@@ -184,7 +189,7 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
           return json(profile)
         }
         if(face.flip)res.setHeader('X-Flip','1')
-        if(row.slot===null)res.setHeader('X-Decoration','1')
+        if(row.slot===null)res.setHeader('X-Decoration',decorationContent(data,portrait[1]))
         key=portrait[2]?face.detail:face.src
       }
       requireState(key)

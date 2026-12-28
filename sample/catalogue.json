@@ -1,7 +1,11 @@
 {
   "version": 1,
-  "assignment": {"lines": ["Welcome to the workshop, #{id}."]},
-  "registryNotice": "The workshop has empty seats.",
+  "assignment": {"title": "Sample card", "stamp": "Approved", "dismiss": "View", "lines": ["Welcome to the workshop, #{id}."]},
+  "inbox": [
+    {"subject": "Missing teaspoon", "sender": "Workshop Kitchen", "lines": ["A teaspoon has gone missing from the workshop.", "Please check your saucer."]},
+    {"subject": "Teaspoon recovered", "lines": ["It was in the tea.", "Thank you for your discretion."]}
+  ],
+  "registryNotice": "The workshop still has a few seats left.\nPlease bring a friend along to join the afternoon shift.",
   "phrases": [
     "Hold to test the breeze.",
     "Sample breeze",
@@ -27,7 +31,7 @@
         "identity": "First man to circumnavigate a saucer",
         "bio": "Set out with a crew of six and a small spoon. Returned alone. The others had stepped across to the biscuit."
       },
-      "historical": true,
+      "group": true,
       "index": 1,
       "src": "art/dot-1.webp",
       "detail": "art/dot-1-large.webp"
@@ -50,7 +54,7 @@
         "identity": "Founder of the Royal Society for Standing Still",
         "bio": "Unveiled his own statue in the town square. When it went home for lunch, the crowd realised which was which."
       },
-      "historical": true,
+      "group": true,
       "index": 3,
       "src": "art/dot-3.webp",
       "detail": "art/dot-3-large.webp"
@@ -188,35 +192,42 @@
     }
   ],
   "rules": {
-    "wear": 13500,
+    "goal": 9000,
+    "clock": "active",
+    "opening": true,
+    "rotate": false,
+    "rate": 1,
+    "period": 13500,
     "wait": 6000,
     "interval": 4000,
     "delay": 250
   },
+  "ui": {"office": "Colour Lab", "share": "Copy link", "stamp": "Sample grid", "dismiss": "Close grid"},
+  "panel": {"label": "Calibration", "sprite": "art/dot-2.webp", "steps": ["Start", "Test", "Finish"]},
   "notes": [
     {
-      "heading": "Workshop",
+      "heading": "Colour Lab",
       "lines": [
         "Hello #{id}",
-        "Time to cool down."
+        "Checking saturation."
       ],
       "stamp": "DEMO",
       "due": "Ready in"
     },
     {
-      "heading": "Workshop",
+      "heading": "Colour Lab",
       "lines": [
         "Hello #{id}",
-        "Changing machines."
+        "Adjusting hue."
       ],
       "stamp": "DEMO",
       "due": "Ready in"
     },
     {
-      "heading": "Workshop",
+      "heading": "Colour Lab",
       "lines": [
         "Hello #{id}",
-        "Spare on the way."
+        "Measuring contrast."
       ],
       "stamp": "DEMO",
       "due": "Ready in"
@@ -224,37 +235,35 @@
   ],
   "events": [
     {
-      "id": "workshop",
+      "id": "sample-a",
+      "label": "TEST",
+      "once": true,
       "profile": {
-        "name": "Nell Socket",
-        "identity": "Workshop forewoman",
-        "bio": "Has a spare part for everything. Somewhere in the workshop a second Nell is very nearly complete."
+        "name": "Orchid",
+        "identity": "Colour swatch",
+        "bio": "A bright dot on a test card."
       },
-      "after": 1,
-      "duration": 3200,
-      "caption": "First trip to the workshop?",
-      "repeat": {
-        "switchAt": 5,
-        "poses": [
-          {"after": 4, "src": "art/dot-1.webp", "detail": "art/dot-1-large.webp", "alt": "A weary workshop visitor", "motion": "sigh"},
-          {"after": 8, "src": "art/dot-2.webp", "detail": "art/dot-2-large.webp", "alt": "A resting workshop visitor", "motion": "still"}
-        ],
-        "milestones": {
-          "3": "That was the spare!",
-          "5": "Trying the other side.",
-          "10": ["Ten repairs!", "Time for a break."]
-        },
-        "complaints": ["Another one?", "There goes my lunch.", "Back to the workshop."]
-      },
-      "alt": "Sample face",
-      "image": {
-        "key": "dot-0",
-        "index": 0,
-        "src": "art/dot-0.webp",
-        "detail": "art/dot-0-large.webp",
-        "width": 256,
-        "sizes": "23vw"
-      }
+      "tracks": [
+        {
+          "duration": 1700,
+          "frames": [
+            {
+              "at": 0,
+              "alt": "Sample circle",
+              "image": {
+                "key": "dot-0",
+                "index": 0,
+                "src": "art/dot-0.webp",
+                "detail": "art/dot-0-large.webp",
+                "width": 256,
+                "sizes": "23vw"
+              },
+              "caption": "Colour calibration complete."
+            }
+          ],
+          "from": 1
+        }
+      ]
     }
   ],
   "help": {

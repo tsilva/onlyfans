@@ -131,7 +131,7 @@ export function fanLoop({profile,blades}){
 }
 
 // Prepare the next playable rotor before a gesture unlocks the audio context.
-// The repair and ready events carry separate copies of the same model.
+// Restoring a session can return a fresh copy of the same model.
 export function fanPlayer(BufferType=globalThis.AudioBuffer){
   let current,buffer,voice,rate
   function prepare(model){
@@ -169,8 +169,8 @@ export function fanPlayer(BufferType=globalThis.AudioBuffer){
   return {prepare,play,stop}
 }
 
-// A piston knock under a short burst of steam. Keep the exhaust below the fan motor.
-function steamChug(ctx){
+// Mix a short impulse and filtered noise below the motor level.
+function pulseNoise(ctx){
   const buffer=ctx.createBuffer(1,Math.round(.27*fanSampleRate),fanSampleRate)
   const samples=buffer.getChannelData(0)
   for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1
@@ -185,10 +185,10 @@ function steamChug(ctx){
   return buffer
 }
 
-export const whistleMs=420
-// Steam pressure builds quickly, then the pipes dip in pitch as the valve closes.
-function steamWhistle(ctx){
-  const duration=whistleMs/1000
+export const toneMs=420
+// Apply a short pitch envelope.
+function endTone(ctx){
+  const duration=toneMs/1000
   const buffer=ctx.createBuffer(1,Math.round(duration*fanSampleRate),fanSampleRate)
   const samples=buffer.getChannelData(0)
   for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1
@@ -204,8 +204,8 @@ function steamWhistle(ctx){
   return buffer
 }
 
-export function wagonPlayer(){
-  let chug,whistle,voice,lastTicket,lastPuff,delivered
+export function markerPlayer(){
+  let beat,tone,voice,lastTicket,lastPuff,delivered
   function stop(){
     if(!voice)return
     const {ctx,gain,source}=voice
@@ -233,28 +233,28 @@ export function wagonPlayer(){
     lastPuff=puff
     if(ctx?.state!=='running')return
     stop()
-    chug??=steamChug(ctx)
-    start(ctx,chug,puff%2?.94:1.04,puff%2?.8:1)
+    beat??=pulseNoise(ctx)
+    start(ctx,beat,puff%2?.94:1.04,puff%2?.8:1)
   }
   function arrive(ctx,ticket){
     if(ticket===delivered)return false
     delivered=ticket
     stop()
     if(ctx?.state==='running'){
-      whistle??=steamWhistle(ctx)
-      start(ctx,whistle)
+      tone??=endTone(ctx)
+      start(ctx,tone)
     }
-    // Signal the visual cue once per delivery, even with sound off.
+    // Signal the visual cue once per timeline, even with sound off.
     return true
   }
-  function stopChug(){
-    if(voice&&voice.source.buffer===chug)stop()
+  function stopPulse(){
+    if(voice&&voice.source.buffer===beat)stop()
   }
-  return {play,arrive,stopChug,stop}
+  return {play,arrive,stopPulse,stop}
 }
 
 // The same visit can be delivered again when a tab resumes mid-dialogue.
-export function guestPlayer(){
+export function presenterPlayer(){
   let last,pending,source
   function stop(){
     pending=undefined

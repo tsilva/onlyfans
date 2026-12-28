@@ -1,9 +1,9 @@
-import {applicationState,progress,present,roster,guestFile} from './allocation.mjs'
+import {applicationState,progress,present,roster,presenterFile,mailbox} from './allocation.mjs'
 import {world,edgeDrive} from './world.mjs'
 import {appliance,overFan,noise,clamp,magnify} from './layout.mjs'
-import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,wagonMotion} from './motion.mjs'
+import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion} from './motion.mjs'
 import {pixelRatio,portraitCache,retainPortraits,portraitRequests} from './resolution.mjs'
-import {facePop,fanPlayer,guestPlayer,wagonPlayer,whistleMs,runningDegreesPerSecond,airflowFor} from './fans.mjs'
+import {facePop,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {messageLimit,messageText,bubblePosition,chatter,autosave} from './speech.mjs'
 
 const $=s=>document.querySelector(s)
@@ -117,7 +117,7 @@ function flutter(wind,now){
   title.classList.toggle('flutter',fluttering)
 }
 
-const guestSound=guestPlayer(),fanSound=fanPlayer(),wagonSound=wagonPlayer()
+const presenterSound=presenterPlayer(),fanSound=fanPlayer(),markerSound=markerPlayer()
 let ctx,sound=true
 function enableAudio(){
   if(!sound||!window.AudioContext)return
@@ -127,9 +127,9 @@ function enableAudio(){
 // Some touch browsers grant audio playback only when the first tap ends.
 document.addEventListener('touchend',enableAudio,{passive:true})
 function soundLevel(){
-  if(!sound)guestSound.stop()
-  if(!sound||!visible())wagonSound.stop()
-  if(ctx&&sound&&held&&!fan.broken&&visible())fanSound.play(ctx)
+  if(!sound)presenterSound.stop()
+  if(!sound||!visible())markerSound.stop()
+  if(ctx&&sound&&held&&!fan.busy&&visible())fanSound.play(ctx)
   else fanSound.stop()
 }
 $('.sound').onclick=()=>{
@@ -184,13 +184,13 @@ async function loadPicture(name,retry=true){
   artwork[name]=img
 }
 
-const fan={el:$('.machine'),rotor:$('.rotor img'),angle:0,broken:0}
+const fan={el:$('.machine'),rotor:$('.rotor img'),angle:0,busy:0}
 const fanTip=$('#fan-tip'),prop=$('.prop')
 let tipDismissed=false
 function updateFanTip(){
   const inspecting=(tracking&&overFan(fan,aim))||document.activeElement===prop
   if(!inspecting)tipDismissed=false
-  const hidden=!inspecting||tipDismissed||held||fan.broken>0||!editor.hidden||!visible()
+  const hidden=!inspecting||tipDismissed||held||fan.busy>0||!editor.hidden||!visible()
   if(fanTip.hidden!==hidden)fanTip.hidden=hidden
 }
 function loadFanArt(image,art,fallback){
@@ -211,7 +211,7 @@ function fitModel(model){
   clearTimeout(fan.retry)
   fan.model=model
   fan.flow=airflowFor(model)
-  if(!fan.broken)fanSound.prepare(model)
+  if(!fan.busy)fanSound.prepare(model)
   soundLevel()
   fanTip.querySelector('strong').textContent=model.displayName
   fanTip.querySelector('span').textContent=model.rpm+' RPM · '+model.blades+(model.blades===1?' blade':' blades')+' · '+model.finish+' finish'
@@ -254,7 +254,7 @@ async function loadPortrait(id,signal){
   if(!response.ok)throw Error()
   return {
     flip:response.headers.has('X-Flip'),
-    decoration:response.headers.has('X-Decoration'),
+    decoration:JSON.parse(response.headers.get('X-Decoration')),
     image:await createImageBitmap(await response.blob())
   }
 }
@@ -297,6 +297,11 @@ function refreshHeads(reset=false){
   listenNearby()
   retainPortraits(portraits,next)
 }
+function pointAt(id){
+  focusId=id
+  loadPicture('hand')
+  pointingUntil=performance.now()+5100
+}
 function returnTo(id){
   homePan=null
   if(!map)return
@@ -308,10 +313,7 @@ function returnTo(id){
   skyX=skyY=0
   sky.style.translate=''
   refreshHeads(true)
-  if(id&&id===focusId){
-    loadPicture('hand')
-    pointingUntil=performance.now()+5100
-  }
+  if(id&&id===focusId)pointAt(id)
 }
 function travel(dx,dy){
   if(!map||(!dx&&!dy))return
@@ -565,15 +567,14 @@ $('.help').onclick=async()=>{
 $('#help .dismiss').onclick=$('#help .close').onclick=()=>dialog.close()
 for(const button of document.querySelectorAll('.share')){
   const label=button.querySelector('span')
-  const original=label.textContent
   let timer
   button.onclick=async()=>{
     const link=location.origin+'/'+(preview?'?preview='+preview:'')+(myId?'#fan-'+myId:'')
     try{
       await navigator.clipboard.writeText(link)
-      label.textContent='Fan link copied! Share it with others.'
+      label.textContent='Link copied!'
       clearTimeout(timer)
-      timer=setTimeout(()=>label.textContent=original,3600)
+      timer=setTimeout(()=>label.textContent=label.dataset.copy,3600)
     }catch{
       if(navigator.share){
         try{await navigator.share({title:document.title,url:link});return}
@@ -591,25 +592,23 @@ function cutout(img,x,y,w,a=0,pen=ink){
   pen.drawImage(img,-w/2,-h/2,w,h)
   pen.restore()
 }
-// Pin a numbered, pleated paper rosette to later editions of the cast.
-// The seal is part of the portrait, including in the magnified view.
-const ribbons=['#ac2e1a','#1a5862','#925116','#6c3251','#284577','#456135']
-function rosette(pen,id,x,y,d){
+function drawOverlay(pen,id,x,y,d,{offset,scale,color,shapes,points,inner}){
+  if(!offset)return
   pen.save()
-  pen.translate(x+d*.29,y+d*.27)
-  pen.scale(d*.124,d*.124)
-  pen.fillStyle=ribbons[id%ribbons.length]
+  pen.translate(x+d*offset[0],y+d*offset[1])
+  pen.scale(d*scale,d*scale)
+  pen.fillStyle=color
   pen.strokeStyle='#352216';pen.lineWidth=.065
   pen.beginPath()
-  pen.moveTo(-.52,.25);pen.lineTo(-.8,1.58);pen.lineTo(-.35,1.31)
-  pen.lineTo(-.06,1.61);pen.lineTo(.12,.34);pen.closePath()
-  pen.moveTo(.45,.2);pen.lineTo(1,1.39);pen.lineTo(.56,1.21)
-  pen.lineTo(.36,1.57);pen.lineTo(-.18,.25);pen.closePath()
+  for(const path of shapes){
+    pen.moveTo(path[0],path[1])
+    for(let i=2;i<path.length;i+=2)pen.lineTo(path[i],path[i+1])
+    pen.closePath()
+  }
   pen.fill();pen.stroke()
   pen.beginPath()
-  const folds=12+id%6
-  for(let i=0;i<folds*2;i++){
-    const angle=Math.PI*i/folds,r=i%2?.84:1
+  for(let i=0;i<points*2;i++){
+    const angle=Math.PI*i/points,r=i%2?inner:1
     pen.lineTo(r*Math.cos(angle),r*Math.sin(angle))
   }
   pen.closePath();pen.fill();pen.stroke()
@@ -662,7 +661,7 @@ function drawHead(h,now,pen=ink){
   paintPortrait(pen,sprite,d,face.flip)
   pen.restore()
   if(face.decoration&&scale>0){
-    rosette(pen,h.id,x,y,d*scale)
+    drawOverlay(pen,h.id,x,y,d*scale,face.decoration)
   }
 }
 function paintPortrait(pen,sprite,d,flip){
@@ -692,7 +691,7 @@ function showPortrait(a,now){
   drawHead(a,now,detail)
 }
 
-// Short engraved curls, broad paper streamers and contraband millinery.
+// Short engraved curls and broad paper streamers.
 function draught(wind,t){
   const s=Math.min(W,H)
   const length=Math.hypot(W,H)
@@ -733,11 +732,15 @@ function draught(wind,t){
     ink.fillStyle=['#a82d12','#ffe7a7','#382820'][i%3]
     ink.fillRect(-w/2,-w*.22,w,w*.44);ink.restore()
   }
-  const pos=(time*.64)%1
-  const x=length*pos
-  const y=windOffset(wind,x)+Math.sin(pos*12)*windRadius(wind,x)*.55
-  cutout(Math.floor(time*.64)%2?artwork.eye:artwork.hat,x,y,s*.115,pos*7)
   ink.restore()
+}
+const eyeMotion=cutoutMotion(),hatMotion=cutoutMotion()
+function scenery(wind,dt,now){
+  const space=W>H?Math.min(W*.185,H*.265):W*.31
+  const eye=eyeMotion(wind,W*.826,H*(total===1?.44:.235),space*.78,dt)
+  const hat=hatMotion(wind,W*.79,H*.756,space*.48,dt)
+  cutout(artwork.eye,eye.x,eye.y,space*.78,eye.turn+(quietMotion.matches?0:Math.sin(now*.0018)*.16))
+  cutout(artwork.hat,hat.x,hat.y,space*.48,hat.turn-.4)
 }
 function smoke(m,t){
   const time=quietMotion.matches?1:Math.floor(t*12)/12
@@ -749,16 +752,22 @@ function smoke(m,t){
     ink.restore()
   }
 }
-const letter=$('.letter'),guest=$('#guest'),dialog=$('#help'),editor=$('#editor')
+const letter=$('.letter'),presenter=$('#presenter'),dialog=$('#help'),editor=$('#editor')
 const register=$('#roster'),assignment=$('#assignment')
 const profile=$('#profile')
-const visible=()=>!document.hidden&&!dialog.open&&!register.open&&!assignment.open&&!profile.open
+const inbox=$('#inbox'),mail=mailbox(visibility,command)
+const visible=()=>!document.hidden&&!dialog.open&&!register.open&&!assignment.open&&!profile.open&&!inbox.open
 let registry
 function refreshRoster(){
   roster(base,myId,registry,id=>{
-    focusId=id
-    if(id===myId)editMessage()
-    else returnTo(id)
+    if(id===myId){
+      // Opening the editor goes home and clears any previous pointer.
+      editMessage()
+      pointAt(id)
+    }else{
+      focusId=id
+      returnTo(id)
+    }
   })
 }
 $('#count').onclick=()=>{
@@ -781,7 +790,7 @@ function updateOwner(state){
     if(sound&&ctx)facePop(ctx)
   })
 }
-let channel,queue=Promise.resolve(),repairTimer,guestTimer,asideTimer,retrySync,view=0
+let channel,queue=Promise.resolve(),presenterTimer,retrySync,view=0
 // Serialize visibility, display receipts and motor transitions for this tab.
 function command(action){
   const current=channel
@@ -792,20 +801,22 @@ function command(action){
       method:'POST',headers:{'X-Play':current},keepalive:true,signal:AbortSignal.timeout(5000)
     })
     if(!response.ok)throw Error()
+    return true
   }).catch(()=>{
     if(channel===current){
       stop()
       notice('Lost contact with the machine. Reconnecting…')
-      // A missed display receipt must not stall a banner or repair forever.
+      // A missed display receipt must not stall a banner or transition forever.
       clearTimeout(retrySync)
       retrySync=setTimeout(()=>{
         if(channel===current)visibility()
       },1500)
     }
   })
+  return queue
 }
 function shown(ticket){
-  // Allow a visible frame to paint before acknowledging the delivery.
+  // Allow a visible frame to paint before acknowledging the timeline.
   const current=channel,frame=view
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
     if(visible()&&current===channel&&frame===view)command('shown/'+ticket)
@@ -816,113 +827,131 @@ function showPhrase({phrase,bannerId}){
   banner.textContent=phrase
   shown(bannerId)
 }
-function pauseRepair(){
-  // Keep the wagon in place until the server sends the remaining time on resume.
-  fan.deliveryPaused=true
-  // Clearing the notice must not cut off the arrival whistle.
-  wagonSound.stopChug()
-  guestSound.stop()
-  clearTimeout(repairTimer)
-  clearTimeout(guestTimer)
-  clearTimeout(asideTimer)
-  $('#guest img').onload=$('#guest img').onerror=null
-  guest.hidden=true
+function pauseTransition(){
+  // Keep the marker in place until the server sends the remaining time on resume.
+  fan.timelinePaused=true
+  // Clearing the notice must not cut off the arrival tone.
+  markerSound.stopPulse()
+  presenterSound.stop()
+  clearTimeout(presenterTimer)
+  $('#presenter img').onload=$('#presenter img').onerror=null
+  presenter.hidden=true
 }
-function clearRepair(){
-  pauseRepair()
+function clearTransition(){
+  pauseTransition()
   // The new fan can start immediately while the last puff fades on the notice.
-  if(!arrivalSteam)letter.hidden=true
-  fan.broken=0
+  if(!arrivalEffect)letter.hidden=true
+  fan.busy=0
   fan.ticket=undefined
   fan.el.style.filter=''
 }
-const speaker=$('#guest button'),caption=$('#guest-tip')
+const speaker=$('#presenter button'),caption=$('#presenter-tip')
 // The first reading is automatic. Keep the line available for the rest of the visit.
-guest.onpointerenter=e=>{if(e.pointerType!=='touch')caption.hidden=false}
-guest.onpointerleave=e=>{
+presenter.onpointerenter=e=>{if(e.pointerType!=='touch')caption.hidden=false}
+presenter.onpointerleave=e=>{
   if(e.pointerType!=='touch'&&!speaker.matches(':focus-visible'))caption.hidden=true
 }
 speaker.onfocus=()=>{if(speaker.matches(':focus-visible'))caption.hidden=false}
-speaker.onblur=()=>{if(!guest.matches(':hover'))caption.hidden=true}
+speaker.onblur=()=>{if(!presenter.matches(':hover'))caption.hidden=true}
 speaker.onclick=e=>caption.hidden=e.pointerType==='mouse'?false:!caption.hidden
 window.addEventListener('keydown',e=>{
-  if(e.key==='Escape'&&!guest.hidden)caption.hidden=true
+  if(e.key==='Escape'&&!presenter.hidden)caption.hidden=true
   if(e.key==='Escape'&&!fanTip.hidden)tipDismissed=true
 })
-function showGuest(event,ticket){
-  const image=$('#guest img')
-  const fileButton=$('#guest-file')
+function showPresenter(event,ticket){
+  const image=$('#presenter img')
+  const fileButton=$('#presenter-file')
   fileButton.hidden=!event.profile
   fileButton.onclick=()=>{
-    guestFile(event.profile,$('#guest img').currentSrc)
+    presenterFile({...event.profile,label:event.label},$('#presenter img').currentSrc)
     profile.addEventListener('close',visibility,{once:true})
     visibility()
   }
-  // Fit both lines of a visit into the shorter trip.
-  const duration=Math.min(event.aside?event.duration*1.6:event.duration,fan.deliveryMs)
-  guest.classList.toggle('left',event.left)
-  guest.classList.toggle('glance',Boolean(event.aside))
-  guest.style.setProperty('--duration',duration+'ms')
+  const {duration,elapsed}=event
+  presenter.classList.toggle('left',event.left)
+  presenter.classList.toggle('flip',Boolean(event.flip))
+  presenter.style.setProperty('--offset',-elapsed+'ms')
+  presenter.style.setProperty('--duration',duration+'ms')
   caption.hidden=false
   caption.textContent=event.caption
   image.alt=event.alt
-  image.dataset.motion=event.motion??'lecture'
+  image.dataset.motion=event.motion??0
   image.onload=()=>{
     if(!visible()||fan.ticket!==ticket)return
     image.onload=null
-    guest.hidden=false
-    guestSound.play(sound?ctx:null,event)
-    if(event.aside){
-      // Preload the quieter pose without interrupting the opening line.
-      const next=event.asidePose&&new Image()
-      if(next){
-        next.alt=event.asidePose.alt
-        next.dataset.motion=event.asidePose.motion
-        loadFanArt(next,event.asidePose.image)
-      }
-      // Wait for the punchline before acknowledging a two-part visit.
-      asideTimer=setTimeout(()=>{
-        guest.classList.remove('glance')
-        if(next?.naturalWidth)image.replaceWith(next)
-        caption.hidden=false
-        caption.textContent=event.aside
-        shown(event.ticket)
-      },duration/1.6)
-    }else shown(event.ticket)
-    guestTimer=setTimeout(()=>guest.hidden=true,duration)
+    presenter.hidden=false
+    presenterSound.play(sound?ctx:null,event)
+    shown(event.ticket)
+    presenterTimer=setTimeout(()=>presenter.hidden=true,Math.max(1,duration-elapsed))
   }
   function load(){
     loadFanArt(image,event.image,()=>{
-      if(visible()&&fan.ticket===ticket)guestTimer=setTimeout(load,1500)
+      if(visible()&&fan.ticket===ticket)presenterTimer=setTimeout(load,1500)
     })
   }
   load()
 }
-const truck=$('.truck'),milestones=[...document.querySelectorAll('.delivery li')]
-const puffs=truck.querySelectorAll('img')
-let arrivalSteam
-function wagonArrives(){
-  const first=wagonSound.arrive(sound&&visible()?ctx:null,fan.ticket)
+const marker=$('.marker'),scaleLabels=$('.timeline ol')
+let milestones=[],puffs=[]
+function configurePanel({label,steps,sprite,layout}){
+  milestones=steps.map(text=>{
+    const item=document.createElement('li')
+    item.textContent=text
+    return item
+  })
+  scaleLabels.setAttribute('aria-label',label)
+  scaleLabels.replaceChildren(...milestones)
+  fan.milestone=-1
+  marker.replaceChildren()
+  marker.removeAttribute('style')
+  const set=(key,value)=>marker.style.setProperty('--'+key,value)
+  set('sprite','url("'+new URL(sprite,location.origin).href+'")')
+  set('w',(layout?.width??2)+'em')
+  set('h',(layout?.height??2)+'em')
+  puffs=[]
+  if(!layout)return
+  set('mask','polygon('+layout.mask.map(([x,y])=>x+'% '+y+'%').join(',')+')')
+  set('diameter',layout.diameter+'em')
+  set('crop',layout.crop.map(v=>-v+'em').join(' '))
+  for(const [x,y,factor] of layout.parts){
+    const part=document.createElement('i')
+    part.style.setProperty('--factor',factor)
+    part.style.left=x+'em'
+    part.style.top=y+'em'
+    marker.append(part)
+  }
+  set('x',layout.origin[0]+'em')
+  set('y',layout.origin[1]+'em')
+  puffs=Array.from({length:3},()=>{
+    const img=new Image()
+    img.crossOrigin='anonymous'
+    img.src=new URL('./art/soot.webp',import.meta.url).href
+    marker.append(img)
+    return img
+  })
+}
+let arrivalEffect
+function markerArrives(){
+  const first=markerSound.arrive(sound&&visible()?ctx:null,fan.ticket)
   if(!first||quietMotion.matches)return
-  // The travelling puffs have cleared. Reuse one at the chimney for the whistle.
-  arrivalSteam=puffs[0].animate([
+  // Reuse a particle for the final pulse.
+  arrivalEffect=puffs[0].animate([
     {transform:'translate(0,-.08em) scale(.3)',opacity:.55},
     {transform:'translate(-.48em,-.53em) scale(1.65)',opacity:1,offset:.24},
     {transform:'translate(-.9em,-.8em) scale(2.2)',opacity:.8,offset:.58},
     {transform:'translate(-1.48em,-1.05em) scale(2.7)',opacity:0}
-  ],whistleMs)
-  arrivalSteam.onfinish=()=>{
-    arrivalSteam=null
-    if(!fan.broken)letter.hidden=true
+  ],toneMs)
+  arrivalEffect.onfinish=()=>{
+    arrivalEffect=null
+    if(!fan.busy)letter.hidden=true
   }
 }
-let trackInRadii=0
+let trackWidth=0
 new ResizeObserver(([entry])=>{
-  const radius=parseFloat(getComputedStyle(truck.querySelector('.rear')).width)/2
-  trackInRadii=entry.contentRect.width/radius
-}).observe(truck.parentElement)
-function deliveryProgress(remaining){
-  const progress=clamp(1-remaining/fan.deliveryMs,0,1)
+  trackWidth=entry.contentRect.width
+}).observe(marker.parentElement)
+function timelineProgress(remaining){
+  const progress=clamp(1-remaining/fan.spanMs,0,1)
   const stop=Math.floor(progress*(milestones.length-1))
   if(fan.milestone!==stop){
     fan.milestone=stop
@@ -933,52 +962,55 @@ function deliveryProgress(remaining){
     }
   }
   const position=quietMotion.matches?stop/(milestones.length-1):progress
-  truck.style.left=position*100+'%'
-  const motion=wagonMotion(quietMotion.matches?0:progress,fan.deliveryMs,trackInRadii)
-  if(!remaining)wagonArrives()
-  else if(quietMotion.matches)wagonSound.stopChug()
-  else if(motion.chug!==null)wagonSound.play(sound&&visible()?ctx:null,fan.ticket,motion.chug)
-  truck.style.setProperty('--roll',motion.angle+'rad')
-  truck.style.setProperty('--bounce',motion.bounce+'em')
-  truck.style.setProperty('--pitch',motion.pitch+'rad')
+  marker.style.left=position*100+'%'
+  if(!puffs.length)return
+  const trackInRadii=2*trackWidth/Math.max(1,marker.querySelector('i').offsetWidth)
+  const motion=markerMotion(quietMotion.matches?0:progress,fan.spanMs,trackInRadii)
+  if(!remaining)markerArrives()
+  else if(quietMotion.matches)markerSound.stopPulse()
+  else if(motion.beat!==null)markerSound.play(sound&&visible()?ctx:null,fan.ticket,motion.beat)
+  marker.style.setProperty('--roll',motion.angle+'rad')
+  marker.style.setProperty('--bounce',motion.bounce+'em')
+  marker.style.setProperty('--pitch',motion.pitch+'rad')
   puffs.forEach((image,i)=>{
     const puff=motion.puffs[i]
     image.style.opacity=puff?.opacity??0
     if(puff)image.style.transform=`translate(${puff.x}em,${puff.y}em) scale(${puff.scale})`
   })
 }
-function showRepair({ticket,model,note,event,wait,delay,deliveryMs}){
-  loadPicture('soot')
-  if(ticket!==fan.ticket&&arrivalSteam){
-    arrivalSteam.cancel()
-    arrivalSteam=null
+function showTransition({ticket,effect,note,event,wait,spanMs}){
+  fan.effect=effect
+  if(effect)loadPicture('soot')
+  if(ticket!==fan.ticket&&arrivalEffect){
+    arrivalEffect.cancel()
+    arrivalEffect=null
     letter.hidden=true
   }
-  pauseRepair()
+  pauseTransition()
   fan.ticket=ticket
-  fan.broken=performance.now()+wait
-  fan.deliveryPaused=false
-  fan.deliveryMs=deliveryMs||Math.max(1,wait-delay)
+  fan.busy=note?performance.now()+wait:Infinity
+  fan.timelinePaused=false
+  fan.spanMs=spanMs
   stop()
   speed=gust=0
   soundLevel()
   fan.el.style.filter='grayscale(.74)'
-  loadFanArt(new Image(),model)
-  loadFanArt(new Image(),model.rotor)
-  fanSound.prepare(model)
+  if(!note){
+    letter.hidden=true
+    return
+  }
+  configurePanel(note)
   $('.letterhead').textContent=note.heading
   writeLines('.letter .body',note.lines)
-  repairTimer=setTimeout(()=>{
-    if(!visible()||fan.ticket!==ticket)return
-    letter.hidden=false
-    shown(ticket)
-    if(event)showGuest(event,ticket)
-  },delay)
+  if(!visible())return
+  letter.hidden=false
+  shown(ticket)
+  if(event)showPresenter(event,ticket)
 }
-function syncFan({model,repair},opening=false){
-  // Wait for the post-resume sync to start a guest visit, or it cuts off the voice cue.
-  if(repair)showRepair(opening?{...repair,event:undefined}:repair)
-  else clearRepair()
+function syncFan({model,transition},opening=false){
+  // Wait for the post-resume sync to start a presenter visit, or it cuts off the voice cue.
+  if(transition)showTransition(opening?{...transition,event:undefined}:transition)
+  else clearTransition()
   if(fan.model?.src!==model.src||fan.model.rpm!==model.rpm||fan.model.displayName!==model.displayName){
     fitModel(model)
     if(map)positionFan()
@@ -991,7 +1023,7 @@ function visibility(){
     stop()
     speed=gust=0
     soundLevel()
-    pauseRepair()
+    pauseTransition()
     command('pause')
   }else command('resume')
 }
@@ -1030,7 +1062,7 @@ function showSpeech(indicated,now){
     if(owner)placeBubble(owner.view??owner)
     return
   }
-  const busy=held||!visible()||now<movingUntil||!letter.hidden||!guest.hidden
+  const busy=held||!visible()||now<movingUntil||!letter.hidden||!presenter.hidden
   const direct=indicated||(now<echoUntil?myId:0)
   const random=idleSpeaker(now,heads,messages,W,H,busy||direct||quietMotion.matches)
   const id=direct||random,a=byId.get(id)
@@ -1139,8 +1171,8 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)writer?.flu
 function replaceFan(model){
   stop()
   // The ready event can beat the animation's last frame.
-  if(!letter.hidden&&!fan.deliveryPaused)deliveryProgress(0)
-  clearRepair()
+  if(!letter.hidden&&!fan.timelinePaused)timelineProgress(0)
+  clearTransition()
   fitModel(model)
   positionFan()
   if(!quietMotion.matches)fan.el.animate([{translate:'0 -100vh',rotate:'11deg'},{translate:'0 0',rotate:'0deg'}],{duration:480,easing:'steps(8)'})
@@ -1153,13 +1185,13 @@ function animate(now){
   if(!map){requestAnimationFrame(animate);return}
   drawn.clear()
   ink.clearRect(0,0,W,H)
-  if(fan.broken){
-    const remaining=Math.max(0,fan.broken-now)
-    if(!letter.hidden&&!fan.deliveryPaused)deliveryProgress(remaining)
-    smoke(fan,now/1000)
+  if(fan.busy){
+    const remaining=Math.max(0,fan.busy-now)
+    if(!letter.hidden&&!fan.timelinePaused)timelineProgress(remaining)
+    if(fan.effect)smoke(fan,now/1000)
   }
   if(press&&now-press.start>=180)blow()
-  const blowing=held&&!fan.broken&&visible()
+  const blowing=held&&!fan.busy&&visible()
   if(speed!==Number(blowing)){speed=Number(blowing);soundLevel();command(blowing?'start':'stop')}
   gust+=(speed-gust)*(1-Math.exp(-dt*(speed?fan.flow.attack:fan.flow.release)))
   if(blowing){
@@ -1167,21 +1199,17 @@ function animate(now){
     if(Math.hypot(x,y)>12)heading=Math.atan2(y,x)
     else heading=now*.0026
   }
-  advanceCamera(dt,blowing&&!fan.broken)
+  advanceCamera(dt,blowing&&!fan.busy)
   const swept=dt*(blowing?runningDegreesPerSecond(fan.model):92)
-  if(!fan.broken&&!quietMotion.matches){
+  if(!fan.busy&&!quietMotion.matches){
     fan.angle+=swept
     fan.rotor.style.transform='rotate('+fan.angle+'deg)'
   }
-  const wind=!fan.broken&&gust>.03?fanWind(fan,heading,gust,swept,quietMotion.matches):null
+  const wind=!fan.busy&&gust>.03?fanWind(fan,heading,gust,swept,quietMotion.matches):null
   flutter(wind,now)
   flutterControls(quietMotion.matches?null:wind,now)
   if(wind)draught(wind,now/1000)
-  if(heads.length<=2&&!wind){
-    const space=W>H?Math.min(W*.185,H*.265):W*.31
-    cutout(artwork.eye,W*.826,H*(total===1?.44:.235),space*.78,quietMotion.matches?0:Math.sin(now*.0018)*.16)
-    cutout(artwork.hat,W*.79,H*.756,space*.48,-.4)
-  }
+  if(heads.length<=2)scenery(wind,dt,now)
   for(const a of heads)a.d+=(a.targetD-a.d)*Math.min(1,dt*9)
   if(!quietMotion.matches||wind){
     const steps=Math.ceil(dt*90)
@@ -1303,17 +1331,25 @@ function join(url,delay=2000){
     }
     syncFan(state,true)
     updateOwner(state)
+    const {office,stamp,dismiss,share}=state.ui
+    for(const node of document.querySelectorAll('dialog:not(#help) .office'))node.textContent=office
+    $('#roster .stamp').textContent=stamp
+    $('#roster .dismiss').textContent=dismiss
+    const label=$('.recruit .share span')
+    label.textContent=label.dataset.copy=share
     $('.recruit>span').textContent=state.registryNotice??''
     registry=state.roster
     if(register.open)refreshRoster()
+    mail.sync(base,state,visible())
     visibility()
   })
+  stream.addEventListener('mailbox',event=>mail.advance(JSON.parse(event.data)))
   stream.addEventListener('roster',event=>{
     registry=JSON.parse(event.data)
     if(register.open)refreshRoster()
   })
   stream.addEventListener('blown',event=>progress(Number(event.data)))
-  stream.addEventListener('assigned',event=>{
+  stream.addEventListener('ownership',event=>{
     const state=JSON.parse(event.data)
     updateOwner(state)
     population(state.total)
@@ -1334,12 +1370,13 @@ function join(url,delay=2000){
     const state=JSON.parse(event.data)
     $('#receipt').hidden=true
     updateOwner(state)
+    if(mail.sync(base,state,visible()))return visibility()
     showPhrase(state)
     syncFan(state)
-    if(!state.repair&&speed)command('start')
+    if(!state.transition&&speed)command('start')
   })
-  stream.addEventListener('repair',event=>{
-    if(visible())showRepair(JSON.parse(event.data))
+  stream.addEventListener('transition',event=>{
+    if(visible())showTransition(JSON.parse(event.data))
   })
   stream.addEventListener('ready',event=>{
     if(visible())replaceFan(JSON.parse(event.data))

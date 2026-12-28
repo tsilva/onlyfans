@@ -13,16 +13,17 @@ export async function readContent(pool,owner,sid,now,{media,portrait,roster}){
       least(120,(session->>'credits')::numeric+
         greatest(0,$3::bigint-(session->>'updated')::bigint)/50.0) AS balance
     FROM fan_game.players
-    WHERE owner=$1 AND session#>>'{live,sid}'=$2
+    WHERE owner=$1 AND session#>>'{live,sid}'=$2 AND session#>>'{live,version}'='2'
       AND (session->>'last')::bigint >= $3::bigint-$4::bigint
     FOR UPDATE
   ), charged AS (
     UPDATE fan_game.players p SET session=p.session ||
       jsonb_build_object('credits',v.balance-1,'updated',v.stamp)
     FROM visitor v WHERE p.owner=v.owner AND v.balance>=1
-    RETURNING p.session#>'{live,assets}' AS assets
+    RETURNING p.session#>'{live,assets}' AS assets, p.progress->'messageOffset' AS offset_read
   )
   SELECT c.assets IS NOT NULL AS allowed,
+    c.offset_read AS "messageOffset",
     CASE WHEN $5::text IS NOT NULL THEN
       (SELECT entry->>1 FROM jsonb_array_elements(c.assets) entry WHERE entry->>0=$5) END AS media,
     CASE WHEN $6::int IS NOT NULL AND c.assets IS NOT NULL THEN

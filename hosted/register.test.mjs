@@ -16,8 +16,7 @@ const sample=await localCatalogue(new URL('../sample',import.meta.url).pathname)
 const guard={siteKey:'fixture',verify:async token=>token==='ok'}
 const hostname='fans.example'
 const portrait=sample.data.portraits
-const data={...sample.data,roster:{first:3,interval:2,through:3,laterInterval:4,
-  historicalOrder:[portrait[3].key,portrait[1].key]}}
+const data={...sample.data,rules:{...sample.data.rules,clock:'input'},roster:{bands:[{start:3,end:3,every:2},{start:7,every:4}],order:[portrait[3].key,portrait[1].key]}}
 
 test('each stream backs off quietly but reacts to events and active play',()=>{
   const next=pulseDelay(),other=pulseDelay()
@@ -77,6 +76,11 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.deepEqual(session.roster,{size:3,ids:[]})
     assert.equal(session.registryNotice,data.registryNotice)
     assert.equal(session.allocation.letter,undefined)
+    assert.equal(session.messageOffset,0)
+    const sibling=await connect(owner)
+    await sibling('read/1')
+    assert.equal((await a(owner,session.sid,channel,'pulse')).events.mailbox.messageOffset,1)
+    await sibling('close')
     const media=session.model.src.split('/').at(-1)
     const access=(pool,index=0)=>readContent(pool,owner,session.sid,now+index,{media})
     assert.equal(await readContent(pools[0],owner,randomUUID(),now,{media}),undefined)
@@ -122,10 +126,10 @@ test('disposable PostgreSQL register across workers',async t=>{
     const duplicate=await other('pulse',0)
     assert.deepEqual(duplicate.events.roster,{size:3,ids:[1]})
     assert.equal(duplicate.id,0)
-    assert.equal(duplicate.events.assigned.id,null)
-    assert.equal(duplicate.events.assigned.allocation.duplicate,true)
+    assert.equal(duplicate.events.ownership.id,null)
+    assert.equal(duplicate.events.ownership.allocation.duplicate,true)
     await assert.rejects(other('message','wrong owner'),{status:403})
-    const {assigned}=(await winner('pulse')).events
+    const {ownership:assigned}=(await winner('pulse')).events
     assert.equal(assigned.id,1)
     assert.deepEqual(assigned.allocation.letter,data.assignment)
     await winner('message','Hello')
@@ -135,12 +139,17 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal(pulse.total,1)
     assert.deepEqual(pulse.nearby,[{id:1,text:'Hello'}])
     now+=5000
-    const {events:{repair}}=await winner('pulse',null,a)
-    assert.ok(repair.ticket)
-    now+=300
-    await winner('shown/'+repair.ticket)
-    assert.equal(repair.deliveryMs,(data.rules.wait-data.rules.delay)/2)
-    now+=repair.deliveryMs-1
+    const {events:{transition}}=await winner('pulse',null,a)
+    assert.ok(transition.ticket)
+    assert.equal(transition.model,undefined)
+    assert.equal(transition.note,undefined)
+    now+=data.rules.delay
+    const revealed=(await winner('pulse',null,b)).events.transition
+    assert.ok(revealed.note.sprite)
+    assert.equal(revealed.ticket,transition.ticket)
+    await winner('shown/'+transition.ticket)
+    assert.equal(revealed.spanMs,(data.rules.wait-data.rules.delay)/data.rules.rate)
+    now+=revealed.spanMs-1
     assert.equal((await winner('pulse',null,a)).events.ready,undefined)
     now+=1
     assert.ok((await winner('pulse')).events.ready)
@@ -216,6 +225,13 @@ test('disposable PostgreSQL register across workers',async t=>{
       assert.equal((await get('media/'+randomUUID())).statusCode,404)
       assert.equal((await request(1,'/events/'+state.sid+'/verified',{method:'POST',headers})).statusCode,404)
       const post=(path,body='')=>request(1,'/events/'+state.sid+'/'+path,{headers,method:'POST',body})
+      assert.equal(state.messageCount,1)
+      assert.deepEqual(JSON.parse(await read(await get('inbox'))),[data.inbox[0].subject])
+      assert.equal((await get('inbox/2')).statusCode,404)
+      assert.equal((await post('read/2')).statusCode,409)
+      assert.equal((await post('read/1')).statusCode,204)
+      assert.deepEqual(JSON.parse(await read(await get('inbox/2',0))),data.inbox[1])
+      assert.deepEqual(JSON.parse(await read(await get('inbox/1',1))),data.inbox[0])
       await post('resume')
       await post('start')
       now+=5000
@@ -236,6 +252,7 @@ test('disposable PostgreSQL register across workers',async t=>{
         const reload=await request(i%2,'/events',{headers:{cookie}})
         const back=await opening(reload)
         assert.equal(back.id,2)
+        assert.equal(back.messageOffset,1)
         assert.equal(back.sid,state.sid)
         assert.notEqual(back.channel,state.channel)
         reload.destroy()

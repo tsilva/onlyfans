@@ -34,10 +34,6 @@ export async function build({output,publication,cdn,release,sentry}){
   await mkdir(publication)
   const files=new Map()
   for(const name of client)files.set(name,await read('public/'+name))
-  // Keep the decorative wagon in the versioned stylesheet. The CDN inventory is fixed.
-  const wagon=await read('public/art/wagon.webp')
-  files.set('crowd.css',Buffer.from(files.get('crowd.css').toString()
-    .replace('url("art/wagon.webp")','url("data:image/webp;base64,'+wagon.toString('base64')+'")')))
   const license=await read('node_modules/@neoprintjs/core/LICENSE')
   const module=await read('node_modules/@neoprintjs/core/dist/index.js')
   files.set('neoprint.js',Buffer.concat([Buffer.from('/*! '+license+' */\n'),module]))

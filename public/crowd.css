@@ -135,38 +135,38 @@ footer{padding-top:.7em;border-top:3px double}
   .controls :is(button,a){width:clamp(25px,6vw,32px)}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-#guest{position:absolute;right:1%;bottom:1%;z-index:7;width:min(23vw,34dvh);filter:var(--shadow);animation:inspect var(--duration) steps(6) both}
-#guest button:not([hidden]){display:block;width:100%}
-#guest img{height:auto;transform-origin:bottom center;animation:lecture .56s steps(3) infinite alternate}
-#guest.left{left:1%;right:auto}
-#guest.left button{scale:-1 1}
-#guest #guest-file{position:absolute;bottom:3%;left:50%;translate:-50%;scale:1;rotate:-3deg;
+#presenter{position:absolute;right:1%;bottom:1%;z-index:7;width:min(23vw,34dvh);filter:var(--shadow);animation:inspect var(--duration) var(--offset,0ms) steps(6) both}
+#presenter button:not([hidden]){display:block;width:100%}
+#presenter img{height:auto;transform-origin:bottom center;animation:rock .56s steps(3) infinite alternate}
+#presenter.left{left:1%;right:auto}
+#presenter.left button{scale:-1 1}
+#presenter #presenter-file{position:absolute;bottom:3%;left:50%;translate:-50%;scale:1;rotate:-3deg;
   background:#ffce48;box-shadow:2px 2px var(--ink);font-size:clamp(12px,1.8dvh,18px);
   width:max-content;padding:.5em .7em}
-#guest.glance img{animation:lecture .56s steps(3) infinite alternate,glance var(--duration) steps(1) both}
-@keyframes glance{50%,60%{scale:-1 1}62%{scale:1}}
-#guest img[data-motion=still]{width:89%;margin:auto;animation:none}
+#presenter.flip img{animation:rock .56s steps(3) infinite alternate,flip var(--duration) steps(1) both}
+@keyframes flip{50%,60%{scale:-1 1}62%{scale:1}}
+#presenter img[data-motion="4"]{width:89%;margin:auto;animation:none}
 @media(prefers-reduced-motion:no-preference){
-  #guest img[data-motion=firm]{animation:lecture 1.15s steps(4) 2 alternate}
-  #guest img[data-motion=sigh]{animation:sigh 3.8s steps(7) both}
-  #guest img[data-motion=tired]{animation:weary 2.4s steps(5) infinite alternate}
+  #presenter img[data-motion="1"]{animation:rock 1.15s steps(4) 2 alternate}
+  #presenter img[data-motion="2"]{animation:dip 3.8s steps(7) both}
+  #presenter img[data-motion="3"]{animation:tilt 2.4s steps(5) infinite alternate}
 }
-@keyframes sigh{35%,60%{rotate:-4deg;scale:1 .975}100%{rotate:-1deg}}
-@keyframes weary{to{rotate:-1deg;translate:0 .6%}}
-#guest-tip{
+@keyframes dip{35%,60%{rotate:-4deg;scale:1 .975}100%{rotate:-1deg}}
+@keyframes tilt{to{rotate:-1deg;translate:0 .6%}}
+#presenter-tip{
   position:relative;width:max-content;max-width:100%;margin:0 auto .65em;
   background:#fff8df;border:2px solid;border-radius:1em;padding:.6em .9em;
   font:bold clamp(13px,min(1.37vw,2.1dvh),24px)/1.22 'Courier New',monospace;
   text-align:center;text-wrap:balance;overflow-wrap:anywhere;white-space:pre-line
 }
-#guest-tip::after{
+#presenter-tip::after{
   content:'';position:absolute;bottom:0;left:50%;width:.85em;aspect-ratio:1;
   background:inherit;border:solid;border-width:0 2px 2px 0;transform:translate(-50%,55%) rotate(45deg)
 }
 @keyframes inspect{from,to{translate:0 120%}7%,94%{translate:0 0}}
-@keyframes lecture{to{rotate:-4deg}}
-@media(max-aspect-ratio:1/1){#guest{width:min(43vw,22dvh)}}
-@media(prefers-reduced-motion:reduce){#guest,#guest img,#guest.glance img{animation:none}}
+@keyframes rock{to{rotate:-4deg}}
+@media(max-aspect-ratio:1/1){#presenter{width:min(43vw,22dvh)}}
+@media(prefers-reduced-motion:reduce){#presenter,#presenter img,#presenter.flip img{animation:none}}
 .letter{
   position:absolute;bottom:5%;left:50%;translate:-50% 0;rotate:-4deg;z-index:6;
   width:min(86vw,24em);padding:1em 1.4em 1.25em;box-shadow:4px 7px 3px #24180c61;
@@ -179,66 +179,61 @@ footer{padding-top:.7em;border-top:3px double}
 .letterhead{color:#8f2617;text-align:center;text-transform:uppercase;letter-spacing:.045em;font:bold 1.13em Georgia,serif;padding-bottom:.38em;border-bottom:3px double}
 .letter p{font:1.07em/1.16 Georgia,serif;margin:.56em 0}
 .letter footer{padding-top:3.85em}
-.delivery{position:relative;flex:1;margin:0 7%;container-type:inline-size}
-.delivery ol{display:flex;justify-content:space-between;list-style:none;padding:0;margin:0;border-top:2px dotted}
-.delivery li{
+.timeline{position:relative;flex:1;margin:0 7%;container-type:inline-size}
+.timeline ol{display:flex;justify-content:space-between;list-style:none;padding:0;margin:0;border-top:2px dotted}
+.timeline li{white-space:pre-line;
   position:relative;width:24%;margin:0 -12%;padding-top:.75em;
   font:bold min(4.6cqi,max(11px,.77em))/1.08 Georgia,serif;text-align:center
 }
-.delivery li::before{
+.timeline li::before{
   content:'';position:absolute;left:50%;top:-1px;translate:-50% -50%;width:.6em;aspect-ratio:1;
   border:1.5px solid;border-radius:50%;background:#ffefcd
 }
-.delivery .passed{color:#922711}
-.delivery .passed::before{background:currentColor}
-.delivery [aria-current]::before{outline:1px solid;outline-offset:2px}
-.truck{
-  /* The 192 × 111 engraving is drawn at 50 source pixels per em. */
-  --wagon:url("art/wagon.webp");--roll:0rad;
-  position:absolute;width:3.84em;height:2.22em;bottom:calc(100% + .55em);left:0;translate:-50% 0
+.timeline .passed{color:#922711}
+.timeline .passed::before{background:currentColor}
+.timeline [aria-current]::before{outline:1px solid;outline-offset:2px}
+.marker{
+  --roll:0rad;position:absolute;width:var(--w);height:var(--h);
+  bottom:calc(100% + .55em);left:0;translate:-50% 0
 }
-.truck::before{
-  content:"";position:absolute;inset:0;background:var(--wagon) center/100% 100% no-repeat;
+.marker::before{
+  content:"";position:absolute;inset:0;background:var(--sprite) center/100% 100% no-repeat;
   transform-origin:50% 75%;transform:translateY(var(--bounce,0)) rotate(var(--pitch,0rad));
-  clip-path:polygon(0 0,100% 0,100% 78%,70% 78%,70% 74%,0 74%)
+  clip-path:var(--mask,none)
 }
-.wheel{
-  position:absolute;width:1.16em;height:1.16em;translate:-50% -50%;border-radius:50%;
-  background:linear-gradient(#482318 50%,transparent 50%)
+.marker i{
+  position:absolute;width:var(--diameter);aspect-ratio:1;translate:-50% -50%;border-radius:50%;
+  background:linear-gradient(#482318 50%,transparent 50%);scale:var(--factor)
 }
-.wheel.rear{left:.86em;top:1.63em}
-.wheel.front{left:3.18em;top:1.74em;scale:.76}
-.wheel.front::before,.wheel.front::after{rotate:calc(var(--roll) / .76)}
-/* Mirror the exposed half of the rear wheel so the chassis never turns with the spokes. */
-.wheel::before,.wheel::after{
+.marker i::before,.marker i::after{
   content:"";position:absolute;inset:0;border-radius:50%;clip-path:inset(50% 0 0);
-  background:var(--wagon) -.28em -1.05em / 3.84em 2.22em no-repeat;rotate:var(--roll)
+  background:var(--sprite) var(--crop) / var(--w) var(--h) no-repeat;rotate:calc(var(--roll) / var(--factor))
 }
-.wheel::after{transform:scaleY(-1)}
-.truck img{
-  position:absolute;width:.8em;left:3.24em;top:.05em;translate:-50% -50%;opacity:0
+.marker i::after{transform:scaleY(-1)}
+.marker img{
+  position:absolute;width:.8em;left:var(--x);top:var(--y);translate:-50% -50%;opacity:0
 }
 @media(prefers-reduced-motion:reduce){
   .letter footer{padding-top:3.1em}
-  .truck img{display:none}
+  .marker img{display:none}
 }
 @keyframes post{from{transform:translateY(-110vh) rotate(19deg)}to{transform:none}}
 @media(max-aspect-ratio:1/1),(max-width:780px){
   .letter{font-size:clamp(12px,min(3.9vw,2.25dvh),18px);bottom:6%}
-  #guest:not([hidden])~.letter{bottom:38%}
+  #presenter:not([hidden])~.letter{bottom:38%}
 }
 @media(max-aspect-ratio:1/1),(max-width:780px) and (height>500px){
-  #guest-tip{position:absolute;right:100%;bottom:18%;max-width:min(50vw,32dvh);font-size:clamp(12px,3.3vw,17px)}
-  #guest.left #guest-tip{left:100%;right:auto}
-  #guest-tip::after{left:100%;bottom:50%;transform:translate(-45%,50%) rotate(-45deg)}
-  #guest.left #guest-tip::after{left:0;transform:translate(-55%,50%) rotate(135deg)}
+  #presenter-tip{position:absolute;right:100%;bottom:18%;max-width:min(50vw,32dvh);font-size:clamp(12px,3.3vw,17px)}
+  #presenter.left #presenter-tip{left:100%;right:auto}
+  #presenter-tip::after{left:100%;bottom:50%;transform:translate(-45%,50%) rotate(-45deg)}
+  #presenter.left #presenter-tip::after{left:0;transform:translate(-55%,50%) rotate(135deg)}
 }
 @media(max-height:500px) and (orientation:landscape){
   .letter{font-size:12px;bottom:7%;left:42%;max-height:84dvh;overflow:auto;touch-action:pan-y}
-  #guest:not([hidden])~.letter{bottom:7%;left:39%;width:min(66vw,24em)}
-  #guest.left:not([hidden])~.letter{left:61%}
-  #guest-tip{max-width:112%;font-size:11px;right:8%}
-  #guest.left #guest-tip{right:auto}
+  #presenter:not([hidden])~.letter{bottom:7%;left:39%;width:min(66vw,24em)}
+  #presenter.left:not([hidden])~.letter{left:61%}
+  #presenter-tip{max-width:112%;font-size:11px;right:8%}
+  #presenter.left #presenter-tip{right:auto}
 }
 @media(prefers-reduced-motion:reduce){.letter{animation:none}}
 
@@ -291,6 +286,24 @@ dialog .stamp{white-space:pre-line}
 .controls #count{width:auto;aspect-ratio:auto;border-radius:0}
 .controls #count>span{display:flex;align-items:center;gap:.35em;transform:rotate(-4deg);border-radius:0}
 .controls #count:hover>span{transform:rotate(0) scale(1.05)}
+#mail svg{width:55%}
+#mail small{position:absolute;top:-12%;right:-16%;border-radius:1em;background:#ac2812;color:var(--ivory);
+  font:bold clamp(12px,1vw,16px)/1.5 'Courier New',monospace;min-width:1.5em;padding:0 .25em;transform:rotate(-6deg)}
+#inbox{width:min(88vw,32em);transform:rotate(-1deg);overflow-wrap:anywhere}
+#inbox .office{margin:0 2em}
+#inbox .mail-sender{font:italic 1em Georgia,serif;margin-top:.25em}
+#mail-title{outline:none;text-wrap:balance;font-size:1.7em}
+#inbox .mail-body{margin:1em 0}
+#inbox p{line-height:1.4;white-space:pre-line;user-select:text;-webkit-user-select:text}
+#inbox .mail-body button{display:flex;align-items:baseline;gap:.8em;width:100%;text-align:left;padding:.8em .25em;
+  font:1.08em/1.2 Georgia,serif}
+#inbox .mail-body button+button{border-top:1px dashed #6e512f}
+#inbox .mail-body small{font:bold .72em 'Courier New',monospace;color:var(--wax)}
+#inbox .mail-body .unread{font-weight:bold;background:#e1b15040}
+#inbox .mail-body button:hover,#inbox .back:hover,.mail-error{color:var(--wax)}
+#inbox .back{text-decoration:underline;text-underline-offset:.2em;padding:.6em 0}
+#inbox footer{gap:.5em;flex-wrap:wrap}
+#inbox .dismiss:disabled{opacity:.6;cursor:wait}
 #application{position:absolute;z-index:6;bottom:max(4dvh,env(safe-area-inset-bottom));left:50%;translate:-50% 0;pointer-events:none;text-align:center;filter:var(--shadow)}
 .ticket{margin:auto;width:max-content;max-width:90vw;text-wrap:balance;padding:.6em 1em;color:var(--ink);background:#ffcf51;rotate:-2deg;font-size:clamp(12px,1.9dvh,20px)}
 .ticket progress:not([hidden]){display:block;width:100%;height:.55em;margin-top:.36em;accent-color:#aa2915}
@@ -300,14 +313,22 @@ dialog .stamp{white-space:pre-line}
 #roster{width:min(90vw,39em);transform:rotate(-1deg);padding:1.3em}
 #roster[open]{display:flex;flex-direction:column}
 #roster .office{padding:0 2em}
-.recruit:not([hidden]){display:grid;justify-items:center;font-size:.86em;line-height:1.3;margin:.45em 0 .7em;gap:.65em;text-wrap:balance}
-.recruit .share{display:flex;min-width:0;max-width:100%;align-items:center;gap:.45em;color:var(--wax);border:1px solid;padding:.34em .6em}
+.recruit{container-type:inline-size;display:grid;justify-items:center;gap:.65em;margin:.25em 0 .65em;font-size:max(13px,.9em);line-height:1.25}
+.recruit>span{white-space:pre-line;text-wrap:balance}
+@container (width < 34em){
+  .recruit>span{font:clamp(12px,4.45cqi,1.15em)/1.25 'Times New Roman',serif;margin-inline:-.8em}
+}
+.recruit .share{
+  display:flex;justify-content:center;align-items:center;gap:.55em;
+  width:min(100%,18.25em);min-height:44px;padding:.6em .9em;
+  background:var(--wax);color:var(--ivory);box-shadow:2px 2px var(--ink)
+}
 .recruit .share svg{flex:none;width:1.1em}
-.recruit .share span{width:38ch;text-wrap:balance}
-.recruit .share:hover{background:var(--wax);color:var(--ivory)}
+.recruit .share:hover{background:var(--ink);box-shadow:2px 2px var(--wax)}
+.recruit .share:active{translate:2px 2px;box-shadow:none}
 #roster:has(+ #profile[open]),#roster:has(+ #profile[open])::backdrop{opacity:0}
 #profile{width:min(89vw,34em);transform:rotate(1deg)}
-/* Reserve the reading area before the fan's file arrives. Guests already have their text. */
+/* Reserve the reading area before the fan's file arrives. Presenters already have their text. */
 #profile[open]:has(.dismiss:not([hidden])){
   display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:25em
 }
@@ -322,6 +343,7 @@ dialog .stamp{white-space:pre-line}
 #file-name{border:none;text-transform:none;padding:0;line-height:1.03;text-wrap:balance}
 #file-identity{font:inherit;font-size:.95em;line-height:1.3}
 #file-bio{margin-bottom:0;line-height:1.35;text-wrap:pretty}
+#profile:has(.dismiss[hidden]) .back{visibility:hidden}
 #profile .back{padding:.65em 0;text-decoration:underline;text-underline-offset:.2em}
 #profile .back:hover{color:var(--wax)}
 @media(max-width:550px) and (min-height:500px){
@@ -341,7 +363,7 @@ dialog .stamp{white-space:pre-line}
 .sheets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(5.3em,27%),1fr));gap:.5em;min-height:min(7em,49dvh);max-height:49dvh;overflow:auto;overscroll-behavior:contain;padding:.35em .25em;margin:0 0 .85em;align-content:start}
 .sheets button{position:relative;background:#fff2d6a8;border:1px solid #81643877;padding:.25em;box-shadow:1px 2px #84552b40;font-size:1em}
 .sheets button:disabled{background:#a78a5421;cursor:default;box-shadow:none;border-style:dashed;color:#6b553b}
-.sheets button.mine{background:#ffce48;border-color:var(--ink)}
+.sheets button.mine,#profile .mug.mine{background:#ffce48;border-color:var(--ink)}
 .sheets button:enabled:hover{rotate:-3deg;background:white}
 .sheets :is(img,svg){aspect-ratio:1;object-fit:contain}
 .sheets svg{opacity:.7}

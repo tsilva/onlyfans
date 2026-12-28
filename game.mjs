@@ -1,8 +1,6 @@
 import {randomUUID} from 'node:crypto'
-import {eventKey} from './catalogue.mjs'
 import {characterProfile} from './roster.mjs'
 
-export const unlockMs=10_000
 const step=0x6d2b79f5
 
 export function checkModels({models}){
@@ -52,7 +50,6 @@ function deck(items,seed,saved={},first){
   let current=sequence.next().value,upcoming=sequence.next().value
   return {
     get value(){return current},
-    get upcoming(){return upcoming},
     next(){
       if(++offset===start+size){
         boundary=items.indexOf(current)
@@ -70,21 +67,37 @@ function deck(items,seed,saved={},first){
 // restore the latter so a receipt can arrive on a different worker.
 export function game(data,id,seed,saved={},first,live){
   const {models,events,notes,rules,phrases}=data
-  // Keep saved progress in catalogue units. Only the visible wagon trip runs at double speed.
   const route=rules.wait-rules.delay
-  const deliveryMs=Math.ceil(route/2)
+  const spanMs=Math.ceil(route/rules.rate)
   const fans=deck(models,seed,saved.fans,first)
-  // The instruction appears once. Banner draws never consume fan randomness.
-  const lines=deck(phrases.length>1?phrases.slice(1):phrases,seed^0x74616773,saved.lines)
-  // A pending repair from an older save still uses its model's original note.
+  const lines=deck(rules.opening&&phrases.length>1?phrases.slice(1):phrases,seed^0x74616773,saved.lines)
   const noticeSeed=seed^0x6e6f7465
   let notices=saved.notices&&deck(notes,noticeSeed,saved.notices)
   const seen=new Set(saved.seen)
-  const regular=events.find(e=>e.repeat)
-  const complaints=regular&&deck(regular.repeat.complaints,seed^0x67756573,saved.complaints)
-  let {blownMs=0,activeMs=0,wear=0,failures=0,intro=true,lineMs=0,wait=0,letterShown=false}=saved
-  // An old one-off receipt covers the original visit only.
-  let guestShown=saved.guestShown??Boolean(wait&&regular?.after===failures&&seen.has(eventKey(regular)))
+  const pools=new Map()
+  for(const e of events)if(e.pool){
+    const position=saved.positions?.[e.id]??(e.slot&&Object.hasOwn(saved,e.slot)?saved[e.slot]:undefined)
+    pools.set(e.id,deck(e.pool,seed^0x67756573,position))
+  }
+  function retained(key){
+    const alias=data.legacy?.[key]
+    return saved[key]??(alias&&Object.hasOwn(saved,alias)?saved[alias]:undefined)
+  }
+  let elapsed=retained('elapsed')??0,cycles=retained('cycles')??0,panelShown=retained('panelShown')??false
+  let {blownMs=0,activeMs=0,intro=rules.opening,lineMs=0,wait=0}=saved
+  let {messageOffset=0}=saved
+  const messageCount=data.inbox?.length??0
+  let cueShown=retained('cueShown')??Boolean(wait&&events.some(e=>!e.once&&e.tracks[0].from===cycles&&seen.has(e.id)))
+  // During a rolling upgrade the previous reader may still resume a save.
+  function compatible(snapshot){
+    for(const key of ['elapsed','cycles','panelShown','cueShown']){
+      const alias=data.legacy?.[key]
+      if(alias&&!(alias in snapshot))snapshot[alias]=snapshot[key]
+    }
+    for(const {slot,id} of events)if(slot&&pools.has(id)&&!(slot in snapshot))
+      snapshot[slot]=snapshot.positions[id]
+    return snapshot
+  }
   let bannerId=randomUUID(),bannerShown=false
   const sid=live?.sid??randomUUID(),base='/events/'+sid+'/'
   let assets=new Map()
@@ -103,84 +116,107 @@ export function game(data,id,seed,saved={},first,live){
     const {blades,span,hub,finish,axis,top,grille,profile,tall}=m
     return {...art(m),rotor:art(m.rotor),...specs(m),blades,span,hub,finish,axis,top,grille,profile,tall}
   }
-  let model,repair,guest,replacementAssets
-  function visit(){
-    if(guestShown)return
-    guest=events.find(e=>e.after<=failures&&(e.repeat||!seen.has(eventKey(e))))
-    if(!guest)return
-    const {repeat,after,duration,alt,image,arrivalMp3}=guest
-    const line=!repeat||failures===after?guest.caption:repeat.milestones[failures]??complaints.value
-    const [caption,aside]=Array.isArray(line)?line:[line]
-    const pose=repeat?.poses?.findLast(p=>failures>=p.after)
-    const current=pose&&{alt:pose.alt,motion:pose.motion,image:art({...image,src:pose.src,detail:pose.detail})}
-    // Two-part visits start in the original pose, then drop the act.
-    const opening=current&&!aside?current:{alt,image:art(image)}
-    // Keep short voice cues with the dialogue, out of public assets and durable saves.
-    return {ticket:randomUUID(),caption,aside,duration,...opening,profile:characterProfile(guest),
-      arrivalMp3:typeof arrivalMp3==='string'&&arrivalMp3.length<=16384?arrivalMp3:undefined,
-      asidePose:aside?current:undefined,left:failures>=repeat?.switchAt}
-  }
-  function prepareRepair(){
-    const note=notices?.value??notes[fans.value.note]??notes[0]
-    // Keep only the preloaded replacement's handles after the repair.
-    assets=new Map()
-    const replacement=present(fans.upcoming)
-    replacementAssets=assets
-    assets=new Map(replacementAssets)
-    model=present(fans.value)
-    repair={ticket:randomUUID(),model:replacement,
-      note:{heading:note.heading,lines:note.lines.map(line=>line.replaceAll('{id}',id||'pending')),
-        stamp:note.stamp,due:note.due},
-      event:visit()}
-  }
-  if(wait)prepareRepair()
-  else model=present(fans.value)
-  if(live){
+  // Keep handles stable across workers. An earlier protocol could cache
+  // unreleased media in a session, so only restore this protocol's handles.
+  const resume=live?.version===2
+  if(resume){
     bannerId=live.bannerId
     bannerShown=live.bannerShown
-    // Keep session artwork handles, including for sessions opened before the model update.
-    model={...live.model,...specs(fans.value)}
-    repair=live.repair&&{...live.repair,model:{...live.repair.model,...specs(fans.upcoming)}}
     assets=new Map(live.assets)
-    replacementAssets=live.replacementAssets&&new Map(live.replacementAssets)
+  }
+  let model=resume?{...live.model,...specs(fans.value)}:present(fans.value)
+  let transition=resume?live.transition:undefined
+  let selected,track,frame
+  function select(){
+    selected=cueShown?undefined:events.find(e=>e.tracks[0].from<=cycles&&(!e.once||!seen.has(e.id)))
+    track=selected?.tracks.findLast(t=>t.from<=cycles)
+    frame=undefined
+  }
+  function currentFrame(){
+    if(!track||cueShown)return
+    const elapsed=spanMs-Math.ceil(wait/rules.rate)
+    const duration=Math.min(track.duration,spanMs)
+    return track.frames.findLast(f=>f.at*duration<=elapsed*track.duration)
+  }
+  function cue(){
+    frame=currentFrame()
+    if(!frame)return
+    const {alt,image,motion,flip}=frame
+    const {arrivalMp3}=selected
+    const duration=Math.min(track.duration,spanMs)
+    const elapsed=spanMs-Math.ceil(wait/rules.rate)
+    return {ticket:randomUUID(),caption:frame.caption??pools.get(selected.id).value,
+      duration,elapsed,left:track.left,motion,flip,alt,image:art(image),profile:characterProfile(selected),label:selected.label,
+      arrivalMp3:!frame.at&&typeof arrivalMp3==='string'&&arrivalMp3.length<=16384?arrivalMp3:undefined}
+  }
+  function reveal(){
+    const note=notices?.value??notes[fans.value.note]??notes[0]
+    const {steps,label,sprite,layout}=data.panel
+    const {width,height,mask,parts,diameter,crop,origin}=layout??{}
+    transition.note={heading:note.heading,lines:note.lines.map(line=>line.replaceAll('{id}',id||'pending')),
+      steps,label,sprite:handle(sprite),
+      layout:layout&&{width,height,mask,parts,diameter,crop,origin}}
+    transition.event=cue()
+  }
+  function prepare(){
+    select()
+    transition={ticket:randomUUID(),effect:rules.effect}
+    if(wait<=route)reveal()
+  }
+  if(wait){
+    if(transition){
+      select()
+      frame=currentFrame()
+    }else prepare()
   }
   function banner(){
     return {phrase:intro?phrases[0]:lines.value,bannerId}
   }
   function notice(){
-    const delay=Math.max(0,wait-route)
-    return {...repair,wait:delay+Math.ceil(Math.min(wait,route)/2),deliveryMs,delay}
+    if(!transition.note)return {ticket:transition.ticket,effect:transition.effect}
+    const remaining=Math.ceil(wait/rules.rate)
+    const event=transition.event&&{...transition.event,elapsed:spanMs-remaining}
+    return {...transition,event,wait:remaining,spanMs}
   }
   return {
     sid,
     get id(){return id},
     get blownMs(){return blownMs},
+    get messageOffset(){return messageOffset},
+    mailbox(){return {messageCount:Math.min(messageCount,messageOffset+1),messageOffset}},
+    // Receipts are one-based. A retry or a second tab must never skip a letter.
+    readMessage(number){
+      if(!Number.isSafeInteger(number)||number<1||number>messageCount||number>messageOffset+1)return false
+      messageOffset=Math.max(messageOffset,number)
+      return true
+    },
     assign(number){id=number},
     get assets(){return assets},
-    get broken(){return Boolean(repair)},
+    get busy(){return Boolean(transition)},
     liveSession(){
-      return {sid,bannerId,bannerShown,model,repair,assets:[...assets],
-        replacementAssets:repair&&[...replacementAssets]}
+      return {version:2,sid,bannerId,bannerShown,model,transition,assets:[...assets]}
     },
     state(){
-      return {id,sid,model,...banner(),repair:repair&&notice()}
+      const {office,stamp,dismiss,share}=data.ui
+      return {id,sid,model,...banner(),transition:transition&&notice(),...this.mailbox(),ui:{office,stamp,dismiss,share}}
     },
     snapshot(){
-      return {blownMs,activeMs,wear,failures,intro,lineMs,wait,letterShown,guestShown,complaints:complaints?.position(),
-        fans:fans.position(),lines:lines.position(),notices:notices?.position(),seen:[...seen]}
+      return compatible({blownMs,activeMs,elapsed,cycles,intro,lineMs,wait,panelShown,cueShown,messageOffset,
+        positions:Object.fromEntries([...pools].map(([key,pool])=>[key,pool.position()])),
+        fans:fans.position(),lines:lines.position(),notices:notices?.position(),seen:[...seen]})
     },
     shown(ticket){
       if(ticket===bannerId){bannerShown=true;return false}
-      if(!repair||notice().delay)return false
-      if(ticket===repair.ticket&&!letterShown){
-        letterShown=true
+      if(!transition?.note)return false
+      if(ticket===transition.ticket&&!panelShown){
+        panelShown=true
         return true
       }
-      if(repair.event&&ticket===repair.event.ticket){
-        guestShown=true
-        if(!guest.repeat)seen.add(eventKey(guest))
-        else if(failures!==guest.after&&!guest.repeat.milestones[failures])complaints.next()
-        repair.event=undefined
+      if(transition.event&&ticket===transition.event.ticket&&frame===track?.frames.at(-1)){
+        cueShown=true
+        if(selected.once)seen.add(selected.id)
+        if(!frame.caption)pools.get(selected.id).next()
+        transition.event=undefined
         return true
       }
       return false
@@ -188,7 +224,7 @@ export function game(data,id,seed,saved={},first,live){
     // The server supplies elapsed time only while a page is visible.
     advance(ms,blowing){
       activeMs+=ms
-      if(!id&&blowing&&!repair)blownMs=Math.min(unlockMs,blownMs+Math.min(ms,rules.wear-wear))
+      if(!id&&blowing&&!transition)blownMs=Math.min(rules.goal,blownMs+Math.min(ms,rules.period-elapsed))
       const changes={}
       if(bannerShown&&(lineMs+=ms)>=rules.interval){
         if(intro)intro=false
@@ -198,26 +234,32 @@ export function game(data,id,seed,saved={},first,live){
         bannerShown=false
         changes.phrase=banner()
       }
-      if(repair){
+      if(transition){
         // Keep the notice pending if the page went away before rendering it.
-        wait=letterShown?Math.max(0,wait-2*ms):Math.max(route,wait-ms)
+        wait=panelShown?Math.max(0,wait-rules.rate*ms):Math.max(route,wait-ms)
         if(!wait){
-          fans.next()
+          if(rules.rotate)fans.next()
           notices?.next()
-          assets=replacementAssets
-          model=repair.model
-          repair=undefined
-          letterShown=false
-          guestShown=false
+          assets=new Map()
+          model=present(fans.value)
+          transition=undefined
+          panelShown=false
+          cueShown=false
           changes.ready=model
+        }else if(wait<=route&&!transition.note){
+          reveal()
+          changes.transition=notice()
+        }else if(transition.note&&!cueShown&&frame!==currentFrame()){
+          transition.event=cue()
+          changes.transition=notice()
         }
-      }else if(blowing&&(wear+=ms)>=rules.wear){
-        wear=0
-        failures++
+      }else if((rules.clock==='active'||blowing)&&(elapsed+=ms)>=rules.period){
+        elapsed=0
+        cycles++
         wait=rules.wait
         notices??=deck(notes,noticeSeed)
-        prepareRepair()
-        changes.repair=notice()
+        prepare()
+        changes.transition=notice()
       }
       return changes
     }

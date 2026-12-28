@@ -4,9 +4,9 @@ import fs from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {isIPv4} from 'node:net'
 import {openCrowd} from './crowd.mjs'
-import {characterProfile,checkNotices} from './roster.mjs'
+import {characterProfile,checkNotices,decorationContent,helpContent,assignmentContent,inboxRoute,inboxContent} from './roster.mjs'
 import {localCatalogue} from './catalogue.mjs'
-import {game,unlockMs} from './game.mjs'
+import {game} from './game.mjs'
 import {protection} from './turnstile.mjs'
 import {messageText} from './public/speech.mjs'
 
@@ -14,7 +14,7 @@ const root=fileURLToPath(new URL('.',import.meta.url))
 const mime={html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',css:'text/css',webp:'image/webp',png:'image/png'}
 const routes=new Set(['index.html','crowd.css','play.js','layout.mjs','world.mjs','motion.mjs','resolution.mjs','fans.mjs','speech.mjs','allocation.mjs',
   'art/of.png','art/share.png',
-  ...['sky','sky-portrait','title','title-750','title-1125','eye','hat','hand','soot','wagon'].map(name=>'art/'+name+'.webp')])
+  ...['sky','sky-portrait','title','title-750','title-1125','eye','hat','hand','soot'].map(name=>'art/'+name+'.webp')])
 
 export async function source(mode){
   if(mode==='sample'&&process.env.NODE_ENV!=='production')return localCatalogue(root+'sample')
@@ -31,7 +31,6 @@ export async function source(mode){
 export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=protection(sample?'sample':'r2',process.env)}={}){
   const {data}=catalogue
   checkNotices(data)
-  if(data.portraits.some(p=>p.historical!==undefined&&typeof p.historical!=='boolean'))throw Error('Invalid historical flag')
   const crowd=openCrowd(dir,data.portraits,data.roster)
   const sessions=new Map(),visitors=new Map(),limits=new Map()
   const streams=new Set()
@@ -44,7 +43,7 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
   function checkpoint(s){
     if(!s.preview&&s.dirty){
       if(s.play.id)crowd.saveProgress(s.play.id,s.play.snapshot())
-      else if(s.play.blownMs)crowd.saveApplicant(s.cookie,s.seed,s.play.snapshot())
+      else if(s.play.blownMs||s.play.messageOffset)crowd.saveApplicant(s.cookie,s.seed,s.play.snapshot())
       s.dirty=false
       s.unsaved=0
     }
@@ -53,9 +52,9 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
     if(s.preview)return
     if(s.play.id){
       if(!crowd.unread(s.play.id))return
-      return {letter:data.assignment?{lines:data.assignment.lines}:true}
+      return {letter:assignmentContent(data)}
     }
-    return {blown:s.play.blownMs,goal:unlockMs,siteKey:guard.siteKey,challenge:s.challenge,duplicate:s.duplicate}
+    return {blown:s.play.blownMs,goal:data.rules.goal,siteKey:guard.siteKey,challenge:s.challenge,duplicate:s.duplicate}
   }
   function state(s){return {...s.play.state(),allocation:allocation(s)}}
   function registry(preview){
@@ -75,11 +74,11 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
     s.dirty=true
     s.unsaved+=ms
     const updates=Object.entries(changes)
-    if(s.unsaved>=5000||updates.length||before<unlockMs&&s.play.blownMs===unlockMs)checkpoint(s)
+    if(s.unsaved>=5000||updates.length||before<data.rules.goal&&s.play.blownMs===data.rules.goal)checkpoint(s)
     if(before!==s.play.blownMs)for(const peer of visible)send(peer,'blown',s.play.blownMs)
     for(const [name,value] of updates){
       for(const peer of visible){
-        if(name==='repair')peer.blowing=false
+        if(name==='transition')peer.blowing=false
         send(peer,name,value)
       }
     }
@@ -195,7 +194,7 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
         if(!peer||s.preview)return finish(403)
         if(s.play.id)return json({id:s.play.id})
         advance(s,now)
-        if(s.play.blownMs<unlockMs||s.verifying)return finish(409)
+        if(s.play.blownMs<data.rules.goal||s.verifying)return finish(409)
         if(s.duplicate)return finish(403)
         const length=Number(req.headers['content-length'])
         if(!Number.isInteger(length)||length>2500)return finish(413)
@@ -215,10 +214,18 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
           const id=crowd.assign(s.cookie,s.seed,s.play.snapshot(),input.device)
           if(id)s.play.assign(id)
           else s.duplicate=true
-          for(const tab of s.peers.values())send(tab,'assigned',{id,allocation:allocation(s),total:crowd.total})
+          for(const tab of s.peers.values())send(tab,'ownership',{id,allocation:allocation(s),total:crowd.total})
           tick()
           return json({id})
         }finally{s.verifying=false}
+      }
+      if(req.method==='POST'&&/^read\/[1-9]\d{0,15}$/.test(action)){
+        if(!s.peers.has(req.headers['x-play']))return finish(403)
+        if(!s.play.readMessage(Number(action.slice(5))))return finish(409)
+        s.dirty=true
+        checkpoint(s)
+        for(const tab of s.peers.values())send(tab,'mailbox',s.play.mailbox())
+        return finish(204)
       }
       if(req.method==='POST'&&action==='acknowledge'){
         if(!s.peers.has(req.headers['x-play'])||!s.play.id||s.preview)return finish(403)
@@ -276,14 +283,18 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
             checkpoint(s)
           }
         }else{
-          peer.blowing=action==='start'&&!s.play.broken
+          peer.blowing=action==='start'&&!s.play.busy
           if(action==='stop'&&!s.play.id)checkpoint(s)
         }
         return finish(204)
       }
       if(!get)return finish(405)
       if(action==='roster')return json(registry(s.preview))
-      if(action==='help')return json(data.help)
+      if(action==='help')return json(helpContent(data))
+      if(inboxRoute.test(action)){
+        const content=inboxContent(data,s.play.messageOffset,action)
+        return content?json(content):finish(404)
+      }
       const match=/^portrait\/([1-9]\d{0,15})(\/detail|\/profile)?$/.exec(action)
       let key,profile
       if(match){
@@ -294,7 +305,7 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
         else{
           key=match[2]?face.detail:face.src
           if(face.flip)res.setHeader('X-Flip','1')
-          if(face.decoration)res.setHeader('X-Decoration','1')
+          if(face.decoration)res.setHeader('X-Decoration',decorationContent(data,id))
         }
       }else if(action.startsWith('media/'))key=s.play.assets.get(action.slice(6))
       if(!key&&!profile)return finish(404)

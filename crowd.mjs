@@ -11,7 +11,7 @@ export function openCrowd(dir,portraits,schedule){
   const byIndex=new Map(portraits.map(p=>[p.index,p]))
   function resolve(key,id){
     if(byKey.has(key))return byKey.get(key)
-    const match=/^rosette:(\d+):(\d+)$/.exec(key)
+    const match=/^[a-z]+:(\d+):(\d+)$/.exec(key)
     const face=match&&Number(match[1])===id&&byIndex.get(Number(match[2]))
     if(face)return {...face,decoration:true}
     throw Error('Restore the original claimed portraits')
@@ -87,7 +87,7 @@ export function openCrowd(dir,portraits,schedule){
         rows.forEach((key,i)=>insert.run(i+1,key,portraitFor(portraits,i+1).key))
       }
       // Keep the revealed prefix fixed, even if a later catalogue adds
-      // historical portraits. Rosettes don't consume new roster slots.
+      // grouped portraits. Additional copies don't consume new roster slots.
       const pinned=db.prepare('SELECT portrait FROM roster ORDER BY slot').all().map(row=>row.portrait)
       if(pinned.some(key=>!byKey.has(key)))throw Error('Restore the original roster')
       const claimed=[]

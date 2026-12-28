@@ -1,5 +1,6 @@
+import {assignmentContent} from '../roster.mjs'
 import {randomUUID} from 'node:crypto'
-import {game,unlockMs} from '../game.mjs'
+import {game} from '../game.mjs'
 import {messageText} from '../public/speech.mjs'
 import {admit,allocate,player,sessionLifetime,transaction} from './store.mjs'
 
@@ -25,13 +26,14 @@ export function sessions(pool,data,store,guard,clock){
       requireState(s&&(opening||s.live.sid===sid&&now-s.last<=sessionLifetime))
       const play=game(data,row.id,Number(row.seed),row.progress,undefined,s.live)
       const tabs=Object.values(s.tabs)
+      if(s.live?.version!==2)for(const t of tabs)t.events={}
       const active=tabs.filter(t=>t.visible)
       const moving=active.filter(t=>t.blowing)
       const elapsed=group=>Math.max(0,Math.min(now,Math.max(...group.map(t=>t.until)))-s.last)
       const motor=elapsed(moving)
       const changes=play.advance(motor,true)
       Object.assign(changes,play.advance(Math.max(0,elapsed(active)-motor),false))
-      if(changes.repair)for(const t of tabs)t.blowing=false
+      if(changes.transition)for(const t of tabs)t.blowing=false
       s.last=now
       for(const [key,t] of Object.entries(s.tabs)){
         if(t.until<now){
@@ -40,8 +42,8 @@ export function sessions(pool,data,store,guard,clock){
           if(now-t.until>30000||opening&&Object.keys(s.tabs).length>=maxTabs)delete s.tabs[key]
         }else Object.assign(t.events,changes)
       }
-      const allocation=()=>row.id?(row.unread?{letter:data.assignment?{lines:data.assignment.lines}:true}:undefined):
-        {blown:play.blownMs,goal:unlockMs,siteKey:guard.siteKey,challenge:s.challenge,duplicate:s.duplicate}
+      const allocation=()=>row.id?(row.unread?{letter:assignmentContent(data)}:undefined):
+        {blown:play.blownMs,goal:data.rules.goal,siteKey:guard.siteKey,challenge:s.challenge,duplicate:s.duplicate}
       const state=()=>({...play.state(),allocation:allocation()})
       const roster=row.roster&&{size:store.order.length,ids:row.roster}
       let result
@@ -57,7 +59,7 @@ export function sessions(pool,data,store,guard,clock){
           tab.until=now+lease
           if(roster)tab.events.roster=roster
           result={total:row.total,nearby:row.nearby,events:tab.events,blown:play.blownMs,message:row.message,
-            id:row.id,visible:tab.visible,fast:tab.visible&&(tab.blowing||play.broken)}
+            id:row.id,visible:tab.visible,fast:tab.visible&&(tab.blowing||play.busy)}
           tab.events={}
         }else if(action==='pause')tab.visible=tab.blowing=false
         else if(action==='resume'){
@@ -66,7 +68,7 @@ export function sessions(pool,data,store,guard,clock){
           tab.events={sync:state()}
         }else if(action==='start'||action==='stop'){
           requireState(tab.visible,409)
-          tab.blowing=action==='start'&&!play.broken
+          tab.blowing=action==='start'&&!play.busy
         }else if(action.startsWith('shown/')){
           requireState(tab.visible,409)
           play.shown(action.slice(6))
@@ -83,13 +85,16 @@ export function sessions(pool,data,store,guard,clock){
           requireState(!(s.editAt>now),429)
           s.editAt=now+1000
           await db.query('UPDATE fan_game.claims SET message=$1 WHERE owner=$2',[text,owner])
+        }else if(action.startsWith('read/')){
+          requireState(play.readMessage(Number(action.slice(5))),409)
+          for(const t of Object.values(s.tabs))t.events.mailbox=play.mailbox()
         }else if(action==='acknowledge'){
           requireState(row.id,403)
           await db.query('UPDATE fan_game.claims SET unread=false WHERE owner=$1',[owner])
         }else if(action==='claim'||action==='verified'){
           requireState(!s.duplicate,403)
           if(row.id)return {id:row.id}
-          requireState(play.blownMs>=unlockMs,409)
+          requireState(play.blownMs>=data.rules.goal,409)
           if(action==='claim'){
             requireState(!(s.retryAt>now),429)
             s.retryAt=now+2000
@@ -103,14 +108,14 @@ export function sessions(pool,data,store,guard,clock){
               row.unread=true
             }else s.duplicate=true
             const {total}=(await db.query('SELECT coalesce(max(id),0) AS total FROM fan_game.claims')).rows[0]
-            for(const t of Object.values(s.tabs))t.events.assigned={id,allocation:allocation(),total}
+            for(const t of Object.values(s.tabs))t.events.ownership={id,allocation:allocation(),total}
             result={id}
           }
         }else requireState(false)
       }
       s.live=play.liveSession()
       const progress=play.snapshot()
-      const saved=row.id||progress.activeMs?progress:{}
+      const saved=row.id||progress.activeMs||progress.messageOffset?progress:{}
       await db.query('UPDATE fan_game.players SET session=$1,progress=$2,touched=now() WHERE owner=$3',[s,saved,owner])
       return result
     })

@@ -12,9 +12,7 @@
   <a href="PLAY.md"><img src="https://img.shields.io/badge/Node.js-24.2%2B-43853d" alt="Node.js 24.2 or newer for local play" /></a>
 </p>
 
-[Play Only Fans](https://onlyfans.tsilva.eu/) in your browser. Hold to run the desk fan and drag to aim the breeze. After ten seconds of blowing, complete the checks to claim a face in the shared crowd.
-
-Select your face to give it a public message. Open the fan count to browse the Fan Registry and find other players. Keep your browser cookie to come back as the same fan.
+[Play Only Fans](https://onlyfans.tsilva.eu/) in your browser. Hold to run the desk fan and drag to aim the breeze. Keep the browser cookie to resume your session.
 
 See the [play guide](PLAY.md) for controls, privacy details and instructions for running the sample game locally.
 

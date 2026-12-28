@@ -11,9 +11,10 @@ function fillFile(profile){
   identity.textContent=profile.identity
   bio.textContent=profile.bio
 }
-function openFile(src,label){
+function openFile(src,label,mine=false){
   mug.src=src
-  $('#profile figcaption').textContent=label
+  $('#profile .mug').classList.toggle('mine',mine)
+  $('#profile figcaption').textContent=label+(mine?' (you)':'')
   file.showModal()
   file.scrollTop=0
   $('.file-copy').scrollTop=0
@@ -26,15 +27,13 @@ file.onclose=()=>{
   mug.removeAttribute('src')
   fileName.textContent=identity.textContent=bio.textContent=''
 }
-export function guestFile(profile,src){
-  back.textContent='← Back to repairs'
+export function presenterFile(profile,src){
   find.hidden=true
   fillFile(profile)
-  openFile(src,'GUEST')
+  openFile(src,profile.label??'')
 }
 async function fanFile(src,id,mine,go){
   reading?.abort()
-  back.textContent='← Registry'
   find.hidden=false
   find.textContent=mine?'Edit my message':'Find in crowd'
   find.onclick=()=>{
@@ -43,7 +42,7 @@ async function fanFile(src,id,mine,go){
     go(id)
   }
   fillFile({name:'Fan #'+id,identity:'Retrieving file…',bio:''})
-  openFile(src,'FAN #'+id)
+  openFile(src,'FAN #'+id,mine)
   reading=new AbortController()
   const {signal}=reading
   try{
@@ -118,6 +117,137 @@ register.onclose=()=>{
 }
 $('#roster .dismiss').onclick=$('#roster .close').onclick=()=>register.close()
 $('#assignment .dismiss').onclick=()=>notice.close()
+
+// Deliver in order so a single saved offset also describes the entire archive.
+export function mailbox(visibility,command){
+  const icon=$('#mail'),badge=$('#mail small'),box=$('#inbox'),title=$('#mail-title')
+  const body=$('.mail-body'),back=$('#inbox .back'),stamp=$('#inbox .stamp')
+  const action=$('#inbox .dismiss'),error=$('.mail-error')
+  const sender=$('#inbox .mail-sender')
+  let base,count=0,offset=0,offered=0,selected=0,request
+  function badgeCount(){
+    const unread=Math.max(0,count-offset)
+    badge.hidden=!unread
+    badge.textContent=unread>99?'99+':String(unread)
+    icon.title=unread?'Messages · '+unread+' unread':'Messages'
+    icon.setAttribute('aria-label',icon.title)
+  }
+  function advance({messageCount,messageOffset:number}){
+    count=messageCount
+    if(number<=offset)return
+    offset=number
+    badgeCount()
+    if(!box.open)return
+    if(!selected)load(0)
+    else if(selected<=offset){
+      error.textContent=''
+      nextAction(selected)
+    }
+  }
+  function nextAction(number){
+    const more=number<count
+    action.textContent=more?'Next message':'Close'
+    action.onclick=more?()=>load(number+1):()=>box.close()
+    action.disabled=number>offset
+  }
+  function receipt(number,current){
+    // As with transition notices, wait for a visible frame before saving the receipt.
+    requestAnimationFrame(()=>requestAnimationFrame(async()=>{
+      if(current.signal.aborted||!box.open||number<=offset)return
+      if(document.hidden){
+        document.addEventListener('visibilitychange',()=>receipt(number,current),{once:true,signal:current.signal})
+        return
+      }
+      if(!await command('read/'+number)&&!current.signal.aborted&&number>offset){
+        error.textContent='Could not save your place. Reopen this message to try again.'
+      }
+    }))
+  }
+  function list(subjects){
+    stamp.hidden=false
+    stamp.textContent=count>offset?'1 unread':'Up to date'
+    if(!subjects.length)body.textContent='No messages yet.'
+    for(let i=subjects.length-1;i>=0;i--){
+      const row=document.createElement('button'),label=document.createElement('small')
+      if(i===offset)row.className='unread'
+      label.textContent=i===offset?'NEW':'#'+(i+1)
+      row.append(label,subjects[i])
+      row.onclick=()=>load(i+1)
+      body.append(row)
+    }
+  }
+  async function load(number){
+    request?.abort()
+    const current=request=new AbortController()
+    selected=number
+    error.textContent=''
+    title.textContent='Inbox'
+    sender.hidden=true
+    body.textContent='Collecting mail…'
+    stamp.hidden=true
+    back.hidden=!number
+    action.textContent='Close'
+    action.onclick=()=>box.close()
+    action.disabled=false
+    try{
+      const response=await fetch(base+(number?'inbox/'+number:'inbox'),{signal:current.signal})
+      if(!response.ok)throw Error()
+      const content=await response.json()
+      if(current.signal.aborted)return
+      body.replaceChildren()
+      if(!number)list(content)
+      else{
+        title.textContent=content.subject
+        sender.textContent=content.sender??''
+        sender.hidden=!content.sender
+        for(const line of content.lines){
+          const p=document.createElement('p')
+          p.textContent=line
+          body.append(p)
+        }
+        nextAction(number)
+        if(number>offset)receipt(number,current)
+      }
+      title.focus()
+      box.scrollTop=0
+    }catch{
+      if(!current.signal.aborted)body.textContent='Could not collect mail. Reopen Messages to try again.'
+    }
+  }
+  function open(number){
+    offered=true
+    box.showModal()
+    load(number)
+  }
+  icon.onclick=()=>{
+    open(0)
+    visibility()
+  }
+  back.onclick=()=>load(0)
+  $('#inbox .close').onclick=()=>box.close()
+  box.onclose=()=>{
+    if(box.open)return
+    request?.abort()
+    visibility()
+  }
+  return {
+    advance,
+    sync(path,state,canOpen){
+      if(path!==base){
+        if(box.open)box.close()
+        base=path
+        offset=offered=0
+      }
+      advance(state)
+      icon.disabled=false
+      badgeCount()
+      if(canOpen&&!state.allocation?.letter&&count>offset&&!offered){
+        open(offset+1)
+        return true
+      }
+    }
+  }
+}
 
 let loading
 function loadWidget(){
@@ -222,6 +352,9 @@ export async function present(id,letter,visible,onShow){
   presenting=false
   if(channel!==session.channel||!visible())return
   $('#assignment .mug strong').textContent='FAN #'+id
+  $('#assignedTitle').textContent=letter.title??''
+  $('#assignment .stamp').textContent=letter.stamp??''
+  $('#assignment .dismiss').textContent=letter.dismiss??'Close'
   const lines=letter.lines??[]
   $('#assignment .body').replaceChildren(...lines.map(text=>{
     const p=document.createElement('p')

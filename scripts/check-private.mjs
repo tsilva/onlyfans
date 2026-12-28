@@ -12,12 +12,13 @@ export function privateText(data,files){
     if(typeof value==='string')values.add(value)
     else if(value&&typeof value==='object')Object.values(value).forEach(collect)
   }
-  for(const field of ['phrases','assignment','registryNotice','notes','help'])collect(data[field])
-  for(const p of data.portraits)collect(p.profile)
+  for(const field of ['phrases','assignment','registryNotice','inbox','notes','help','ui','panel'])collect(data[field])
+  collect(data.registryNotice?.split('\n'))
+  for(const p of data.portraits)collect([p.profile,p.key])
   for(const m of data.models)collect(m.displayName)
   for(const e of data.events){
-    collect([e.profile,e.caption,e.alt,e.arrivalMp3,e.repeat?.milestones,e.repeat?.complaints])
-    for(const pose of e.repeat?.poses??[])collect(pose.alt)
+    collect([e.id,e.label,e.profile,e.arrivalMp3,e.pool])
+    for(const track of e.tracks)for(const frame of track.frames)collect([frame.alt,frame.caption])
   }
   // Common short words can occur in code. Check them as complete literals.
   const markers=Array.from(values,normalize).filter(Boolean).flatMap(s=>
@@ -29,16 +30,33 @@ export function privateText(data,files){
   }
 }
 
-export async function checkPrivate(catalogue){
+export async function fileInspector(catalogue){
   const inspect=privateText(catalogue.data,catalogue.files)
   const images=new Set()
   for(const key of catalogue.files)images.add(digest(await catalogue.read(key)))
-  const paths=execFileSync('git',['ls-files','-z'],{encoding:'utf8'}).split('\0').filter(Boolean)
-  for(const path of paths){
-    if(!(await lstat(path)).isFile())throw Error('Expected regular tracked files')
-    const bytes=await readFile(path)
+  return function check(path,bytes){
     if(images.has(digest(bytes)))throw Error('Private artwork in a tracked file')
     inspect(path)
-    if(!bytes.includes(0))inspect(bytes.toString())
+    if(!bytes.includes(0)){
+      const content=bytes.toString()
+      inspect(content)
+      for(const [,encoded] of content.matchAll(/data:image\/webp;base64,([A-Za-z0-9+/=]+)/gi)){
+        if(images.has(digest(Buffer.from(encoded,'base64'))))throw Error('Embedded private artwork')
+      }
+    }
+  }
+}
+
+export async function checkPrivate(catalogue){
+  const check=await fileInspector(catalogue)
+  const paths=(...args)=>execFileSync('git',args,{encoding:'utf8'}).split('\0').filter(Boolean)
+  const deleted=new Set(paths('ls-files','--deleted','-z'))
+  for(const path of paths('ls-files','--cached','--others','--exclude-standard','-z')){
+    if(deleted.has(path))continue
+    if(!(await lstat(path)).isFile())throw Error('Expected regular project files')
+    check(path,await readFile(path))
+  }
+  for(const path of paths('diff','--cached','--name-only','--diff-filter=ACMRT','-z')){
+    check(path,execFileSync('git',['show',':'+path],{maxBuffer:32*1024*1024}))
   }
 }
