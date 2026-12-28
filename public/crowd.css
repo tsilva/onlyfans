@@ -304,7 +304,6 @@ dialog .stamp{white-space:pre-line}
 .recruit .share svg{flex:none;width:1.1em}
 .recruit .share span{width:38ch;text-wrap:balance}
 .recruit .share:hover{background:var(--wax);color:var(--ivory)}
-.file-hint{margin-bottom:.35em;font:italic 1.05em Georgia,serif}
 #roster:has(+ #profile[open]),#roster:has(+ #profile[open])::backdrop{opacity:0}
 #profile{width:min(89vw,34em);transform:rotate(1deg)}
 /* Reserve the reading area before the fan's file arrives. Guests already have their text. */
