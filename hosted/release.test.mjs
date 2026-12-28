@@ -1,5 +1,5 @@
 import test from 'node:test'
-import {permitRequest,validSessionCookie,observe} from './browser-check.mjs'
+import {readManifest,permitRequest,validSessionCookie,observe} from './browser-check.mjs'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {browserSettings,verifyRelease} from './release.mjs'
@@ -98,4 +98,22 @@ test('hosted observation rejects unrelated origins, local cache and missing netw
     await assert.rejects(read(cdn+'/site-assets/bundle/a/play.js'),/Missing public/)
   })
   assert(closed)
+})
+
+test('manifest navigation is isolated and bound to the exact public JSON address',async()=>{
+  const cdn='https://cdn.example.org',digest=sha('fixture')
+  const url=cdn+'/site-assets/'+digest+'/publication.json?v='+digest
+  let closed=0,headers={'content-type':'application/json'}
+  const page={setCacheEnabled(){},setRequestInterception(){},on(){},async goto(target){
+    assert.equal(target,url)
+    return {fromCache:()=>false,fromServiceWorker:()=>false,url:()=>url,status:()=>200,
+      headers:()=>headers,buffer:async()=>Buffer.from('fixture')}
+  }}
+  const browser={createBrowserContext:async()=>({newPage:async()=>page,async close(){closed++}})}
+  await assert.rejects(readManifest(browser,cdn,url+'1'))
+  assert.equal(closed,0)
+  assert.equal(await (await readManifest(browser,cdn,url)).text(),'fixture')
+  headers={'content-type':'text/html'}
+  await assert.rejects(readManifest(browser,cdn,url))
+  assert.equal(closed,2)
 })

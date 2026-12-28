@@ -59,6 +59,33 @@ export function permitRequest(site,cdn,url,method){
   return method==='POST'&&/^\/events\/[a-f0-9-]{36}\/(?:resume|pause|nearby|shown\/[a-f0-9-]{36})$/.test(pathname)
 }
 
+// The manifest is a public release record, never loaded by the game.
+// Read it as its own document so it has no game scripts, cookies or CSP.
+export async function readManifest(browser,cdn,url){
+  const target=new URL(url)
+  const match=/^\/site-assets\/([a-f0-9]{64})\/publication[.]json$/.exec(target.pathname)
+  assert(match&&url===cdn+target.pathname+'?v='+match[1])
+  const context=await browser.createBrowserContext()
+  try{
+    const page=await context.newPage()
+    await page.setCacheEnabled(false)
+    await page.setRequestInterception(true)
+    page.on('request',req=>{
+      if(req.method()==='GET'&&req.url()===url&&!req.redirectChain().length)void req.continue()
+      else void req.abort()
+    })
+    const reply=await page.goto(url,{waitUntil:'domcontentloaded',timeout:15000})
+    assert(reply&&!reply.fromCache()&&!reply.fromServiceWorker()&&reply.url()===url)
+    assert.equal(reply.status(),200,'Unavailable public manifest')
+    const headers=new Headers(reply.headers())
+    assert(!headers.has('cf-mitigated')&&!headers.has('set-cookie'))
+    assert.equal(headers.get('content-type')?.split(';')[0],'application/json')
+    const bytes=await reply.buffer()
+    assert(bytes.length<=1048576)
+    return new Response(bytes,{headers})
+  }finally{await context.close()}
+}
+
 export async function observe(runtime,site,cdn,check){
   const context=await runtime.browser.createBrowserContext()
   try{
@@ -82,13 +109,13 @@ export async function observe(runtime,site,cdn,check){
     const read=async url=>{
       const stream=url===site+'/events'
       assert(stream||url===site+'/'||url.startsWith(cdn+'/site-assets/'))
-      if(new URL(url).pathname.endsWith('/publication.json')){
-        await page.evaluate(async href=>{
-          const response=await fetch(href,{credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000)})
-          if(!response.ok)throw Error('Unavailable public manifest')
-          await response.arrayBuffer()
-        },url)
-      }
+      if(new URL(url).pathname.endsWith('/publication.json'))return readManifest(runtime.browser,cdn,url)
+      if(stream&&!network.has(url))await page.waitForResponse(url,{timeout:10000})
+      const reply=network.get(url)
+      assert(reply&&!reply.fromCache()&&!reply.fromServiceWorker(),'Missing public network response for '+new URL(url).pathname)
+      assert.equal(reply.status(),200,'Unexpected HTTP status for '+new URL(url).pathname)
+      const headers=new Headers(reply.headers())
+      assert(!headers.has('cf-mitigated'))
       if(stream){
         // Only a session event supplies the private fan art. The live count
         // enables the register after the first population update.
@@ -96,13 +123,8 @@ export async function observe(runtime,site,cdn,check){
           document.querySelector('.prop > img')?.naturalWidth>0&&
           document.querySelector('.rotor img')?.naturalWidth>0,{timeout:15000})
         if(!validSessionCookie(await context.cookies(),site))throw Error('Invalid browser session')
+        return {headers,sessionVerified:true}
       }
-      const reply=network.get(url)
-      assert(reply&&!reply.fromCache()&&!reply.fromServiceWorker(),'Missing public network response')
-      assert.equal(reply.status(),200,'Unexpected HTTP status for '+new URL(url).pathname)
-      const headers=new Headers(reply.headers())
-      assert(!headers.has('cf-mitigated'))
-      if(stream)return {headers,sessionVerified:true}
       return new Response(await reply.buffer(),{headers})
     }
     await check(read)
