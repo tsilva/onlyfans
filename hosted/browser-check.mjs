@@ -59,30 +59,52 @@ export function permitRequest(site,cdn,url,method){
   return method==='POST'&&/^\/events\/[a-f0-9-]{36}\/(?:resume|pause|nearby|shown\/[a-f0-9-]{36})$/.test(pathname)
 }
 
-// The manifest is a public release record, never loaded by the game.
-// Read it as its own document so it has no game scripts, cookies or CSP.
-export async function readManifest(browser,cdn,url){
+// Apply the publisher's verification order. Only a confirmed Cloudflare
+// challenge can request a second observation in the hosted browser.
+export async function readManifest(runtime,site,cdn,url){
   const target=new URL(url)
   const match=/^\/site-assets\/([a-f0-9]{64})\/publication[.]json$/.exec(target.pathname)
   assert(match&&url===cdn+target.pathname+'?v='+match[1])
-  const context=await browser.createBrowserContext()
+  const response=await fetch(url,{headers:{Origin:site},redirect:'error',signal:AbortSignal.timeout(15000)})
+  if(response.status===403&&response.headers.get('cf-mitigated')==='challenge'){
+    await response.body?.cancel()
+    return isolatedManifest(runtime,site,url)
+  }
+  checkManifestHeaders(response,site)
+  return response
+}
+
+function checkManifestHeaders(reply,site){
+  assert.equal(reply.status,200,'Unavailable public manifest')
+  assert.equal(reply.headers.get('access-control-allow-origin'),site)
+  assert(!reply.headers.has('cf-mitigated')&&!reply.headers.has('set-cookie'))
+  assert.equal(reply.headers.get('content-type')?.split(';')[0],'application/json')
+}
+
+async function isolatedManifest(runtime,site,url){
+  const context=await runtime.browser.createBrowserContext()
   try{
     const page=await context.newPage()
+    const fixture=site+'/__release_check__'
+    const body='<title>Asset check</title>Release check<script>window.checks=fetch('+
+      JSON.stringify(url)+',{credentials:"omit",redirect:"error",signal:AbortSignal.timeout(15000)})'+
+      '.then(res=>res.arrayBuffer()).then(buf=>Array.from(new Uint8Array(buf)))</script>'
+    let reply
     await page.setCacheEnabled(false)
     await page.setRequestInterception(true)
     page.on('request',req=>{
-      if(req.method()==='GET'&&req.url()===url&&!req.redirectChain().length)void req.continue()
-      else void req.abort()
+      if(req.url()===fixture)return void req.respond({status:200,contentType:'text/html',body})
+      if(req.method()==='GET'&&req.url()===url&&!req.redirectChain().length)return void req.continue()
+      void req.abort()
     })
-    const reply=await page.goto(url,{waitUntil:'domcontentloaded',timeout:15000})
-    assert(reply&&!reply.fromCache()&&!reply.fromServiceWorker()&&reply.url()===url)
-    assert.equal(reply.status(),200,'Unavailable public manifest')
-    const headers=new Headers(reply.headers())
-    assert(!headers.has('cf-mitigated')&&!headers.has('set-cookie'))
-    assert.equal(headers.get('content-type')?.split(';')[0],'application/json')
-    const bytes=await reply.buffer()
-    assert(bytes.length<=1048576)
-    return new Response(bytes,{headers})
+    page.on('response',res=>{if(res.url()===url&&res.statusText()!=='Internal Redirect')reply=res})
+    await runtime.navigate(page,fixture)
+    assert.equal(page.url(),fixture)
+    const bytes=await page.evaluate(()=>window.checks)
+    assert(reply&&!reply.fromCache()&&!reply.fromServiceWorker()&&bytes.length<=1048576)
+    const result=new Response(Uint8Array.from(bytes),{status:reply.status(),headers:reply.headers()})
+    checkManifestHeaders(result,site)
+    return result
   }finally{await context.close()}
 }
 
@@ -109,7 +131,7 @@ export async function observe(runtime,site,cdn,check){
     const read=async url=>{
       const stream=url===site+'/events'
       assert(stream||url===site+'/'||url.startsWith(cdn+'/site-assets/'))
-      if(new URL(url).pathname.endsWith('/publication.json'))return readManifest(runtime.browser,cdn,url)
+      if(new URL(url).pathname.endsWith('/publication.json'))return readManifest(runtime,site,cdn,url)
       if(stream&&!network.has(url))await page.waitForResponse(url,{timeout:10000})
       const reply=network.get(url)
       assert(reply&&!reply.fromCache()&&!reply.fromServiceWorker(),'Missing public network response for '+new URL(url).pathname)

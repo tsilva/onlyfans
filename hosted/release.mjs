@@ -44,20 +44,38 @@ export async function verifyRelease(release,manifest,read=probe){
   if(!html.includes('<meta name="release" content="'+release+'">'))throw Error('Stale game page')
   assert.match(index.headers.get('cache-control')||'',/no-store/i)
   assert(!['HIT','STALE','UPDATING'].includes(index.headers.get('cf-cache-status')))
-  const data=await read(cdn+'/site-assets/'+manifest+'/publication.json?v='+manifest,headers)
-  const bytes=new Uint8Array(await data.arrayBuffer())
-  assert.equal(sha(bytes),manifest)
-  const {objects}=JSON.parse(new TextDecoder().decode(bytes))
-  assert.equal(objects.length,16)
-  const script=objects.find(o=>o.key.endsWith('/play.js'))
-  assert.match(script.key,/^site-assets\/bundle\/[a-f0-9]{64}\/play\.js$/)
-  assert.equal(script.url,cdn+'/'+script.key)
-  assert(html.includes('src="'+script.url+'"'))
-  const js=await read(script.url,headers)
-  assert.equal(js.headers.get('access-control-allow-origin'),site)
-  assert.equal(sha(new Uint8Array(await js.arrayBuffer())),script.sha256)
-  assert.equal(js.headers.get('cf-cache-status'),'HIT')
-  // Verify a fresh anonymous session. Never send a claim or print session data.
+  // Check all three resources even if another check fails. Report only
+  // fixed check names, never the contents of a session or request headers.
+  const source=html.match(/<script[^>]+src="([^"]+\/play[.]js)"/)?.[1]
+  assert(source?.startsWith(cdn+'/site-assets/bundle/'))
+  assert(/^site-assets\/bundle\/[a-f0-9]{64}\/play[.]js$/.test(source.slice(cdn.length+1)))
+  const checks=[
+    ['manifest',async()=>{
+      const data=await read(cdn+'/site-assets/'+manifest+'/publication.json?v='+manifest,headers)
+      const bytes=new Uint8Array(await data.arrayBuffer())
+      assert.equal(sha(bytes),manifest)
+      const {objects}=JSON.parse(new TextDecoder().decode(bytes))
+      assert.equal(objects.length,16)
+      const script=objects.find(o=>o.key.endsWith('/play.js'))
+      assert.equal(source,cdn+'/'+script.key)
+      assert.equal(script.url,source)
+      return script.sha256
+    }],
+    ['script',async()=>{
+      const js=await read(source,headers)
+      assert.equal(js.headers.get('access-control-allow-origin'),site)
+      assert.equal(js.headers.get('cf-cache-status'),'HIT')
+      return sha(new Uint8Array(await js.arrayBuffer()))
+    }],
+    ['session',()=>verifySession(read)]
+  ]
+  const results=await Promise.allSettled(checks.map(([,run])=>run()))
+  const failed=results.flatMap((r,i)=>r.status==='rejected'?[checks[i][0]]:[])
+  if(failed.length)throw Error('Failed live checks: '+failed.join(', '),{cause:results.find(r=>r.status==='rejected').reason})
+  assert.equal(results[0].value,results[1].value,'Wrong JavaScript bytes')
+}
+
+async function verifySession(read){
   const stream=await read(site+'/events',{Accept:'text/event-stream'})
   assert.match(stream.headers.get('content-type')||'',/^text\/event-stream/)
   assert.match(stream.headers.get('cache-control')||'',/no-store/)
@@ -109,6 +127,7 @@ async function main(mode,env){
         break
       }catch(error){
         if(attempt===3)throw error
+        console.warn('Release checks pending',attempt+1,error.message.startsWith('Failed live checks:')?error.message:'navigation')
         await delay(2000)
       }
     }

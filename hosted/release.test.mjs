@@ -50,7 +50,7 @@ test('release proof requires current HTML, verified CDN bytes and a private sess
   assert.equal(calls.length,4)
   for(const challenge of calls.slice()){
     fixture={challenge}
-    await assert.rejects(verifyRelease(release,digest),/HTTP 403 .*Cloudflare challenge/)
+    await assert.rejects(verifyRelease(release,digest),error=>/HTTP 403 .*Cloudflare challenge/.test((error.cause??error).message))
   }
   for(fixture of [{page:'HIT'},{html:'old'},{manifest:'{}'},{js:'other'},{cache:'MISS'},{origin:'*'},
     {stream:'HIT'},{cookie:cookie.replace('Secure','')},{body:'event: other\n\n'}])
@@ -100,20 +100,29 @@ test('hosted observation rejects unrelated origins, local cache and missing netw
   assert(closed)
 })
 
-test('manifest navigation is isolated and bound to the exact public JSON address',async()=>{
-  const cdn='https://cdn.example.org',digest=sha('fixture')
+test('a manifest needs verified headers and only a confirmed challenge allows a browser observation',async t=>{
+  const site='https://example.org',cdn='https://cdn.example.org',digest=sha('fixture')
   const url=cdn+'/site-assets/'+digest+'/publication.json?v='+digest
-  let closed=0,headers={'content-type':'application/json'}
-  const page={setCacheEnabled(){},setRequestInterception(){},on(){},async goto(target){
+  const headers={'content-type':'application/json','access-control-allow-origin':site}
+  let closed=0,reply,options={headers}
+  t.mock.method(globalThis,'fetch',async (target,init)=>{
     assert.equal(target,url)
-    return {fromCache:()=>false,fromServiceWorker:()=>false,url:()=>url,status:()=>200,
-      headers:()=>headers,buffer:async()=>Buffer.from('fixture')}
-  }}
+    assert.equal(init.redirect,'error')
+    assert.equal(init.headers.Origin,site)
+    return new Response('fixture',options)
+  })
+  const page={setCacheEnabled(){},setRequestInterception(){},on(event,fn){if(event==='response')reply=fn},
+    url:()=>site+'/__release_check__',evaluate:async()=>Array.from(Buffer.from('fixture'))}
   const browser={createBrowserContext:async()=>({newPage:async()=>page,async close(){closed++}})}
-  await assert.rejects(readManifest(browser,cdn,url+'1'))
+  const runtime={browser,navigate:async()=>reply({url:()=>url,statusText:()=>'OK',status:()=>200,headers:()=>headers,
+    fromCache:()=>false,fromServiceWorker:()=>false})}
+  const read=()=>readManifest(runtime,site,cdn,url)
+  await assert.rejects(readManifest(runtime,site,cdn,url+'1'))
+  assert.equal(await (await read()).text(),'fixture')
+  for(options of [{status:403},{status:404},{headers:{...headers,'content-type':'text/html'}},{headers:{}}])
+    await assert.rejects(read())
   assert.equal(closed,0)
-  assert.equal(await (await readManifest(browser,cdn,url)).text(),'fixture')
-  headers={'content-type':'text/html'}
-  await assert.rejects(readManifest(browser,cdn,url))
-  assert.equal(closed,2)
+  options={status:403,headers:{'cf-mitigated':'challenge'}}
+  assert.equal(await (await read()).text(),'fixture')
+  assert.equal(closed,1)
 })
