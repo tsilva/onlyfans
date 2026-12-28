@@ -819,7 +819,8 @@ function showPhrase({phrase,bannerId}){
 function pauseRepair(){
   // Keep the wagon in place until the server sends the remaining time on resume.
   fan.deliveryPaused=true
-  wagonSound.stop()
+  // Clearing the notice must not cut off the arrival whistle.
+  wagonSound.stopChug()
   guestSound.stop()
   clearTimeout(repairTimer)
   clearTimeout(guestTimer)
@@ -916,7 +917,8 @@ function deliveryProgress(remaining){
   const position=quietMotion.matches?stop/(milestones.length-1):progress
   truck.style.left=position*100+'%'
   const motion=wagonMotion(quietMotion.matches?0:progress,fan.deliveryMs,trackInRadii)
-  if(quietMotion.matches||!remaining)wagonSound.stop()
+  if(!remaining)wagonSound.arrive(sound&&visible()?ctx:null,fan.ticket)
+  else if(quietMotion.matches)wagonSound.stopChug()
   else if(motion.chug!==null)wagonSound.play(sound&&visible()?ctx:null,fan.ticket,motion.chug)
   truck.style.setProperty('--roll',motion.angle+'rad')
   truck.style.setProperty('--bounce',motion.bounce+'em')
@@ -1110,6 +1112,8 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)writer?.flu
 
 function replaceFan(model){
   stop()
+  // The ready event can beat the animation's last frame.
+  if(!letter.hidden&&!fan.deliveryPaused)deliveryProgress(0)
   clearRepair()
   fitModel(model)
   positionFan()

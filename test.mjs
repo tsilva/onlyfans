@@ -749,7 +749,7 @@ test('sound changes with both blade count and shape, even at the same speed',()=
   }
 })
 
-test('wagon chugs once per new puff and skips muted, paused and missed strokes',()=>{
+function wagonAudio(){
   const player=wagonPlayer(),sources=[]
   const ctx={
     state:'running',currentTime:1,
@@ -765,6 +765,11 @@ test('wagon chugs once per new puff and skips muted, paused and missed strokes',
         start(){sources.push(this)},stop(t){this.stopAt=t}}
     }
   }
+  return {player,ctx,sources}
+}
+
+test('wagon chugs once per new puff and skips muted, paused and missed strokes',()=>{
+  const {player,ctx,sources}=wagonAudio()
   function frame(ms,audio=ctx,ticket='one'){
     const {chug,puffs}=wagonMotion(ms/6000,6000,30)
     if(chug===null)return
@@ -798,6 +803,32 @@ test('wagon chugs once per new puff and skips muted, paused and missed strokes',
   assert(samples.length/fanSampleRate<.36)
   frame(16,ctx,'two')
   assert.equal(sources.length,4)
+})
+
+test('arrival whistles once, outlasts the notice and respects mute',()=>{
+  const {player,ctx,sources}=wagonAudio()
+  player.play(ctx,'one',15)
+  player.arrive(ctx,'one')
+  player.stopChug()
+  player.arrive(ctx,'one')
+  player.play(ctx,'one',16)
+  assert.equal(sources.length,2)
+  assert(sources[0].stopAt)
+  assert.equal(sources[1].stopAt,undefined)
+  const samples=sources[1].buffer.getChannelData(0)
+  assert(samples.length/fanSampleRate<.5)
+  const rms=Math.sqrt(samples.reduce((sum,v)=>sum+v*v,0)/samples.length)
+  assert(rms>.005&&rms<.03)
+  player.stop()
+  assert(sources[1].stopAt)
+  player.arrive(null,'muted')
+  player.arrive(ctx,'muted')
+  player.arrive({...ctx,state:'suspended'},'paused')
+  player.arrive(ctx,'paused')
+  assert.equal(sources.length,2)
+  player.arrive(ctx,'two')
+  assert.equal(sources.length,3)
+  assert.equal(sources[2].buffer,sources[1].buffer)
 })
 
 test('guest sound plays once per visible visit and cancels pending or active audio',async()=>{

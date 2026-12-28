@@ -182,8 +182,25 @@ function steamChug(ctx){
   return buffer
 }
 
+// Steam pressure builds quickly, then the pipes dip in pitch as the valve closes.
+function steamWhistle(ctx){
+  const buffer=ctx.createBuffer(1,Math.round(.42*fanSampleRate),fanSampleRate)
+  const samples=buffer.getChannelData(0)
+  for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1
+  const breath=airBand(samples,1700,1.4)
+  let phase=0
+  for(let i=0;i<samples.length;i++){
+    const t=i/fanSampleRate
+    const pressure=clamp(t/.045)*clamp((.36-t)/.11)
+    phase+=tau*(580+74*pressure+3*Math.sin(tau*6*t))/fanSampleRate
+    const pipes=Math.sin(phase)+.48*Math.sin(1.256*phase)+.2*Math.sin(2.01*phase)
+    samples[i]=.024*pressure**2*pipes+.009*breath[i]*clamp(t/.012)*clamp((.42-t)/.19)
+  }
+  return buffer
+}
+
 export function wagonPlayer(){
-  let buffer,voice,lastTicket,lastPuff
+  let chug,whistle,voice,lastTicket,lastPuff,delivered
   function stop(){
     if(!voice)return
     const {ctx,gain,source}=voice
@@ -191,17 +208,11 @@ export function wagonPlayer(){
     source.stop(ctx.currentTime+.025)
     voice=null
   }
-  function play(ctx,ticket,puff){
-    if(ticket===lastTicket&&puff<=lastPuff)return
-    lastTicket=ticket
-    lastPuff=puff
-    if(ctx?.state!=='running')return
-    stop()
-    buffer??=steamChug(ctx)
+  function start(ctx,clip,rate=1,level=1){
     const source=ctx.createBufferSource(),gain=ctx.createGain()
-    source.buffer=buffer
-    source.playbackRate.value=puff%2?.94:1.04
-    gain.gain.value=puff%2?.8:1
+    source.buffer=clip
+    source.playbackRate.value=rate
+    gain.gain.value=level
     source.connect(gain).connect(ctx.destination)
     source.onended=()=>{
       if(voice?.source===source)voice=null
@@ -211,7 +222,27 @@ export function wagonPlayer(){
     source.start()
     voice={ctx,source,gain}
   }
-  return {play,stop}
+  function play(ctx,ticket,puff){
+    if(ticket===delivered||ticket===lastTicket&&puff<=lastPuff)return
+    lastTicket=ticket
+    lastPuff=puff
+    if(ctx?.state!=='running')return
+    stop()
+    chug??=steamChug(ctx)
+    start(ctx,chug,puff%2?.94:1.04,puff%2?.8:1)
+  }
+  function arrive(ctx,ticket){
+    if(ticket===delivered)return
+    delivered=ticket
+    stop()
+    if(ctx?.state!=='running')return
+    whistle??=steamWhistle(ctx)
+    start(ctx,whistle)
+  }
+  function stopChug(){
+    if(voice&&voice.source.buffer===chug)stop()
+  }
+  return {play,arrive,stopChug,stop}
 }
 
 // The same visit can be delivered again when a tab resumes mid-dialogue.
