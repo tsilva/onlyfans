@@ -35,24 +35,15 @@
 </picture>
 <div class="controls fan-tools">
 <button id="count" aria-label="Open fan register" aria-live="polite" aria-haspopup="dialog" disabled><span></span></button>
-<button class="speak" aria-label="Edit your fan’s message" title="Give your fan a message" aria-haspopup="dialog" hidden><span>
-<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" aria-hidden="true"><path d="M29 14c0 6-5.8 10-13 10l-8 5 1-6.5C5 21 3 18 3 14 3 8 8 4 16 4s13 4 13 10Z"/><path stroke-width="3.6" stroke-linecap="round" d="M10 14h.1m5.9 0h.1m5.9 0h.1"/></svg>
-</span></button>
-<div class="share-link">
-<button class="share" aria-label="Share the game" title="Share the game"><span>
-<svg id="share-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M8 11 17 6M8 13l9 5"/><g fill="currentColor"><circle cx="6" cy="12" r="2.7"/><circle cx="18" cy="5" r="2.7"/><circle cx="18" cy="19" r="2.7"/></g></svg>
-</span></button>
-<div role="status" class="copied"></div>
-</div>
 </div>
 <nav class="controls" aria-label="Fan controls">
+<button type="button" class="sound" aria-label="Fan sound" aria-pressed="true" title="Mute sound"><span>
+<svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M1 11h6L16 4v24l-9-7H1z"/><g stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"><path class="mute" d="m21 12 8 8m-8 0 8-8"/><path class="waves" d="M21 10q5 6 0 12M25 5q10 11 0 22"/></g></svg>
+</span></button>
+<button class="help" aria-label="Help" aria-haspopup="dialog"><span>?</span></button>
 <a class="github" href="https://github.com/tsilva" target="_blank" rel="noopener noreferrer" aria-label="Tiago Silva on GitHub" title="Tiago Silva on GitHub"><span>
 <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.39l-.01-1.49c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.81.06 1.24.83 1.24.83.72 1.23 1.88.88 2.34.67.07-.52.28-.88.51-1.08-1.78-.2-3.65-.89-3.65-3.96 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82A7.6 7.6 0 0 1 8 3.72c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.08-1.88 3.75-3.66 3.95.29.25.54.73.54 1.48l-.01 2.33c0 .22.15.47.55.39A8 8 0 0 0 8 0Z"/></svg>
 </span></a>
-<button class="help" aria-label="Help" aria-haspopup="dialog"><span>?</span></button>
-<button type="button" class="sound" aria-label="Fan sound" aria-pressed="false" title="Turn sound on"><span>
-<svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M1 11h6L16 4v24l-9-7H1z"/><g stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"><path class="mute" d="m21 12 8 8m-8 0 8-8"/><path class="waves" d="M21 10q5 6 0 12M25 5q10 11 0 22"/></g></svg>
-</span></button>
 </nav>
 <aside id="application" hidden>
   <div class="ticket"><span role="status"></span> <button hidden>Retry</button>
@@ -62,13 +53,19 @@
 </aside>
 <div id="receipt" role="status" hidden></div>
 <header><h1><img src="/art/title.webp" srcset="/art/title-750.webp 750w, /art/title-1125.webp 1125w, /art/title.webp 1500w" sizes="(max-width:600px) and (orientation:landscape) min(38vw,50dvh), (max-height:500px) and (orientation:landscape) min(48vw,57dvh), (max-aspect-ratio:1/1) min(82vw,55dvh), (max-width:850px) and (min-height:500px) min(82vw,55dvh), min(51vw,65dvh)" width="1500" height="352" crossorigin fetchpriority="high" style="height:auto" alt="Only Fans"></h1><p class="tag">Hold to blow.</p></header>
-<canvas id="stage" aria-label="Hold and drag to blow. Aim at an edge to travel, or use arrow keys. Press Home to return. Hover or tap to inspect a face."></canvas>
+<canvas id="stage" aria-label="Hold and drag to blow. Aim at an edge to travel, or use arrow keys. Press Home to return. Select a face to inspect it or your own to edit your message."></canvas>
 <canvas id="portrait" hidden aria-hidden="true"></canvas>
 
-<button class="badge" id="you" hidden title="Return to your face"><span></span><small>(you)</small></button>
+<button class="badge" id="you" hidden title="Edit your public message" aria-controls="message" aria-expanded="false"><span></span><small>(you)</small></button>
 <button id="home" hidden title="Return to your face (Home)"></button>
 <div class="badge" id="other" hidden><span></span></div>
-<div id="bubble" hidden><span dir="auto"></span></div>
+<div id="bubble" hidden>
+  <span dir="auto"></span>
+  <div id="editor" hidden>
+    <textarea id="message" rows="1" dir="auto" enterkeyhint="done" autocomplete="off" placeholder="Say something…" aria-label="Your fan’s message" aria-describedby="save-state length"></textarea>
+    <div class="feedback"><span id="save-state" role="status"></span><span id="length"></span></div>
+  </div>
+</div>
 <aside id="guest" hidden><div></div><img alt=""></aside>
 <div class="paper"></div>
 <div class="machine" hidden aria-hidden="true">
@@ -95,7 +92,20 @@
   <button class="fold" aria-label="Put the letter away">×</button>
   <div class="letterhead"></div>
   <div class="body"></div>
-  <footer><span class="stamp"></span><span><span class="due"></span> <span id="eta"></span></span></footer>
+  <footer>
+    <span class="stamp"></span>
+    <div class="delivery" aria-hidden="true">
+      <i></i><i></i><i></i><i></i><i></i>
+      <svg class="truck" viewBox="-18 4 36 29" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+        <path fill="#ad311b" d="M-17 7H3V12H10L14 19L17 20V26H-17Z"/>
+        <path fill="none" d="M3 12V24H-17"/>
+        <path fill="#ffe9b7" d="M5 15H9L11 19H5Z"/>
+        <path fill="#ffe9b7" stroke="none" d="M-7 9Q-6 14-1 15Q-6 16-7 21Q-8 16-13 15Q-8 14-7 9"/>
+        <g fill="#ffe9b7" stroke-width="3"><circle cx="-10" cy="26" r="3.5"/><circle cx="10" cy="26" r="3.5"/></g>
+      </svg>
+    </div>
+    <span><span class="due"></span> <span id="eta"></span></span>
+  </footer>
 </aside>
 </main>
 <dialog id="roster" aria-labelledby="rosterTitle">
@@ -103,9 +113,9 @@
   <div class="office">Ministry of Facial Allocation</div>
   <h2 id="rosterTitle">Fan register</h2>
   <div class="recruit">
-    <span>More people unlock more faces.</span>
+    <span></span>
     <div class="share-link">
-      <button class="share"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#share-icon"/></svg>Share</button>
+      <button class="share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M8 11 17 6M8 13l9 5"/><g fill="currentColor"><circle cx="6" cy="12" r="2.7"/><circle cx="18" cy="5" r="2.7"/><circle cx="18" cy="19" r="2.7"/></g></svg>Share</button>
       <div role="status" class="copied"></div>
     </div>
   </div>
@@ -139,22 +149,6 @@
 <div class="fig"></div>
 <div class="body"></div>
 <footer><span class="stamp"></span><button class="dismiss"></button></footer>
-</dialog>
-<dialog id="editor" aria-labelledby="messageTitle">
-<form>
-  <button type="button" class="close" aria-label="Cancel">×</button>
-  <div class="office"></div>
-  <h2 id="messageTitle"><label for="message">Have your say</label></h2>
-  <p id="audience">Anyone can read your message. It appears when people hover or tap your fan, and sometimes on its own.</p>
-  <div class="speech-preview">
-    <canvas width="360" height="360" role="img" aria-label="Your assigned face"></canvas>
-    <label class="draft-bubble">
-      <textarea rows="2" enterkeyhint="done" id="message" dir="auto" autocomplete="off" placeholder="I’m blown away!" aria-describedby="audience length" autofocus></textarea>
-    </label>
-  </div>
-  <div class="feedback"><span role="alert"></span><span id="length"></span></div>
-  <footer><button type="button" class="remove">Remove</button><button type="submit" class="dismiss">Save</button></footer>
-</form>
 </dialog>
 <script type="module" src="/play.js"></script>
 </body></html>

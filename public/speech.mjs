@@ -10,6 +10,51 @@ export function messageText(raw){
   return text.replace(/\s+/gu,' ')
 }
 
+// Keep one in-flight write and one replaceable draft. An empty string is
+// a deletion, while null cancels an invalid or still-composing draft.
+export function autosave(write,report){
+  let draft=null,timer,sending=false,disposed=false,retries=0
+  function schedule(delay){
+    clearTimeout(timer)
+    timer=setTimeout(flush,delay)
+  }
+  async function flush(){
+    clearTimeout(timer)
+    timer=undefined
+    if(sending||disposed||draft===null)return
+    const text=draft
+    sending=true
+    report('Saving…')
+    let status
+    try{status=await write(text)}catch{status=0}
+    sending=false
+    if(disposed)return
+    if(status===204)report(text?'Saved':'Removed',text)
+    if(draft!==text){
+      // Typing continued, or the field lost focus during the request.
+      if(draft!==null&&!timer)schedule(status===204?1000:0)
+      return
+    }
+    if(status===204){
+      draft=null
+      clearTimeout(timer)
+    }else if((status===429||status===0||status>=500)&&retries++<3){
+      schedule(1100*retries)
+    }else report('Not saved')
+  }
+  return {
+    get draft(){return draft},
+    edit(text){
+      draft=text
+      retries=0
+      clearTimeout(timer)
+      if(text!==null)schedule(850)
+    },
+    flush,
+    dispose(){disposed=true;clearTimeout(timer)}
+  }
+}
+
 // Leave room for the number beneath the chin when the bubble has to flip.
 export function bubblePosition({x,y,d},w,h,width,height,toolbar){
   const left=clamp(x-width/2,8,w-width-8)

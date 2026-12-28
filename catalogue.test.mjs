@@ -154,6 +154,22 @@ test('the server measures cumulative motor use, repair delay and breakdown miles
   assert.equal(event.after,undefined)
 })
 
+test('a resumed delivery retains the whole route and its remaining time',()=>{
+  const play=game(sample.data,1,42)
+  const {repair}=play.advance(wear,true)
+  assert.equal(repair.deliveryMs,wait-delay)
+  play.advance(delay,false)
+  assert.ok(play.shown(repair.ticket))
+  const elapsed=Math.floor(repair.deliveryMs/2)
+  play.advance(elapsed,false)
+  const resumed=game(sample.data,1,42,play.snapshot())
+  const pending=resumed.state().repair
+  assert.equal(pending.delay,0)
+  assert.equal(pending.deliveryMs,repair.deliveryMs)
+  assert.equal(pending.wait,repair.deliveryMs-elapsed)
+  assert.equal(resumed.advance(pending.wait,false).ready.src,pending.model.src)
+})
+
 test('one motor draws every notice once per shuffle and keeps the pending letter across reloads',()=>{
   const data=structuredClone(sample.data)
   data.models.length=1
@@ -328,6 +344,24 @@ test('recurring visits survive reloads, shuffle only between milestones and cont
     finishRepair(play)
     assert.deepEqual(play.snapshot().seen,[])
   }
+})
+
+test('a guest voice cue belongs only to its visit and stays out of saved progress',()=>{
+  const data=structuredClone(sample.data),cue='AQIDBA=='
+  data.events[0].arrivalMp3=cue
+  for(const n of [2,5,10]){
+    const play=game(data,1,42,{failures:n-1})
+    assert.ok(!JSON.stringify(play.state()).includes(cue))
+    const {event}=play.advance(wear,true).repair
+    assert.equal(event.arrivalMp3,cue)
+    assert.equal(event.asidePose?.arrivalMp3,undefined)
+    assert.ok(!JSON.stringify(play.snapshot()).includes(cue))
+    play.advance(delay,false)
+    assert.ok(play.shown(event.ticket))
+    assert.ok(!JSON.stringify(play.state()).includes(cue))
+  }
+  data.events[0].arrivalMp3='A'.repeat(16388)
+  assert.equal(game(data,1,42,{failures:1}).advance(wear,true).repair.event.arrivalMp3,undefined)
 })
 
 test('poses persist across milestones and reloads, with an opening pose for two-part visits',()=>{
@@ -838,7 +872,18 @@ test('simultaneous duplicate claims never share ownership and other devices on t
   await restart()
   const newcomer=await connect('',{},true)
   assert.equal(newcomer.state.id,0)
+  assert.equal(newcomer.state.allocation.blown,0)
   assert.deepEqual((await roster(newcomer)).ids,[1,2])
+  await newcomer.post('resume')
+  await newcomer.post('start')
+  advance(unlockMs)
+  await newcomer.post('stop')
+  assert.deepEqual(await (await newcomer.claim(device)).json(),{id:null})
+  const refreshed=await connect('',{cookie:newcomer.cookie})
+  assert.equal(refreshed.state.id,0)
+  assert.equal(refreshed.state.allocation.duplicate,true)
+  assert.deepEqual((await roster(newcomer)).ids,[1,2])
+  assert.equal((await connect('',{cookie:owner.cookie})).state.id,1)
   await newcomer.reader.cancel()
   const back=await connect('',{cookie:loser.cookie},true)
   assert.equal(back.state.id,0)

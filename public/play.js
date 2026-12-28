@@ -3,8 +3,8 @@ import {world,edgeDrive} from './world.mjs'
 import {appliance,noise,clamp,magnify} from './layout.mjs'
 import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset} from './motion.mjs'
 import {pixelRatio,portraitCache} from './resolution.mjs'
-import {facePop,fanPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
-import {messageLimit,messageText,bubblePosition,chatter} from './speech.mjs'
+import {facePop,fanLoop,fanPlayer,guestPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
+import {messageLimit,messageText,bubblePosition,chatter,autosave} from './speech.mjs'
 
 const $=s=>document.querySelector(s)
 // Keep withdrawal available to visitors who opted in before the prompt was retired.
@@ -117,17 +117,25 @@ function flutter(wind,now){
   title.classList.toggle('flutter',fluttering)
 }
 
-let ctx,setFanSound,sound=false
-function soundLevel(){
-  setFanSound?.(fan.rotorModel,Boolean(sound&&speed&&!fan.broken&&!document.hidden))
-}
-$('.sound').onclick=()=>{
+const guestSound=guestPlayer()
+let ctx,setFanSound,sound=true
+function enableAudio(){
+  if(!sound||!window.AudioContext)return
   if(!ctx){
-    ctx=new AudioContext()
+    ctx=new AudioContext({latencyHint:'interactive'})
     setFanSound=fanPlayer(ctx)
   }
-  ctx.resume()
+  if(ctx.state!=='running')ctx.resume().catch(()=>{})
+}
+// Some touch browsers grant audio playback only when the first tap ends.
+document.addEventListener('touchend',enableAudio,{passive:true})
+function soundLevel(){
+  if(!sound)guestSound.stop()
+  setFanSound?.(fan.rotorModel,Boolean(sound&&held&&fan.rotorModel&&!fan.broken&&visible()),fan.samples)
+}
+$('.sound').onclick=()=>{
   sound=!sound
+  enableAudio()
   $('.sound').setAttribute('aria-pressed',sound)
   $('.sound').title=sound?'Mute sound':'Turn sound on'
   soundLevel()
@@ -195,6 +203,7 @@ function loadFanArt(image,art,fallback){
 function fitRotor(model){
   fan.rotorModel=model
   fan.flow=airflowFor(model)
+  fan.samples=fanLoop(model)
   soundLevel()
 }
 function fitModel(model){
@@ -234,7 +243,7 @@ const sky=$('.sky'),home=$('#home')
 let map,camera,byId=new Map(),travelled=false,skyX=0,skyY=0
 // Keep at most four base portraits in flight. Re-evaluate the current view
 // after each response so a fast pan never queues the entire route.
-let pending=0,movingUntil=0
+let pending=0,movingUntil=0,homePan
 function fillPortraits(){
   if(pending>=4)return
   const wanted=id=>byId.has(id)&&!portraits.has(id)
@@ -309,6 +318,7 @@ function refreshHeads(reset=false){
   fillPortraits()
 }
 function returnTo(id){
+  homePan=null
   if(!map)return
   drive.reset()
   hover=tapped=pointingUntil=0
@@ -378,6 +388,7 @@ function population(count){
   layout()
 }
 window.addEventListener('hashchange',()=>{
+  input.blur()
   focusId=sharedNumber()
   returnTo(focusId&&focusId<=total?focusId:myId)
 })
@@ -415,45 +426,74 @@ function point(e){
 }
 const touches=new Map()
 const arrows=new Set()
-let pointer=null
+let pointer=null,press
+function blow(){
+  press=null
+  held=true
+  soundLevel()
+}
 canvas.onpointerdown=e=>{
+  input.blur()
   if(e.button!==0)return
   canvas.setPointerCapture(e.pointerId)
   if(e.pointerType==='touch')touches.set(e.pointerId,{x:e.clientX,y:e.clientY})
   if(touches.size>1){
     held=tracking=false
+    press=null
+    soundLevel()
     pointer=null
     hover=tapped=0
     drive.reset()
     return
   }
   if(!e.isPrimary)return
+  enableAudio()
   pointer=e.pointerId
-  point(e);held=true
-  tapped=e.pointerType==='touch'?performance.now()+2400:0
+  const lifted=byId.get(hover)
+  point(e)
+  // The enlarged portrait may cover a different seat underneath it.
+  const face=lifted?.view
+  if(face&&Math.hypot(aim.x-face.x,aim.y-face.y)<face.d*.49)hover=lifted.id
+  tapped=0
+  // Give a portrait tap a chance to finish without starting the motor.
+  if(hover)press={id:hover,x:aim.x,y:aim.y,start:performance.now()}
+  else blow()
 }
 canvas.onpointermove=e=>{
   const finger=touches.get(e.pointerId)
   if(finger&&touches.size>=2){
     travel((finger.x-e.clientX)/touches.size,(finger.y-e.clientY)/touches.size)
     finger.x=e.clientX;finger.y=e.clientY
-  }else if(pointer===e.pointerId||e.pointerType==='mouse'&&!held)point(e)
+  }else if(pointer===e.pointerId||e.pointerType==='mouse'&&!held){
+    point(e)
+    if(press&&Math.hypot(aim.x-press.x,aim.y-press.y)>9)blow()
+  }
 }
 canvas.onpointerleave=()=>{tracking=false;if(!tapped)hover=0}
 function stop(){
-  held=false;pointer=null
+  held=false;pointer=press=null
+  soundLevel()
   touches.clear();arrows.clear()
   drive.reset()
 }
 canvas.onpointerup=canvas.onlostpointercapture=canvas.onpointercancel=e=>{
   touches.delete(e.pointerId)
   if(pointer===e.pointerId){
-    held=false;pointer=null
+    const tap=e.type==='pointerup'&&press
+    held=false;pointer=press=null
+    soundLevel()
     if(e.type==='pointercancel')drive.reset()
+    if(tap){
+      hover=tap.id
+      tracking=false
+      tapped=performance.now()+3400
+      if(hover===myId)editMessage()
+    }
   }
 }
 canvas.addEventListener('wheel',e=>{
   if(e.ctrlKey||e.metaKey)return
+  input.blur()
   e.preventDefault()
   const scale=e.deltaMode===1?16:e.deltaMode===2?H:1
   drive.reset()
@@ -465,11 +505,12 @@ function goHome(){
   if(sharedNumber())history.replaceState(null,'',location.pathname+location.search)
   returnTo(myId)
 }
-home.onclick=$('#you').onclick=goHome
+home.onclick=goHome
+$('#you').onclick=editMessage
 window.addEventListener('blur',stop)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
 window.addEventListener('keydown',e=>{
-  if(!visible()||e.altKey||e.ctrlKey||e.metaKey||!map)return
+  if(e.target===input||!visible()||e.altKey||e.ctrlKey||e.metaKey||!map)return
   if(e.code==='Home'){e.preventDefault();goHome();return}
   if(e.code.startsWith('Arrow')){
     e.preventDefault()
@@ -487,7 +528,8 @@ window.addEventListener('keydown',e=>{
       if(travelled)goHome()
       const a=byId.get(myId)
       aim=a?{x:a.x,y:a.y}:{x:fan.x,y:H*.22}
-      held=true
+      enableAudio()
+      blow()
     }
   }
 })
@@ -496,6 +538,14 @@ window.addEventListener('keyup',e=>{
   if(e.code==='Space')stop()
 })
 function advanceCamera(dt,blowing){
+  if(homePan){
+    const t=clamp((performance.now()-homePan.start)/300,0,1)
+    camera=map.center(myId)
+    map.pan(camera,homePan.dx*(1-t)**3,homePan.dy*(1-t)**3)
+    refreshHeads()
+    if(t===1)homePan=null
+    return
+  }
   const {dx,dy}=drive.step(blowing&&pointer!==null?aim:null,W,H,dt,quietMotion.matches)
   const distance=dt*Math.min(W,H)*.8
   travel(dx+distance*(arrows.has('ArrowRight')-arrows.has('ArrowLeft')),
@@ -720,11 +770,12 @@ function smoke(m,t){
 }
 const letter=$('.letter'),guest=$('#guest'),dialog=$('#help'),editor=$('#editor')
 const register=$('#roster'),assignment=$('#assignment')
-const visible=()=>!document.hidden&&!dialog.open&&!editor.open&&!register.open&&!assignment.open
+const visible=()=>!document.hidden&&!dialog.open&&!register.open&&!assignment.open
 function refreshRoster(){
   roster(base,myId,id=>{
     focusId=id
-    returnTo(id)
+    if(id===myId)editMessage()
+    else returnTo(id)
   })
 }
 $('#count').onclick=()=>{
@@ -740,13 +791,12 @@ assignment.addEventListener('close',()=>{
 })
 function updateOwner(state){
   myId=state.id||0
-  $('.speak').hidden=!myId
   $('.share').title=myId?'Share your face':'Share the game'
   $('.share').setAttribute('aria-label',$('.share').title)
   applicationState(base,channel,state.allocation)
   if(myId)present(myId,state.allocation?.letter,visible,()=>{
     visibility()
-    if(sound)facePop(ctx)
+    if(sound&&ctx)facePop(ctx)
   })
 }
 let channel,queue=Promise.resolve(),repairTimer,guestTimer,asideTimer,folded,retrySync,view=0
@@ -785,6 +835,7 @@ function showPhrase({phrase,bannerId}){
   shown(bannerId)
 }
 function clearRepair(){
+  guestSound.stop()
   clearTimeout(repairTimer)
   clearTimeout(guestTimer)
   clearTimeout(asideTimer)
@@ -807,6 +858,7 @@ function showGuest(event,ticket){
     if(!visible()||fan.ticket!==ticket)return
     image.onload=null
     guest.hidden=false
+    guestSound.play(sound?ctx:null,event)
     if(event.aside){
       // Preload the quieter pose without interrupting the opening line.
       const next=event.asidePose&&new Image()
@@ -833,11 +885,23 @@ function showGuest(event,ticket){
   load()
 }
 $('.fold').onclick=()=>{folded=fan.ticket;letter.hidden=true}
-function showRepair({ticket,model,note,event,wait,delay}){
+const truck=$('.truck'),milestones=[...document.querySelectorAll('.delivery i')]
+function deliveryProgress(remaining){
+  const progress=clamp(1-remaining/fan.deliveryMs,0,1)
+  const stop=Math.floor(progress*(milestones.length-1))
+  if(fan.milestone!==stop){
+    fan.milestone=stop
+    for(const [i,mark] of milestones.entries())mark.classList.toggle('passed',i<=stop)
+  }
+  const position=quietMotion.matches?stop/(milestones.length-1):progress
+  truck.style.left=position*100+'%'
+}
+function showRepair({ticket,model,note,event,wait,delay,deliveryMs}){
   loadPicture('soot')
   clearRepair()
   fan.ticket=ticket
   fan.broken=performance.now()+wait
+  fan.deliveryMs=deliveryMs||Math.max(1,wait-delay)
   stop()
   speed=gust=0
   soundLevel()
@@ -868,11 +932,10 @@ function visibility(){
 }
 document.addEventListener('visibilitychange',visibility)
 dialog.addEventListener('close',visibility)
-editor.addEventListener('close',visibility)
 
 const messages=new Map(),idleSpeaker=chatter()
-const bubble=$('#bubble'),input=$('#message'),save=$('#editor .dismiss'),remove=$('.remove')
-const feedback=$('#editor [role=alert]')
+const bubble=$('#bubble'),input=$('#message'),feedback=$('#save-state')
+let writer
 let listening='',listenTimer,listenPending=false,echoUntil=0
 // Subscribe once the visible seats settle, never once per frame or per face.
 function listenNearby(){
@@ -897,6 +960,11 @@ function listenNearby(){
   },160)
 }
 function showSpeech(indicated,now){
+  if(!editor.hidden){
+    const owner=byId.get(myId)
+    if(owner)placeBubble(owner.view??owner)
+    return
+  }
   const busy=held||!visible()||now<movingUntil||!letter.hidden||!guest.hidden
   const direct=indicated||(now<echoUntil?myId:0)
   const random=idleSpeaker(now,heads,messages,W,H,busy||direct||quietMotion.matches)
@@ -908,94 +976,92 @@ function showSpeech(indicated,now){
   }
   if(bubble.firstElementChild.textContent!==text)bubble.firstElementChild.textContent=text
   bubble.hidden=false
-  const {left,top,below,tail}=bubblePosition(face,W,H,bubble.offsetWidth,bubble.offsetHeight,widgets[0].box.bottom)
+  placeBubble(face)
+}
+function placeBubble(face){
+  const viewport=editor.hidden?null:window.visualViewport
+  const offset=viewport?.offsetTop??0
+  // The editing view has already reserved space above the owner's head.
+  const {left,top,below,tail}=bubblePosition({...face,y:face.y-offset},W,viewport?.height??H,
+    bubble.offsetWidth,bubble.offsetHeight,editor.hidden?widgets[0].box.bottom:0)
   bubble.classList.toggle('below',below)
   bubble.style.setProperty('--tail',tail+'px')
   bubble.style.left=left+'px'
-  bubble.style.top=top+'px'
+  bubble.style.top=(top+offset)+'px'
 }
-function countMessage(){
+function messageWriter(id){
+  return autosave(async text=>{
+    if(preview)return 204
+    const response=await fetch(base+'message',{
+      method:'POST',headers:{'X-Play':channel},body:text,keepalive:true,signal:AbortSignal.timeout(5000)
+    })
+    return response.status
+  },(status,text)=>{
+    if(text!==undefined){
+      messages.set(id,text)
+      if(writer.draft!==text)return
+      if(editor.hidden&&text)echoUntil=performance.now()+3600
+    }
+    if(!editor.hidden)feedback.textContent=preview?'Preview only':status
+    else if(status==='Not saved')notice('Message not saved. Reopen the bubble to retry.')
+  })
+}
+function updateDraft(composing=false){
   const length=[...input.value.normalize('NFC').trim()].length
   const text=messageText(input.value)
   $('#length').textContent=length+'/'+messageLimit
-  feedback.textContent=length>messageLimit?'Too long':text===null?'Use plain text on one line.':''
-  save.disabled=!text||text===messages.get(myId)
+  feedback.textContent=length>messageLimit?'Too long':text===null?'One line only':
+    preview?'Preview only':'Public · Autosaves'
+  writer.edit(composing?null:text)
 }
-input.oninput=countMessage
+input.oninput=e=>updateDraft(e.isComposing)
+input.oncompositionend=()=>updateDraft()
 input.onkeydown=e=>{
-  if(e.key==='Enter'&&!e.isComposing){
+  if(!e.isComposing&&(e.key==='Enter'||e.key==='Escape')){
     e.preventDefault()
-    if(!save.disabled)input.form.requestSubmit()
+    input.blur()
   }
 }
-async function previewFace(id){
-  const paper=$('.speech-preview canvas'),pen=paper.getContext('2d'),d=paper.width
-  pen.clearRect(0,0,d,d)
-  const cached=portraits.get(id)
-  const request=new AbortController()
-  editor.addEventListener('close',()=>request.abort(),{once:true})
-  let face
-  try{
-    // The owner can be outside the visible crowd and its portrait cache.
-    face=cached?.image?cached:await loadPortrait(id,request.signal)
-    if(request.signal.aborted)return
-    pen.save()
-    pen.translate(d/2,d/2)
-    paintPortrait(pen,face.image,d,face.flip)
-    pen.restore()
-    if(face.decoration)rosette(pen,id,d/2,d/2,d)
-  }catch{
-    if(request.signal.aborted)return
-    pen.font='bold 80px Georgia'
-    pen.textAlign='center'
-    pen.fillText('#'+id,d/2,d*.58)
-  }finally{
-    if(face&&face!==cached)face.image.close()
+editor.onpointerdown=e=>{
+  if(e.target!==input)e.preventDefault()
+}
+function editMessage(){
+  if(!myId||!map)return
+  const from=camera
+  goHome()
+  const owner=byId.get(myId)
+  if(!owner)return
+  delete owner.arrival
+  if(!quietMotion.matches){
+    // Ease the last part of long journeys without fetching every seat in between.
+    const {dx,dy}=map.distance(camera,from)
+    const scale=Math.max(1,Math.abs(dx)/(W*.2),Math.abs(dy)/(H*.2))
+    if(dx||dy)homePan={dx:dx/scale,dy:dy/scale,start:performance.now()}
   }
+  writer??=messageWriter(myId)
+  input.value=writer.draft??messages.get(myId)??''
+  $('#length').textContent=[...input.value].length+'/'+messageLimit
+  feedback.textContent=preview?'Preview only':'Public · Autosaves'
+  $('#you').setAttribute('aria-expanded','true')
+  bubble.firstElementChild.hidden=true
+  bubble.classList.add('editing')
+  bubble.hidden=editor.hidden=false
+  placeBubble(owner)
+  // Focus within the original tap so mobile keyboards open immediately.
+  input.focus({preventScroll:true})
+  input.setSelectionRange(input.value.length,input.value.length)
 }
-$('.speak').onclick=()=>{
-  if(!myId)return
-  stop()
-  previewFace(myId)
-  $('#editor .office').textContent='Fan #'+myId
-  if(preview)$('#audience').textContent='Only you can see this preview. It resets on reload.'
-  input.value=messages.get(myId)||''
-  remove.hidden=!input.value
-  countMessage()
-  editor.showModal()
-  visibility()
+input.onblur=()=>{
+  editor.hidden=true
+  bubble.classList.remove('editing')
+  bubble.firstElementChild.hidden=false
+  $('#you').setAttribute('aria-expanded','false')
+  if(homePan)returnTo(myId)
+  writer?.flush()
+  echoUntil=performance.now()+2600
 }
-$('#editor .close').onclick=()=>editor.close()
-editor.oncancel=e=>{if(input.disabled)e.preventDefault()}
-async function saveMessage(text){
-  if(text===null||input.disabled)return
-  const current=channel
-  for(const control of input.form.elements)control.disabled=true
-  try{
-    if(!preview){
-      const response=await fetch(base+'message',{
-        method:'POST',headers:{'X-Play':current},body:text,signal:AbortSignal.timeout(5000)
-      })
-      if(response.status===429){feedback.textContent='Wait a second and try again.';return}
-      if(!response.ok||current!==channel)throw Error()
-    }
-    if(preview)messages.set(myId,text)
-    editor.close()
-    if(text){
-      goHome()
-      echoUntil=performance.now()+3600
-    }
-  }catch{feedback.textContent='Could not save. Try again.'}
-  finally{
-    for(const control of input.form.elements)control.disabled=false
-    save.disabled=!messageText(input.value)
-  }
-}
-$('#editor form').onsubmit=e=>{
-  e.preventDefault()
-  if(!save.disabled)saveMessage(messageText(input.value))
-}
-remove.onclick=()=>saveMessage('')
+window.addEventListener('pagehide',()=>writer?.flush())
+document.addEventListener('visibilitychange',()=>{if(document.hidden)writer?.flush()})
 
 function replaceFan(model){
   stop()
@@ -1012,10 +1078,13 @@ function animate(now){
   if(!map){requestAnimationFrame(animate);return}
   ink.clearRect(0,0,W,H)
   if(fan.broken){
-    const eta='00:'+String(Math.max(0,Math.ceil((fan.broken-now)/1000))).padStart(2,'0')
+    const remaining=Math.max(0,fan.broken-now)
+    if(!letter.hidden)deliveryProgress(remaining)
+    const eta='00:'+String(Math.ceil(remaining/1000)).padStart(2,'0')
     if($('#eta').textContent!==eta)$('#eta').textContent=eta
     smoke(fan,now/1000)
   }
+  if(press&&now-press.start>=180)blow()
   const blowing=held&&!fan.broken&&visible()
   if(speed!==Number(blowing)){speed=Number(blowing);soundLevel();command(blowing?'start':'stop')}
   gust+=(speed-gust)*(1-Math.exp(-dt*(speed?fan.flow.attack:fan.flow.release)))
@@ -1050,7 +1119,7 @@ function animate(now){
   for(const a of heads)a.room=clearance(a)
   if(tapped&&now>tapped){tapped=0;hover=0}
   if(tracking&&!held&&now>=movingUntil)hover=pick(aim.x,aim.y)
-  const selected=held?0:hover
+  const selected=!editor.hidden?myId:held?0:hover
   // The cutouts pass behind the appliance. Keep the grille transparent
   // to the sky without making faces on either side look translucent.
   ink.save()
@@ -1067,6 +1136,17 @@ function animate(now){
       if(Math.abs(target-a.zoom)<.005)a.zoom=target
     }
     a.view=a.zoom?magnify(a,W,H,a.zoom):null
+    if(!editor.hidden&&a.id===myId&&a.view){
+      // Keep the owner and caret above an on-screen keyboard.
+      const viewport=window.visualViewport
+      const top=viewport?.offsetTop??0,bottom=top+(viewport?.height??H)
+      const available=bottom-top
+      const toolbar=Math.max(0,widgets[0].box.bottom-top)
+      const gap=bubble.offsetHeight+32+Math.min(toolbar,Math.max(0,available-bubble.offsetHeight-190))
+      a.view.d=Math.min(a.view.d,Math.max(56,bottom-top-gap-36))
+      const half=a.view.d/2
+      a.view.y=clamp(a.view.y,top+gap+half,bottom-half-32)
+    }
     if(a.id!==myId&&a.id!==selected)drawHead(a,now)
   }
   const mine=byId.get(myId)
@@ -1106,7 +1186,11 @@ function start(){
   stream.addEventListener('session',event=>{
     const state=JSON.parse(event.data)
     $('#receipt').hidden=true
-    if(editor.open&&state.id!==myId)editor.close()
+    if(state.id!==myId){
+      writer?.dispose()
+      writer=null
+      input.blur()
+    }
     channel=state.channel
     if(!preview){
       messages.clear()

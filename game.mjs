@@ -93,14 +93,16 @@ export function game(data,id,seed,saved={},first,live){
     if(guestShown)return
     guest=events.find(e=>e.after<=failures&&(e.repeat||!seen.has(eventKey(e))))
     if(!guest)return
-    const {repeat,after,duration,alt,image}=guest
+    const {repeat,after,duration,alt,image,arrivalMp3}=guest
     const line=!repeat||failures===after?guest.caption:repeat.milestones[failures]??complaints.value
     const [caption,aside]=Array.isArray(line)?line:[line]
     const pose=repeat?.poses?.findLast(p=>failures>=p.after)
     const current=pose&&{alt:pose.alt,motion:pose.motion,image:art({...image,src:pose.src,detail:pose.detail})}
     // Two-part visits start in the original pose, then drop the act.
     const opening=current&&!aside?current:{alt,image:art(image)}
+    // Keep short voice cues with the dialogue, out of public assets and durable saves.
     return {ticket:randomUUID(),caption,aside,duration,...opening,
+      arrivalMp3:typeof arrivalMp3==='string'&&arrivalMp3.length<=16384?arrivalMp3:undefined,
       asidePose:aside?current:undefined,left:failures>=repeat?.switchAt}
   }
   function prepareRepair(){
@@ -130,7 +132,8 @@ export function game(data,id,seed,saved={},first,live){
     return {phrase:intro?phrases[0]:lines.value,bannerId}
   }
   function notice(){
-    return {...repair,wait,delay:Math.max(0,wait-(rules.wait-rules.delay))}
+    const deliveryMs=rules.wait-rules.delay
+    return {...repair,wait,deliveryMs,delay:Math.max(0,wait-deliveryMs)}
   }
   return {
     sid,

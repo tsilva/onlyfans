@@ -81,12 +81,9 @@ export function move(heads,w,h,wind,dt,t,phrase){
     const d=a.d
     cell=Math.max(cell,d)
     const dx=a.x-a.homeX,dy=a.y-a.homeY
-    // A cutout gets a clear run home after leaving the frame, even when
-    // the same gust is still aimed at the edge.
-    if(a.returning&&Math.hypot(dx,dy)<d*.1)a.returning=false
     let ax=-dx*10+Math.cos(t*1.85+a.id*8)*d*.19
     let ay=-dy*10+Math.sin(t*2.35+a.id*3)*d*.27
-    if(wind&&!a.returning){
+    if(wind){
       const x=a.x-wind.x,y=a.y-wind.y
       const reach=x*wind.dx+y*wind.dy
       const offset=reach>0?windOffset(wind,reach):0
@@ -140,14 +137,15 @@ export function move(heads,w,h,wind,dt,t,phrase){
     // The camera also simulates a narrow strip outside the viewport.
     // Don't pin offscreen neighbours to the frame as it scrolls past.
     const pad=Math.max(a.d*.78,scale*.1,-a.homeX,a.homeX-w,-a.homeY,a.homeY-h)
-    if(Math.min(a.x,a.y,w-a.x,h-a.y)<-.51*a.d)a.returning=true
+    // The simulation boundary is not a wall. Absorb outward velocity
+    // here so a sustained gust can keep the cutout beyond the frame.
     if(a.x < -pad||a.x>w+pad){
       a.x=clamp(a.x,-pad,w+pad)
-      if((a.x<0)===(a.vx<0))a.vx*=-.63
+      if((a.x<0)===(a.vx<0))a.vx=0
     }
     if(a.y < -pad||a.y>h+pad){
       a.y=clamp(a.y,-pad,h+pad)
-      if((a.y<0)===(a.vy<0))a.vy*=-.63
+      if((a.y<0)===(a.vy<0))a.vy=0
     }
   }
 }

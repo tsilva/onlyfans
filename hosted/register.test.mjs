@@ -89,7 +89,10 @@ test('disposable PostgreSQL register across workers',async t=>{
     }))
     assert.deepEqual(claims.filter(Boolean),[1])
     const [winner,other]=claims[0]?[first,second]:[second,first]
-    assert.equal((await other('pulse')).id,0)
+    const duplicate=await other('pulse')
+    assert.equal(duplicate.id,0)
+    assert.equal(duplicate.events.assigned.id,null)
+    assert.equal(duplicate.events.assigned.allocation.duplicate,true)
     await assert.rejects(other('message','wrong owner'),{status:403})
     assert.equal((await winner('pulse')).events.assigned.id,1)
     await winner('message','Hello')

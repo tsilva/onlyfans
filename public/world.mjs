@@ -72,7 +72,10 @@ export function world(w,h,total,fan,blocks){
     }
     return result
   }
-  return {center,pan,visible,sx,sy,small}
+  function distance(from,to){
+    return {dx:nearest(to.x-from.x,side)*sx,dy:nearest(to.y-from.y,side)*sy}
+  }
+  return {center,pan,visible,distance,sx,sy,small}
 }
 
 // Measure depth inside the edge band independently on each axis. A pass

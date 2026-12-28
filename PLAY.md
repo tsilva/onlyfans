@@ -6,9 +6,11 @@ With Node.js 24.2 or newer, run `npm ci`, then `npm run dev -- --port auto`. Ope
 
 Hold the fan or press Space for ten seconds in total. The server counts only visible motor use. Pauses, hidden tabs and broken motors earn no time. A second tab shares the same clock. You can leave and finish later. You can join directly or through a shared link.
 
-The Ministry assigns the next available portrait after the checks pass. An illustrated letter announces your number and stays pending until dismissed. Turn sound on to hear the pop. Open the fan count to see the shared register. Silhouettes hide undiscovered portraits. Select a revealed face to find that player in the crowd. After the roster fills, new fans receive a numbered rosette over a reused portrait.
+The Ministry assigns the next available portrait after the checks pass. An illustrated letter announces your number and stays pending until dismissed. The letter arrives with a pop when sound is enabled. Open the fan count to see the shared register. Silhouettes hide undiscovered portraits. Select a revealed face to find that player in the crowd. After the roster fills, new fans receive a numbered rosette over a reused portrait.
 
 Only the original random browser cookie restores control of a fan. Switching networks preserves ownership. The server stores a salted digest of the cookie. Old portraits stay on display, including legacy IP registrations. Neither IP addresses nor shared links grant ownership. Deleting the cookie loses access, including the ability to edit the message.
+
+A fresh incognito window or another browser sees the same crowd and a new application prompt. The game checks for a previous claim on the device after ten seconds of blowing. If it finds a match, you can keep playing here and manage your face in the original browser profile.
 
 ### Duplicate and bot checks
 
@@ -26,21 +28,21 @@ The server checks Cloudflare's response for success, the hostname, the `claim_fa
 
 ## Visiting the crowd
 
-Once you have a face, a speech bubble appears beside the count. Select it and type directly in the bubble next to your portrait. Save to publish one message of up to 40 characters. Open it again to edit or remove the message from the same browser. Losing the cookie also loses editing access. Sample previews keep edits in the current page only.
+Select your portrait or yellow badge to type directly in your speech bubble. Your public message of up to 40 characters saves automatically when you pause typing. Clear the text to remove it. Press Enter or tap outside the bubble to finish editing. Losing the cookie also loses editing access. Sample previews keep edits in the current page only.
 
-Hover or tap a face to read its message. Share copies a link to the game or, once assigned, to your fan. The register also offers Share while faces remain undiscovered. A shared fan link points out the fan and shows its message. While the crowd is idle, a random visible fan with a message speaks for a few seconds. Reduced motion turns off these spontaneous bubbles.
+Select another face to highlight it and read its message. Open the fan count and select Share in the register to copy a link to the game or, once assigned, to your fan. A shared fan link points out the fan and shows its message. While the crowd is idle, a random visible fan with a message speaks for a few seconds. Reduced motion turns off these spontaneous bubbles.
 
 ## Travelling through the crowd
 
 Hold and drag to aim the central fan. Keep blowing near any edge for 400 milliseconds to start travelling. Aim closer to the edge to speed up or at a corner to move diagonally. Release to coast to a stop. With reduced motion enabled, travel stops immediately on release.
 
-Scroll, drag with two fingers or use arrow keys to travel without running the motor. Press Home or select your yellow number to return. Space aims at your own face. Hover or tap to inspect a face. Use Share beside the counter to send a link to your face. Opening a link such as `#fan-3` frames that visitor and briefly points them out.
+Scroll, drag with two fingers or use arrow keys to travel without running the motor. Press Home to return. Space aims at your own face. A direct gust keeps a face offscreen until you release or aim away. Opening a link such as `#fan-3` frames that visitor and briefly points them out.
 
 Up to 24 fans fit around the machine. Larger crowds grow in a square spiral. Moving past the edge of the occupied area wraps around to the opposite side. Only nearby seats are simulated. The total is shared. Each page has its own movement and collisions.
 
 In sample mode try `?preview=16`, `?preview=64` or `?preview=1000000#fan-876543`. These previews leave the visitor register untouched.
 
-Sound starts muted. Turn on the speaker and hold to blow. Blade shape affects the sound, strength and direction of the wind. Try `?preview=16&model=thin` and `?preview=16&model=wide` to compare the sample machines.
+Sound starts enabled. Use the speaker button to mute or unmute it. Blade shape affects the sound, strength and direction of the wind. Try `?preview=16&model=thin` and `?preview=16&model=wide` to compare the sample machines.
 
 Longer phrases push nearby heads aside as the banner widens, wraps or tilts. Heads drift back as the paper moves away. Blowing wears out the motor. Try holding it down until the sample machine needs a replacement.
 
@@ -50,9 +52,9 @@ The browser cookie restores progress with the visitor’s existing number and se
 
 The first phrase explains the controls. The other phrases and the machines shuffle independently, without repeats within a round. A reload resumes the current phrase and machine, including a pending repair. The server waits for the browser to display a phrase before timing its turn and for the repair notice to appear before completing a replacement.
 
-Each breakdown draws a repair notice from a separate shuffle. Every notice appears once per round. With multiple notices, the next round starts with a different one. Reloading during a repair keeps the same notice.
+Each breakdown draws a repair notice from a separate shuffle. A delivery truck passes the milestones in the footer as the replacement countdown runs. Every notice appears once per round. With multiple notices, the next round starts with a different one. Reloading during a repair keeps the same notice.
 
-The sample catalogue demonstrates guest visits during repairs. Reloading a pending repair keeps the same line. Once the guest appears on a visible page and delivers the final line, that visit is complete.
+The sample catalogue demonstrates guest visits during repairs. Reloading a pending repair keeps the same line. A guest with a voice cue plays it once on arrival when sound is enabled. The second line of a visit stays silent. Once the guest appears on a visible page and delivers the final line, that visit is complete.
 
 SQLite stores each fan’s current message separately from progress. The server sends nearby messages and edits over the live connection. Messages are plain text and appear without moderation.
 
@@ -83,6 +85,8 @@ Append new phrases, models, notes and complaints without moving existing entries
 The server picks the first eligible event in catalogue order. One-off events become eligible at `after` and retire when seen. One event can have a `repeat` object. Its opening `caption` plays at `after`, then `repeat.milestones` maps later breakdown numbers to a line or a pair of lines separated by a glance. A pair gives the second line an additional 60% of the event duration. The optional `repeat.switchAt` moves the guest to the left from that breakdown onwards. Supply unique fallback lines in `repeat.complaints`. The sample uses a shortened schedule with a side switch at five and a two-part visit at ten.
 
 Use the optional `repeat.poses` array to change the guest’s appearance as breakdowns accumulate. Give each pose a strictly increasing `after` number later than the opening visit, `src` and `detail` files matching the original dimensions, descriptive `alt` text and a `motion` value of `firm`, `sigh`, `tired` or `still`. Each pose lasts until the next threshold, including during shuffled complaints. Two-part visits start with the original artwork and return to the current pose for the punchline. Reduced motion keeps the artwork changes and skips the animation.
+
+For a short arrival sound, set the guest event’s optional `arrivalMp3` to base64-encoded MP3 data without a URL prefix. Keep it within 16,384 encoded characters. The clip travels with the visit and applies to all its poses.
 
 For private editing, keep `catalogue.json` and its images under `.local/catalogue/`. Run `npm run catalogue:check` to verify the files, then `CATALOGUE_MODE=local npm run dev -- --port auto`. Keep source material, authoring scripts, catalogue files, secrets and registers out of Git, CI artifacts and public build directories.
 

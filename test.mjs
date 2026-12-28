@@ -1,5 +1,5 @@
 import {pixelRatio,portraitCache,detailPath} from './public/resolution.mjs'
-import {fanLoop,fanSampleRate,fanPlayer,runningDegreesPerSecond,airflowFor} from './public/fans.mjs'
+import {fanLoop,fanSampleRate,fanPlayer,guestPlayer,runningDegreesPerSecond,airflowFor} from './public/fans.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -12,7 +12,7 @@ import {join} from 'node:path'
 import {openCrowd} from './crowd.mjs'
 import {discoveryOrder,interleave} from './roster.mjs'
 import {arrange,appliance,magnify} from './public/layout.mjs'
-import {chatter,messageText,bubblePosition} from './public/speech.mjs'
+import {chatter,messageText,bubblePosition,autosave} from './public/speech.mjs'
 import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset} from './public/motion.mjs'
 
 import {world,seat,fanAt,edgeDrive} from './public/world.mjs'
@@ -121,6 +121,73 @@ test('a fan gets one short, printable line, counted after Unicode normalization'
   assert.equal(messageText('🌬'.repeat(41)),null)
   for(const text of ['a\nb','a\u2028b','\u200b','a\u202eb','\0'])assert.equal(messageText(text),null)
 })
+test('speech saves the latest draft after a pause and clearing it removes the message',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const writes=[],saved=[]
+  const writer=autosave(async text=>{writes.push(text);return 204},(status,text)=>{
+    if(text!==undefined)saved.push([status,text])
+  })
+  writer.edit('First')
+  t.mock.timers.tick(500)
+  writer.edit('Final')
+  t.mock.timers.tick(800)
+  assert.deepEqual(writes,[])
+  t.mock.timers.tick(100)
+  await Promise.resolve()
+  assert.deepEqual(saved,[['Saved','Final']])
+  writer.edit('')
+  await writer.flush()
+  t.mock.timers.tick(2000)
+  assert.deepEqual(writes,['Final',''])
+  assert.deepEqual(saved.at(-1),['Removed',''])
+  assert.equal(writer.draft,null)
+})
+test('speech serializes edits during slow writes and retries a throttled save',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const writes=[]
+  let finish
+  const writer=autosave(text=>{
+    writes.push(text)
+    if(writes.length===1)return new Promise(resolve=>{finish=resolve})
+    return writes.length===2?429:204
+  },()=>{})
+  writer.edit('Old')
+  const inflight=writer.flush()
+  writer.edit('New')
+  t.mock.timers.tick(1500)
+  assert.deepEqual(writes,['Old'])
+  finish(204)
+  await inflight
+  assert.equal(writer.draft,'New')
+  t.mock.timers.tick(1100)
+  await Promise.resolve()
+  t.mock.timers.tick(1200)
+  await Promise.resolve()
+  assert.deepEqual(writes,['Old','New','New'])
+  assert.equal(writer.draft,null)
+})
+test('invalid input and a change of player cancel pending speech',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const writes=[]
+  const writer=autosave(async text=>{writes.push(text);return 204},()=>{})
+  writer.edit('Unfinished')
+  writer.edit(null)
+  t.mock.timers.tick(2000)
+  writer.edit('Previous player')
+  writer.dispose()
+  t.mock.timers.tick(2000)
+  await writer.flush()
+  assert.deepEqual(writes,[])
+})
+test('the trip back to the owner follows the short path across a crowd seam',()=>{
+  const stage=world(1000,700,10000,{},[])
+  const target=stage.center(3)
+  const from={...target}
+  stage.pan(from,stage.sx*99,stage.sy*-99)
+  const {dx,dy}=stage.distance(target,from)
+  assert.ok(Math.abs(dx+stage.sx)<.001)
+  assert.ok(Math.abs(dy-stage.sy)<.001)
+})
 test('bubbles follow edge portraits, flip under the toolbar and stay on screen',()=>{
   for(const x of [3,160,319])for(const y of [65,520]){
     const {left,top,tail,below}=bubblePosition({x,y,d:110},320,568,220,70,50)
@@ -216,25 +283,37 @@ for(const [w,h,top] of [[1200,868,192],[579,853,206],[390,844,171],[820,390,93],
       if(n>=64)assert.ok(spots[0].d<first)
     }
   })
-  test('direct gust pushes a head completely offscreen and it returns at '+w+'x'+h,()=>{
+  test('a direct gust keeps a head offscreen until release at '+w+'x'+h,()=>{
     const fan=appliance(w,h,top)
     const {x,y}=fan
     const [spot]=arrange(w,h,1,fan,blocks)
     const a=head(spot.x,spot.y,spot.d)
     const angle=Math.atan2(a.y-y,a.x-x)
     const wind={x,y,dx:Math.cos(angle),dy:Math.sin(angle),power:1}
-    let exited=false,returned=false
+    let exited=false
     for(let i=0;i<900;i++){
       move([a],w,h,i<360?wind:null,1/120,i/120)
       const edge=Math.min(a.x,a.y,w-a.x,h-a.y)
       assert.ok(edge>=-Math.max(a.d*.78,.1*Math.min(w,h))-1e-6)
-      if(edge<-.51*a.d)exited=true
-      if(exited&&i<360&&edge>.4*a.d)returned=true
+      if(i<360&&edge<-.51*a.d)exited=true
+      if(exited&&i<360)assert.ok(edge<=-.5*a.d,`reappeared at step ${i} (${edge/a.d})`)
     }
-    assert.ok(exited&&returned)
+    assert.ok(exited)
     assert.ok(Math.hypot(a.x-spot.x,a.y-spot.y)<.06*a.d)
   })
 }
+
+test('redirecting a running fan lets the previous target return',()=>{
+  const a=head(740,300,45)
+  const wind=windFor('thin')
+  for(let i=0;i<720;i++){
+    move([a],1000,600,wind,1/120,i/120)
+    if(i>120)assert.ok(a.x>1000+a.d*.5)
+  }
+  wind.dx=-1
+  for(let i=0;i<600;i++)move([a],1000,600,wind,1/120,6+i/120)
+  assert.ok(Math.hypot(a.x-a.homeX,a.y-a.homeY)<3)
+})
 
 test('a chain of collisions can knock an unblown neighbour out and back',()=>{
   const heads=[head(928,400,110),head(1023,400,110,2),head(1118,400,110,3)]
@@ -602,22 +681,56 @@ test('sound changes with both blade count and shape, even at the same speed',()=
   }
 })
 
+test('guest sound plays once per visible visit and cancels pending or active audio',async()=>{
+  const player=guestPlayer(),played=[]
+  const ctx={
+    state:'running',
+    async decodeAudioData(bytes){return new Uint8Array(bytes)},
+    createBufferSource(){
+      return {connect(){},start(){played.push(...this.buffer)},stop(){played.push('stop')}}
+    }
+  }
+  const event={ticket:'one',arrivalMp3:'AQI='}
+  await player.play(ctx,{ticket:'silent'})
+  await player.play(null,{...event,ticket:'muted'})
+  await player.play(ctx,{...event,ticket:'invalid',arrivalMp3:'?'})
+  const pending=player.play(ctx,{...event,ticket:'hidden'})
+  player.stop()
+  await pending
+  assert.deepEqual(played,[])
+  await player.play(ctx,event)
+  await player.play(ctx,event)
+  assert.deepEqual(played,[1,2])
+  player.stop()
+  await player.play(ctx,event)
+  await player.play(ctx,{...event,ticket:'two'})
+  assert.deepEqual(played,[1,2,'stop',1,2])
+})
+
 test('the sound switch silences old sources and only reuses the active rotor buffer',()=>{
   const sources=[]
+  const prepared=fanLoop(models[0])
+  let copied,attack
   const param={setValueAtTime(){},setTargetAtTime(){}}
   const ctx={
     currentTime:1,
-    createBuffer(){return {copyToChannel(){}}},
-    createGain(){return {gain:param,connect(){},disconnect(){}}},
+    createBuffer(){return {copyToChannel(data){copied=data}}},
+    createGain(){return {gain:{...param,setTargetAtTime(value,time,rate){
+      if(value===1)attack={time,rate}
+    }},connect(){},disconnect(){}}},
     createBufferSource(){
       return {playbackRate:param,connect(node){return node},disconnect(){},
-        start(){sources.push(this)},stop(t){this.stopAt=t}}
+        start(t){this.startAt=t;sources.push(this)},stop(t){this.stopAt=t}}
     }
   }
   const play=fanPlayer(ctx)
   play(models[0],false)
   assert.equal(sources.length,0)
-  play(models[0],true)
+  play(models[0],true,prepared)
+  assert.equal(copied,prepared)
+  assert.equal(sources[0].startAt,ctx.currentTime)
+  assert.equal(attack.time,ctx.currentTime)
+  assert.ok(attack.rate<=.005)
   play(models[0],true)
   assert.equal(sources.length,1)
   play(models[0],false)
@@ -686,6 +799,7 @@ test('every rotor produces a distinct trajectory and lets the head return',()=>{
       move([a],1000,600,wind,dt,i*dt)
       if(i===30)trajectories.add([Math.round(a.x),Math.round(a.y)].join(','))
       if(a.x>1000+a.d*.51)exited=true
+      if(on&&exited)assert.ok(a.x>=1000+a.d*.5,model.name)
     }
     assert.ok(exited,model.name)
     assert.ok(Math.hypot(a.x-a.homeX,a.y-a.homeY)<3,model.name)

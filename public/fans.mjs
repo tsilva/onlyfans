@@ -132,7 +132,7 @@ export function fanLoop({profile,blades}){
 // neither an idle fan nor a muted tab needs a continuously running loop.
 export function fanPlayer(ctx){
   let current,buffer,voice
-  return function setFan(model,playing){
+  return function setFan(model,playing,samples){
     if(voice&&(!playing||model!==current)){
       const t=ctx.currentTime
       voice.gain.gain.setTargetAtTime(0,t,.035)
@@ -142,7 +142,7 @@ export function fanPlayer(ctx){
     }
     if(!playing||voice)return
     if(model!==current){
-      const samples=fanLoop(model)
+      samples??=fanLoop(model)
       buffer=ctx.createBuffer(1,samples.length,fanSampleRate)
       buffer.copyToChannel(samples,0)
       current=model
@@ -155,11 +155,42 @@ export function fanPlayer(ctx){
     source.playbackRate.setValueAtTime(.63,t)
     source.playbackRate.setTargetAtTime(1,t,.08)
     gain.gain.setValueAtTime(0,t)
-    gain.gain.setTargetAtTime(1,t,.046)
+    gain.gain.setTargetAtTime(1,t,.004)
     source.onended=()=>{source.disconnect();gain.disconnect()}
     source.start(t)
     voice={source,gain}
   }
+}
+
+// The same visit can be delivered again when a tab resumes mid-dialogue.
+export function guestPlayer(){
+  let last,pending,source
+  function stop(){
+    pending=undefined
+    source?.stop()
+    source=undefined
+  }
+  async function play(ctx,{ticket,arrivalMp3}){
+    if(!arrivalMp3||ticket===last)return
+    stop()
+    last=ticket
+    if(ctx?.state!=='running')return
+    pending=ticket
+    let buffer
+    try{
+      const bytes=Uint8Array.from(atob(arrivalMp3),c=>c.charCodeAt(0))
+      buffer=await ctx.decodeAudioData(bytes.buffer)
+    }catch{return} // A missing codec must not interrupt the visit.
+    if(pending!==ticket||ctx.state!=='running')return
+    source=ctx.createBufferSource()
+    source.buffer=buffer
+    source.connect(ctx.destination)
+    source.onended=()=>{
+      if(pending===ticket)source=undefined
+    }
+    source.start()
+  }
+  return {play,stop}
 }
 
 // A short rising bubble with a soft tail, sharing the motor's mute control.

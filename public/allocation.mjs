@@ -23,7 +23,7 @@ export async function roster(base,mine,go){
     const {size,ids}=await response.json()
     if(!register.open||revision!==current)return
     rosterError.hidden=true
-    $('.recruit').hidden=ids.length===size
+    $('.recruit>span').hidden=ids.length===size
     if(sheets.dataset.base!==base){
       sheets.dataset.base=base
       lazy.disconnect()
@@ -156,10 +156,10 @@ export function progress(blown){
   meter.value=blown
   meter.hidden=blown>=meter.max
   if(session.info.duplicate){
-    status.textContent='This device matches a previous claim. You can still play.'
+    status.textContent='This device already has a face. Use the original browser to manage it, or keep playing here.'
   }else if(!meter.hidden){
     const seconds=Math.ceil((meter.max-blown)/1000)
-    status.textContent=blown?seconds+'s left to earn your face':'Blow for 10s to earn your face'
+    status.textContent=blown?seconds+'s until we check your application':'One face per device. Blow for '+seconds+'s to apply.'
   }else if(!attempt&&!document.hidden)claim()
 }
 export function applicationState(base,channel,info){
