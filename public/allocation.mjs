@@ -115,7 +115,7 @@ function tokenFor({siteKey,challenge},signal){
 }
 
 async function deviceId(){
-  const {get}=await import('/neoprint.js')
+  const {get}=await import('./neoprint.js')
   const result=await get({worker:false,collectors:[
     'webgl','gpu','math','screen','timing','intl','fonts','navigator','audio'
   ]})

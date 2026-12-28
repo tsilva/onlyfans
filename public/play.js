@@ -147,7 +147,8 @@ function watchDensity(){
 watchDensity()
 async function loadPicture(name,retry=true){
   const img=new Image()
-  img.src='/art/'+name+'.webp'
+  img.crossOrigin='anonymous'
+  img.src=new URL('./art/'+name+'.webp',import.meta.url).href
   try{
     await img.decode()
   }catch{
