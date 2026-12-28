@@ -18,7 +18,21 @@ async function body(req,limit){
   catch{requireState(false,400)}
 }
 
+// Keep a two-second margin under the six-second tab lease. Never slow
+// motor or repair updates. Each connection owns its own idle counter.
+export function pulseDelay(){
+  let quiet=0
+  return ({visible,fast},changed)=>{
+    if(!visible||fast||changed)quiet=0
+    else quiet++
+    if(!visible)return 4000
+    if(fast)return 700
+    return quiet>=3?3000:2000
+  }
+}
+
 async function stream(res,update,address,cookie){
+  const nextDelay=pulseDelay()
   const channel=randomUUID()
   const send=(event,value)=>res.write((event?'event: '+event+'\n':'')+'data: '+JSON.stringify(value)+'\n\n')
   const {total:initial,...state}=await update(null,channel,'open',address)
@@ -37,19 +51,22 @@ async function stream(res,update,address,cookie){
     // The opening snapshot already contains the first heartbeat.
     await delay(700,null,{signal:stop.signal})
     while(!res.destroyed&&Date.now()<deadline){
-      const {events,total,nearby,blown,id,message,fast}=await update(sid,channel,'pulse')
+      const pulse=await update(sid,channel,'pulse')
+      const {events,total,nearby,blown,id,message}=pulse
       for(const [name,value] of Object.entries(events))send(name,value)
       if(!id&&blown!==lastBlown)send('blown',blown)
       if(lastCount!==total)send('',total)
       if(lastOwn!==message)send('speech',{id,text:message})
       const messages=JSON.stringify(nearby)
+      const wait=nextDelay(pulse,Object.keys(events).length>0||lastCount!==total||
+        (!id&&blown!==lastBlown)||lastOwn!==message||messages!==lastMessages)
       if(messages!==lastMessages)send('nearby',nearby)
       lastMessages=messages
       lastCount=total
       lastBlown=blown
       lastOwn=message
       res.write(': heartbeat\n\n')
-      await delay(fast?700:2000,null,{signal:stop.signal})
+      await delay(wait,null,{signal:stop.signal})
     }
   }finally{
     await update(sid,channel,'close').catch(()=>{})

@@ -2,7 +2,7 @@ import {applicationState,progress,present,roster} from './allocation.mjs'
 import {world,edgeDrive} from './world.mjs'
 import {appliance,noise,clamp,magnify} from './layout.mjs'
 import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset} from './motion.mjs'
-import {pixelRatio,portraitCache} from './resolution.mjs'
+import {pixelRatio,portraitCache,retainPortraits,portraitRequests} from './resolution.mjs'
 import {facePop,fanLoop,fanPlayer,guestPlayer,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {messageLimit,messageText,bubblePosition,chatter,autosave} from './speech.mjs'
 
@@ -242,21 +242,9 @@ const drive=edgeDrive()
 const sky=$('.sky'),home=$('#home')
 let map,camera,byId=new Map(),travelled=false,skyX=0,skyY=0
 // Keep at most four base portraits in flight. Re-evaluate the current view
-// after each response so a fast pan never queues the entire route.
+// each frame so a fast pan never queues the entire route.
 let pending=0,movingUntil=0,homePan
-function fillPortraits(){
-  if(pending>=4)return
-  const wanted=id=>byId.has(id)&&!portraits.has(id)
-  for(const id of [focusId,myId])if(wanted(id))requestPortrait(id)
-  for(const visible of [true,false]){
-    for(const a of heads){
-      if(pending>=4)return
-      if(!wanted(a.id))continue
-      const onStage=a.homeX>=0&&a.homeX<=W&&a.homeY>=0&&a.homeY<=H
-      if(onStage===visible)requestPortrait(a.id)
-    }
-  }
-}
+const drawn=new Set()
 async function loadPortrait(id,signal){
   const response=await fetch(base+'portrait/'+id,{signal})
   if(!response.ok)throw Error()
@@ -279,21 +267,10 @@ async function requestPortrait(id){
     if(!entry.controller.signal.aborted)setTimeout(()=>{
       if(portraits.get(id)!==entry)return
       portraits.delete(id)
-      fillPortraits()
     },3000)
   }finally{
     delete entry.controller
     pending--
-    fillPortraits()
-  }
-}
-function releasePortraits(next,spares=16){
-  for(const [id,entry] of portraits){
-    if(next.has(id))continue
-    if(entry.image&&portraits.size<=next.size+spares)continue
-    entry.controller?.abort()
-    entry.image?.close()
-    portraits.delete(id)
   }
 }
 function refreshHeads(reset=false){
@@ -314,8 +291,7 @@ function refreshHeads(reset=false){
   byId=next
   heads=[...next.values()]
   listenNearby()
-  releasePortraits(next)
-  fillPortraits()
+  retainPortraits(portraits,next)
 }
 function returnTo(id){
   homePan=null
@@ -659,6 +635,7 @@ function drawHead(h,now,pen=ink){
   if(pen===ink&&!h.room)return
   const pixels=Math.ceil(d*(pen===detail?zoomRatio:stageRatio*h.room))
   const face=portraits.get(h.id)
+  if(!face)drawn.add(h.id)
   const sprite=now<movingUntil&&pen===ink?face?.image:large.pick(h.id,face?.image,pixels,now)
   if(!sprite){
     pen.save()
@@ -1076,6 +1053,7 @@ function animate(now){
   const dt=Math.min(.066,elapsed)
   last=now
   if(!map){requestAnimationFrame(animate);return}
+  drawn.clear()
   ink.clearRect(0,0,W,H)
   if(fan.broken){
     const remaining=Math.max(0,fan.broken-now)
@@ -1153,6 +1131,10 @@ function animate(now){
   if(mine&&selected!==myId)drawHead(mine,now)
   ink.restore()
   showPortrait(byId.get(selected),now)
+  if(drawn.size&&pending<4&&!document.hidden){
+    for(const id of portraitRequests(drawn,portraits,[selected,focusId,myId],4-pending))
+      requestPortrait(id)
+  }
   large.trim(now)
   const focus=byId.get(focusId)
   if(focus&&now<pointingUntil&&!held){
@@ -1205,7 +1187,8 @@ function start(){
       total=0
       map=null
       byId.clear()
-      releasePortraits(byId,0)
+      retainPortraits(portraits,byId,0)
+      large.clear()
       clearRepair()
       fitModel(state.model)
     }

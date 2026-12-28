@@ -32,5 +32,51 @@ export function portraitCache(load){
       for(const [type] of idle.slice(4))entries.delete(type)
     }
   }
-  return {pick,trim}
+  return {pick,trim,clear:()=>entries.clear()}
+}
+
+// Keep decoded faces in this page only. Refresh recency when the camera
+// returns to a seat. Never evict a current seat to make room for a spare.
+export function retainPortraits(entries,seats,limit=8*1024*1024){
+  const idle=[]
+  let bytes=0
+  for(const [id,entry] of entries){
+    if(seats.has(id)){
+      entry.idle=false
+      continue
+    }
+    if(!entry.image||!limit){
+      entry.controller?.abort()
+      entry.image?.close()
+      entries.delete(id)
+      continue
+    }
+    if(!entry.idle){
+      entry.idle=true
+      idle.push([id,entry])
+    }
+    bytes+=entry.image.width*entry.image.height*4
+  }
+  for(const [id,entry] of idle){
+    entries.delete(id)
+    entries.set(id,entry)
+  }
+  for(const [id,entry] of entries){
+    if(bytes<=limit)break
+    if(!entry.idle)continue
+    bytes-=entry.image.width*entry.image.height*4
+    entry.image.close()
+    entries.delete(id)
+  }
+}
+
+// Only request faces that survived clipping and occlusion this frame.
+// Discard unstarted work when the camera moves.
+export function portraitRequests(drawn,entries,priority,slots){
+  const ids=[]
+  for(const id of [...priority,...drawn]){
+    if(ids.length>=slots)break
+    if(drawn.has(id)&&!entries.has(id)&&!ids.includes(id))ids.push(id)
+  }
+  return ids
 }

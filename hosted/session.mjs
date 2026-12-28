@@ -53,7 +53,7 @@ export function sessions(pool,data,store,guard,clock){
         else if(action==='pulse'){
           tab.until=now+lease
           result={total:row.total,nearby:row.nearby,events:tab.events,blown:play.blownMs,message:row.message,
-            id:row.id,fast:tab.visible&&(tab.blowing||play.broken)}
+            id:row.id,visible:tab.visible,fast:tab.visible&&(tab.blowing||play.broken)}
           tab.events={}
         }else if(action==='pause')tab.visible=tab.blowing=false
         else if(action==='resume'){

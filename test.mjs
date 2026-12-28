@@ -1,4 +1,4 @@
-import {pixelRatio,portraitCache,detailPath} from './public/resolution.mjs'
+import {pixelRatio,portraitCache,detailPath,retainPortraits,portraitRequests} from './public/resolution.mjs'
 import {fanLoop,fanSampleRate,fanPlayer,guestPlayer,runningDegreesPerSecond,airflowFor} from './public/fans.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import test from 'node:test'
@@ -599,6 +599,42 @@ test('stage and focus scales follow standard, Retina and mobile displays',()=>{
   assert.equal(pixelRatio(3,1920,1080),2)
   assert.equal(pixelRatio(3),3)
 })
+test('portrait requests follow the rendered frame and never queue past available slots',()=>{
+  const drawn=new Set([1,2,3,4,5,6,7]),entries=new Map([[2,{}]])
+  assert.deepEqual(portraitRequests(drawn,entries,[6,6,8],4),[6,1,3,4])
+  assert.deepEqual(portraitRequests(drawn,entries,[2,3],0),[])
+  // A fast pan replaced the outstanding demand. Skip unseen and pending seats.
+  assert.deepEqual(portraitRequests(new Set([8,2]),entries,[7],2),[8])
+})
+
+test('reuse recent portraits within a byte budget and dispose them on a session change',()=>{
+  const closed=[],aborted=[]
+  const face=id=>({image:{width:10,height:10,close:()=>closed.push(id)}})
+  const entries=new Map([[1,face(1)],[2,face(2)],[3,face(3)],
+    [4,{controller:{abort:()=>aborted.push(4)}}]])
+  retainPortraits(entries,new Set([3]),800)
+  assert.deepEqual(aborted,[4])
+  assert.deepEqual(closed,[])
+  retainPortraits(entries,new Set([1]),800)
+  assert.deepEqual(portraitRequests(new Set([1]),entries,[],4),[])
+  retainPortraits(entries,new Set(),800)
+  assert.deepEqual(closed,[2])
+  retainPortraits(entries,new Set([3]),0)
+  assert.deepEqual(closed,[2,1])
+  retainPortraits(entries,new Set(),0)
+  assert.deepEqual(closed,[2,1,3])
+  assert.equal(entries.size,0)
+})
+
+test('an old session enlargement cannot satisfy a new session request',async()=>{
+  const base={width:10,height:10},zoom={width:100,height:100}
+  const cache=portraitCache(async()=>zoom)
+  cache.pick(1,base,40,1)
+  cache.clear()
+  await Promise.resolve()
+  assert.equal(cache.pick(1,base,40,2),base)
+})
+
 test('small faces use the base image, larger requests share one decode and fall back on failure',async()=>{
   const requests=[],base={width:320,height:320},large={width:960,height:960}
   const cache=portraitCache(async path=>{
