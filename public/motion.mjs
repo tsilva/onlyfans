@@ -1,5 +1,15 @@
 import {clamp} from './layout.mjs'
 
+// Two unevenly spaced sets of bumps, with the body settling at each end of the road.
+function suspension(progress,trackInRadii){
+  const distance=progress*trackInRadii
+  const strength=Math.min(1,progress*20,(1-progress)*20)
+  return {
+    bounce:strength*(.05*Math.sin(distance*2.3)+.025*Math.sin(distance*3.9)),
+    pitch:strength*.016*Math.cos(distance*2.3)
+  }
+}
+
 // Derive the whole journey from the repair clock, including after a pause or reload.
 export function wagonMotion(progress,duration,trackInRadii){
   const elapsed=progress*duration
@@ -7,12 +17,15 @@ export function wagonMotion(progress,duration,trackInRadii){
   for(let i=0;i<3;i++){
     const age=((elapsed-i*360)%1080)/1080
     if(age<0||progress===1){puffs.push(null);continue}
+    // Let each puff drift free of the chimney after it leaves the moving body.
+    const launch=suspension((elapsed-age*1080)/duration,trackInRadii)
+    const chimneyY=launch.bounce+1.32*Math.sin(launch.pitch)
     puffs.push({
-      x:-age*2.7,y:-.14-.62*Math.sqrt(age),scale:.26+age*.85,
+      x:-age*2.7,y:chimneyY*(1-age)-.14-.62*Math.sqrt(age),scale:.26+age*.85,
       opacity:Math.min(1,age*8,1-age,(duration-elapsed)/220)*.85
     })
   }
-  return {angle:progress*trackInRadii,puffs}
+  return {angle:progress*trackInRadii,...suspension(progress,trackInRadii),puffs}
 }
 
 export function fanWind(fan,heading,gust,swept,steady=false){

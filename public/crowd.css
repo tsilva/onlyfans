@@ -198,6 +198,7 @@ footer{padding-top:.7em;border-top:3px double}
 }
 .truck::before{
   content:"";position:absolute;inset:0;background:var(--wagon) center/100% 100% no-repeat;
+  transform-origin:50% 75%;transform:translateY(var(--bounce,0)) rotate(var(--pitch,0rad));
   clip-path:polygon(0 0,100% 0,100% 78%,70% 78%,70% 74%,0 74%)
 }
 .wheel{

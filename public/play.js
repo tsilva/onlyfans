@@ -915,6 +915,8 @@ function deliveryProgress(remaining){
   truck.style.left=position*100+'%'
   const motion=wagonMotion(quietMotion.matches?0:progress,fan.deliveryMs,trackInRadii)
   truck.style.setProperty('--roll',motion.angle+'rad')
+  truck.style.setProperty('--bounce',motion.bounce+'em')
+  truck.style.setProperty('--pitch',motion.pitch+'rad')
   puffs.forEach((image,i)=>{
     const puff=motion.puffs[i]
     image.style.opacity=puff?.opacity??0

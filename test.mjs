@@ -689,6 +689,16 @@ test('wagon rolls by distance and releases staggered smoke only during delivery'
   assert(at(6000).puffs.every(p=>!p?.opacity))
 })
 
+test('wagon suspension settles at both stops and follows distance, independent of speed',()=>{
+  const frames=Array.from({length:101},(_,i)=>wagonMotion(i/100,6000,30))
+  for(const frame of [frames[0],frames.at(-1)])assert(frame.bounce===0&&frame.pitch===0)
+  assert(frames.every(({bounce,pitch})=>Math.abs(bounce)<.08&&Math.abs(pitch)<.02))
+  assert(frames.some(({bounce})=>bounce<-.05)&&frames.some(({bounce})=>bounce>.05))
+  const slower=wagonMotion(.4,9000,30)
+  assert.equal(slower.bounce,frames[40].bounce)
+  assert.equal(slower.pitch,frames[40].pitch)
+})
+
 test('only visible widgets in the path of a gust flutter',()=>{
   const wind={x:200,y:400,dx:0,dy:-1,power:1,fan:{d:120}}
   const box={left:180,top:15,width:40,height:40}
