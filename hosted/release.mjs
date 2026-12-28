@@ -22,9 +22,16 @@ export function browserSettings(encoded){
   return 'PUBLIC_GA_MEASUREMENT_ID='+id+'\nPUBLIC_SENTRY_DSN='+dsn+'\n'
 }
 
-async function probe(url,opts={}){
-  const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000),...opts})
-  if(response.status!==200)throw Error('Release check returned HTTP '+response.status)
+// Identify public deployment checks consistently across the site and CDN.
+const verifier='OnlyFans-Release-Verification/1.0 (+https://github.com/tsilva/onlyfans)'
+async function probe(url,headers={}){
+  const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000),
+    headers:{'User-Agent':verifier,...headers}})
+  if(response.status!==200||response.headers.has('cf-mitigated')){
+    await response.body?.cancel()
+    const detail=response.headers.has('cf-mitigated')?' (Cloudflare challenge)':''
+    throw Error('Release check for '+new URL(url).pathname+' returned HTTP '+response.status+detail)
+  }
   return response
 }
 
@@ -32,12 +39,12 @@ export async function verifyRelease(release,manifest){
   assert.match(manifest,/^[a-f0-9]{64}$/)
   assert.match(release,/^gha-[1-9]\d*-1$/)
   const headers={Origin:site}
-  const index=await probe(site+'/')
+  const index=await probe(site+'/',{Accept:'text/html'})
   const html=await index.text()
   if(!html.includes('<meta name="release" content="'+release+'">'))throw Error('Stale game page')
   assert.match(index.headers.get('cache-control')||'',/no-store/i)
   assert(!['HIT','STALE','UPDATING'].includes(index.headers.get('cf-cache-status')))
-  const data=await probe(cdn+'/site-assets/'+manifest+'/publication.json?v='+manifest,{headers})
+  const data=await probe(cdn+'/site-assets/'+manifest+'/publication.json?v='+manifest,headers)
   const bytes=new Uint8Array(await data.arrayBuffer())
   assert.equal(sha(bytes),manifest)
   const {objects}=JSON.parse(new TextDecoder().decode(bytes))
@@ -46,12 +53,12 @@ export async function verifyRelease(release,manifest){
   assert.match(script.key,/^site-assets\/bundle\/[a-f0-9]{64}\/play\.js$/)
   assert.equal(script.url,cdn+'/'+script.key)
   assert(html.includes('src="'+script.url+'"'))
-  const js=await probe(script.url,{headers})
+  const js=await probe(script.url,headers)
   assert.equal(js.headers.get('access-control-allow-origin'),site)
   assert.equal(sha(new Uint8Array(await js.arrayBuffer())),script.sha256)
   assert.equal(js.headers.get('cf-cache-status'),'HIT')
   // Verify a fresh anonymous session. Never send a claim or print session data.
-  const stream=await probe(site+'/events',{headers:{Accept:'text/event-stream'}})
+  const stream=await probe(site+'/events',{Accept:'text/event-stream'})
   const reader=stream.body.getReader()
   try{
     assert.match(stream.headers.get('content-type')||'',/^text\/event-stream/)

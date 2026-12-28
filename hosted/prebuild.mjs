@@ -68,11 +68,12 @@ export async function build({output,publication,cdn,release,sentry}){
   }))
   const challenge='https://challenges.cloudflare.com'
   const tags=sentry?' https://www.googletagmanager.com':''
+  const analytics=sentry?' https://static.cloudflareinsights.com':''
   const metrics=sentry?' '+sentry+' https://*.google-analytics.com https://*.analytics.google.com'+tags:''
   const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',
     'X-Content-Type-Options':'nosniff','Link':'<'+cdn+'>; rel=preconnect; crossorigin',
     'Content-Security-Policy':"default-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'; "+
-      "script-src 'self' "+cdn+' '+challenge+tags+"; frame-src "+challenge+"; img-src 'self' data: blob: "+cdn+metrics+
+      "script-src 'self' "+cdn+' '+challenge+tags+analytics+"; frame-src "+challenge+"; img-src 'self' data: blob: "+cdn+metrics+
       "; connect-src 'self' "+challenge+metrics+"; style-src 'self' 'unsafe-inline' "+cdn}
   await put(join(output,'config.json'),JSON.stringify({version:3,routes:[
     {src:'^/(?:index[.]html)?$',headers,dest:'/index.html'},
