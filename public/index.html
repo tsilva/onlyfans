@@ -29,10 +29,12 @@
 </head>
 <body>
 <main>
+<div class="sky">
 <picture>
 <source media="(max-aspect-ratio:1/1) and (max-width:600px)" srcset="/art/sky-portrait.webp">
-<img class="sky" src="/art/sky.webp" width="1672" height="941" crossorigin alt="">
+<img src="/art/sky.webp" width="1672" height="941" crossorigin alt="">
 </picture>
+</div>
 <div class="controls fan-tools">
 <button id="count" aria-label="Open fan registry" aria-live="polite" aria-haspopup="dialog" disabled><span>
   <svg viewBox="0 0 20 22" fill="currentColor" aria-hidden="true"><circle cx="10" cy="5.5" r="5"/><path d="M.5 21c0-6 4-9 9.5-9s9.5 3 9.5 9Z"/></svg>
@@ -50,7 +52,7 @@
 <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M1 11h6L16 4v24l-9-7H1z"/><g stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"><path class="mute" d="m21 12 8 8m-8 0 8-8"/><path class="waves" d="M21 10q5 6 0 12M25 5q10 11 0 22"/></g></svg>
 </span></button>
 <button class="help" aria-label="Help" aria-haspopup="dialog"><span>?</span></button>
-<a class="github" href="https://github.com/tsilva" target="_blank" rel="noopener noreferrer" aria-label="Tiago Silva on GitHub" title="Tiago Silva on GitHub"><span>
+<a class="github" href="https://github.com/tsilva/onlyfans" target="_blank" rel="noopener noreferrer" aria-label="Only Fans on GitHub" title="Only Fans on GitHub"><span>
 <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.39l-.01-1.49c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.81.06 1.24.83 1.24.83.72 1.23 1.88.88 2.34.67.07-.52.28-.88.51-1.08-1.78-.2-3.65-.89-3.65-3.96 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82A7.6 7.6 0 0 1 8 3.72c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.52.56.83 1.27.83 2.15 0 3.08-1.88 3.75-3.66 3.95.29.25.54.73.54 1.48l-.01 2.33c0 .22.15.47.55.39A8 8 0 0 0 8 0Z"/></svg>
 </span></a>
 </nav>
@@ -77,7 +79,7 @@
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
           <path d="M2 18l1-4L15 2l3 3L6 17z M12 5l3 3M3 14l3 3"/>
         </svg>
-        @<input id="username" aria-label="Public username" aria-describedby="name-state" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+        @<input id="username" type="search" role="textbox" aria-label="Public username" aria-describedby="name-state" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
       </label>
       <span id="length"></span>
     </div>
@@ -155,7 +157,7 @@
       <span aria-live="polite"></span>
     </button>
   </div>
-  <div class="sheets" tabindex="0" aria-label="Faces in discovery order"></div>
+  <div class="sheets" tabindex="0" aria-label="Registered fans"></div>
   <footer><span class="stamp"></span><button class="dismiss"></button></footer>
 </dialog>
 <dialog id="profile" aria-labelledby="file-name" aria-describedby="file-identity file-bio">
@@ -200,6 +202,11 @@
 <div class="fig"></div>
 <div class="body"></div>
 <footer><span class="stamp"></span><button class="dismiss"></button></footer>
+</dialog>
+<dialog id="idle" aria-labelledby="idle-title">
+  <h2 id="idle-title">Paused</h2>
+  <p role="status">This tab went idle. Your progress is saved.</p>
+  <button class="dismiss" autofocus>Resume</button>
 </dialog>
 <script type="module" src="/play.js"></script>
 </body></html>

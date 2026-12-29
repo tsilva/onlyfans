@@ -55,6 +55,25 @@ export function windStrength(wind,x,y,padding=0){
   return wind.power*Math.max(0,1-(lateral/radius)**2)
 }
 
+// Let each part of the backdrop catch the stream independently. Displacements
+// are fractions of the painting, with a much shorter travel for the ground.
+export function backdropMotion(){
+  const layers=[{x:0,y:0},{x:0,y:0},{x:0,y:0}]
+  return (wind,w,h,dt,now,reduced=false)=>{
+    const strength=(x,y)=>wind&&!reduced?windStrength(wind,x*w,y*h,Math.min(w,h)*.15):0
+    for(const [i,layer] of layers.entries()){
+      const force=i===2?Math.max(strength(.16,.86),strength(.5,.86),strength(.84,.86)):
+        strength(i?.88:.12,.41)
+      const amount=Math.min(1,force)*(i===2?.014:.06)*(.87+.13*Math.sin(now*.006+i*2))
+      const ease=reduced?1:1-Math.exp(-dt*(force?5:7))
+      layer.x+=((wind?.dx??0)*amount-layer.x)*ease
+      layer.y+=((wind?.dy??0)*amount-layer.y)*ease
+      if(Math.abs(layer.x)+Math.abs(layer.y)<.00005)layer.x=layer.y=0
+    }
+    return layers
+  }
+}
+
 // Sample each cutout at rest so a sustained gust holds it offscreen.
 export function cutoutMotion(){
   let dx=0,dy=0,turn=0

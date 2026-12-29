@@ -7,7 +7,7 @@ export const sessionLifetime=120000
 // Lock before computing the token balance so parallel image requests and
 // game transitions cannot spend the same credit or overwrite each other.
 // Only stream/control transitions advance play or renew the session.
-export async function readContent(pool,owner,sid,now,{media,portrait,roster,portraits}){
+export async function readContent(pool,owner,sid,now,{media,portrait,roster,portraits,collection}){
   const {rows}=await pool.query(`WITH visitor AS (
     SELECT owner, greatest($3::bigint,(session->>'updated')::bigint) AS stamp,
       least(120,(session->>'credits')::numeric+
@@ -20,10 +20,11 @@ export async function readContent(pool,owner,sid,now,{media,portrait,roster,port
     UPDATE fan_game.players p SET session=p.session ||
       jsonb_build_object('credits',v.balance-$8::int,'updated',v.stamp)
     FROM visitor v WHERE p.owner=v.owner AND v.balance>=$8::int
-    RETURNING p.session#>'{live,assets}' AS assets, p.progress->'messageOffset' AS offset_read
+    RETURNING p.session#>'{live,assets}' AS assets, p.progress->'messageOffset' AS offset_read,
+      CASE WHEN $10::boolean THEN p.session#>'{live,collection}' END AS collection
   )
   SELECT c.assets IS NOT NULL AS allowed,
-    c.offset_read AS "messageOffset",
+    c.offset_read AS "messageOffset", c.collection,
     CASE WHEN $5::text IS NOT NULL THEN
       (SELECT entry->>1 FROM jsonb_array_elements(c.assets) entry WHERE entry->>0=$5) END AS media,
     CASE WHEN $6::int IS NOT NULL AND c.assets IS NOT NULL THEN
@@ -36,7 +37,7 @@ export async function readContent(pool,owner,sid,now,{media,portrait,roster,port
     CASE WHEN $7::boolean AND c.assets IS NOT NULL THEN
       (SELECT json_object_agg(id,username) FROM fan_game.usernames JOIN fan_game.claims USING(id)
         WHERE slot IS NOT NULL) END AS usernames
-  FROM visitor LEFT JOIN charged c ON true`,[owner,sid,now,sessionLifetime,media,portrait,roster,portraits?.length??1,portraits])
+  FROM visitor LEFT JOIN charged c ON true`,[owner,sid,now,sessionLifetime,media,portrait,roster,portraits?.length??1,portraits,Boolean(roster||collection)])
   return rows[0]
 }
 

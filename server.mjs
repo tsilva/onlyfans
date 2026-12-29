@@ -4,9 +4,11 @@ import fs from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {isIPv4} from 'node:net'
 import {openCrowd} from './crowd.mjs'
-import {characterProfile,checkNotices,decorationContent,helpContent,assignmentContent,inboxRoute,inboxContent} from './roster.mjs'
+import {characterProfile,checkNotices,decorationContent,helpContent,assignmentContent,inboxRoute,inboxContent,
+  collectionRoute,collectionArt,collectionCards,discoveryOrder} from './roster.mjs'
 import {localCatalogue} from './catalogue.mjs'
 import {game} from './game.mjs'
+import {debugPath,debugReader} from './debug.mjs'
 import {protection} from './turnstile.mjs'
 import {messageText,usernameText} from './public/speech.mjs'
 
@@ -28,10 +30,14 @@ export async function source(mode){
   throw Error('Invalid catalogue mode for this environment')
 }
 
-export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=protection(sample?'sample':'r2',process.env)}={}){
+export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.now,
+  guard=debug?null:protection(sample?'sample':'r2',process.env)}={}){
+  if(debug&&process.env.NODE_ENV==='production')throw Error('Debug mode requires local development')
   const {data}=catalogue
   checkNotices(data)
-  const crowd=openCrowd(dir,data.portraits,data.roster)
+  const crowd=debug?null:openCrowd(dir,data.portraits,data.roster)
+  const faces=debug?data.portraits:discoveryOrder(data.portraits,data.roster)
+  const inspect=debugReader(data,faces,key=>catalogue.read(key),clock)
   const sessions=new Map(),visitors=new Map(),limits=new Map()
   const streams=new Set()
   let closed=false
@@ -43,7 +49,7 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
   function checkpoint(s){
     if(!s.preview&&s.dirty){
       if(s.play.id)crowd.saveProgress(s.play.id,s.play.snapshot())
-      else if(s.play.blownMs||s.play.messageOffset)crowd.saveApplicant(s.cookie,s.seed,s.play.snapshot())
+      else if(s.play.blownMs||s.play.messageOffset||s.play.collection.length>1)crowd.saveApplicant(s.cookie,s.seed,s.play.snapshot())
       s.dirty=false
       s.unsaved=0
     }
@@ -107,7 +113,7 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
       }
     }
   }
-  const timer=setInterval(tick,500).unref()
+  const timer=debug?null:setInterval(tick,500).unref()
   const server=http.createServer(async(req,res)=>{
     const finish=status=>{res.writeHead(status);res.end()}
     const json=value=>{
@@ -118,14 +124,19 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Referrer-Policy','no-referrer')
     res.setHeader('Cross-Origin-Resource-Policy','same-origin')
-    const challengePolicy=guard.siteKey?"script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; ":""
+    const challengePolicy=guard?.siteKey?"script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; ":""
     res.setHeader('Content-Security-Policy',challengePolicy+"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
     const host=server.address().address+':'+server.address().port
+    if(debug&&server.address().address!=='127.0.0.1')return finish(403)
     if(req.headers.host!==host||req.headers.origin&&req.headers.origin!=='http://'+host||
       req.headers['sec-fetch-site']==='cross-site'&&req.url.startsWith('/events'))return finish(403)
     const [path,query]=req.url.split('?')
     const get=req.method==='GET'
     const file=path==='/'?'index.html':path.slice(1)
+    if(debug&&get&&file==='index.html'&&!new URLSearchParams(query).has('debug')){
+      res.setHeader('Location','/?debug=1')
+      return finish(302)
+    }
     if(get&&path==='/neoprint.js'){
       res.setHeader('Content-Type',mime.js)
       return fs.createReadStream(fileURLToPath(import.meta.resolve('@neoprintjs/core')))
@@ -141,6 +152,8 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
     const address=req.socket.remoteAddress
     const cookie=req.headers.cookie?.match(cookiePattern)?.[1]
     try{
+      if(path.startsWith(debugPath))return await inspect(req,res,address)
+      if(debug)return finish(404)
       if(get&&path==='/events'){
         const params=new URLSearchParams(query)
         const preview=Number(params.get('preview'))
@@ -306,6 +319,7 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
       if(!get)return finish(405)
       if(action==='roster'){
         const roster=registry(s.preview)
+        roster.collection=collectionCards(data,s.play.collection)
         if(!s.preview)roster.usernames=crowd.usernames(roster.ids)
         return json(roster)
       }
@@ -315,6 +329,7 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
         return content?json(content):finish(404)
       }
       const match=/^portrait\/([1-9]\d{0,15})(\/detail|\/profile)?$/.exec(action)
+      const collection=action.match(collectionRoute)
       let key,profile
       if(match){
         const id=Number(match[1])
@@ -326,7 +341,8 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
           if(face.flip)res.setHeader('X-Flip','1')
           if(face.decoration)res.setHeader('X-Decoration',decorationContent(data,id))
         }
-      }else if(action.startsWith('media/'))key=s.play.assets.get(action.slice(6))
+      }else if(collection)key=collectionArt(data,s.play.collection,collection)
+      else if(action.startsWith('media/'))key=s.play.assets.get(action.slice(6))
       if(!key&&!profile)return finish(404)
       // Allow a whole viewport to arrive at once, then pace further reads.
       s.credits=Math.min(120,s.credits+Math.max(0,now-s.updated)/50)
@@ -345,21 +361,25 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
   server.on('close',()=>{
     clearInterval(timer)
     closed=true
-    if(!streams.size)crowd.close()
+    if(!streams.size)crowd?.close()
   })
   return server
 }
 
 if(import.meta.main){
   const args=process.argv.slice(2)
+  const debug=args.at(-1)==='--debug'
+  if(debug)args.pop()
   const bind=args[3]??'127.0.0.1'
   const local=isIPv4(bind)&&/^(127\.0\.0\.1$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(bind)
   if(!local||args[0]!=='--port'||args[1]!=='auto'||!(args.length===2||args.length===4&&args[2]==='--host')){
-    throw Error('Use npm run dev -- --port auto [--host PRIVATE_IPV4]')
+    throw Error('Use npm run dev -- --port auto [--host PRIVATE_IPV4 | --debug]')
   }
   const mode=process.env.CATALOGUE_MODE??'sample'
   const sample=mode==='sample'
-  const guard=protection(mode,process.env)
-  const server=createServer(await source(mode),root+(sample?'.local/sample':'.local'),{sample,guard})
+  if(debug&&(bind!=='127.0.0.1'||!['sample','local'].includes(mode)))
+    throw Error('Debug mode requires loopback and a sample or local catalogue')
+  const guard=debug?null:protection(mode,process.env)
+  const server=createServer(await source(mode),root+(sample?'.local/sample':'.local'),{sample,debug,guard})
   server.listen(0,bind,()=>console.log('http://'+bind+':'+server.address().port+'/'))
 }

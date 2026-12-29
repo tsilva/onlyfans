@@ -75,7 +75,30 @@ export function world(w,h,total,fan,blocks){
   function distance(from,to){
     return {dx:nearest(to.x-from.x,side)*sx,dy:nearest(to.y-from.y,side)*sy}
   }
-  return {center,pan,visible,distance,sx,sy,small}
+  // Locate a distant seat even when it is outside the simulated neighbourhood.
+  function position(camera,id){
+    if(small)return visible(camera)[id-1]
+    const {dx,dy}=distance(camera,seat(id))
+    return {x:w/2+dx+offsetX(id)*sx,y:h/2+dy+offsetY(id)*sy}
+  }
+  return {center,pan,visible,distance,position,sx,sy,small}
+}
+
+export function edgeArrow({x,y},w,h){
+  if(y<0)return x<0?'↖':x>w?'↗':'↑'
+  if(y>h)return x<0?'↙':x>w?'↘':'↓'
+  return x<0?'←':x>w?'→':''
+}
+
+export function edgePosition(point,w,h,width,height,widgets){
+  // Leave room for the tilt and shadow of the paper tab.
+  const dx=width/2+10,dy=height/2+width*.04+8
+  const x=clamp(point.x,dx,w-dx)
+  let y=clamp(point.y,dy,h-dy)
+  for(const {box} of widgets){
+    if(x+dx>box.left&&x-dx<box.right&&y-dy<box.bottom)y=Math.min(h-dy,box.bottom+dy)
+  }
+  return {x,y}
 }
 
 // Measure depth inside the edge band independently on each axis. A pass

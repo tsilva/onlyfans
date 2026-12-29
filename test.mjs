@@ -13,9 +13,9 @@ import {openCrowd} from './crowd.mjs'
 import {discoveryOrder,interleave} from './roster.mjs'
 import {arrange,appliance,overFan,magnify} from './public/layout.mjs'
 import {defaultUsername,usernameText,chatter,messageText,bubblePosition,autosave} from './public/speech.mjs'
-import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion} from './public/motion.mjs'
+import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion,backdropMotion} from './public/motion.mjs'
 
-import {world,seat,fanAt,edgeDrive} from './public/world.mjs'
+import {world,seat,fanAt,edgeDrive,edgeArrow,edgePosition} from './public/world.mjs'
 import {fanSequence} from './game.mjs'
 import {localCatalogue,portraitFor} from './catalogue.mjs'
 const {data:{portraits,models}}=await localCatalogue('sample')
@@ -139,6 +139,9 @@ test('custom handles stay unique even without a message and can be released',t=>
 test('fan handles retain every digit and numbered names belong to their original fan',()=>{
   assert.deepEqual([1,42,999,1000].map(defaultUsername),['fan001','fan042','fan999','fan1000'])
   assert.equal(usernameText(' @A_name9 ',1),'A_name9')
+  assert.equal(usernameText('@fan00112231230',1),'fan00112231230')
+  for(const name of ['fan1','fan01','fan000','FaN0010','fan0001'])assert.equal(usernameText(name,1),name)
+  for(const name of ['fan010','fan100','fan112231230'])assert.equal(usernameText(name,1),null)
   assert.equal(usernameText('a'.repeat(16),1),'a'.repeat(16))
   for(const name of ['','   ','@fan001','FAN001'])assert.equal(usernameText(name,1),'')
   for(const name of ['@','@@test','two words','<b>','FaN002','fan1000','a'.repeat(17)])assert.equal(usernameText(name,1),null)
@@ -360,6 +363,21 @@ for(const [w,h,top] of [[1200,868,192],[579,853,206],[390,844,171],[820,390,93],
   })
 }
 
+test('the return indicator follows the blown head at the right edge and clears on return',()=>{
+  const a=head(740,300,45),wind=windFor('thin')
+  for(let i=0;i<240;i++)move([a],1000,600,wind,1/120,i/120)
+  assert.equal(edgeArrow(a,1000,600),'→')
+  const {x,y}=edgePosition(a,1000,600,130,36,[])
+  assert.equal(x,925)
+  assert.equal(y,a.y)
+  for(let i=0;i<720;i++)move([a],1000,600,null,1/120,2+i/120)
+  assert.equal(edgeArrow(a,1000,600),'')
+  for(const [x,y,arrow] of [[-1,300,'←'],[500,-1,'↑'],[500,601,'↓'],[1001,-1,'↗'],[1001,601,'↘']])
+    assert.equal(edgeArrow({x,y},1000,600),arrow)
+  const corner=edgePosition({x:410,y:-20},390,844,150,32,[{box:{left:210,right:380,bottom:72}}])
+  assert.ok(corner.x>195&&corner.x+75<390&&corner.y-16>72)
+})
+
 test('redirecting a running fan lets the previous target return',()=>{
   const a=head(740,300,45)
   const wind=windFor('thin')
@@ -529,6 +547,8 @@ for(const [w,h] of [[1200,868],[390,844],[844,390]]){
         const first=stage.visible(camera)
         const target=first.find(p=>p.id===id)
         assert.ok(target&&target.x>0&&target.x<w&&target.y>0&&target.y<h)
+        const point=stage.position(camera,id)
+        assert.ok(Math.hypot(target.x-point.x,target.y-point.y)<1e-6)
         const period=stage.small?1:Math.ceil(Math.sqrt(n))
         stage.pan(camera,stage.sx*period,-stage.sy*period)
         const again=stage.visible(camera).find(p=>p.id===id)
@@ -767,6 +787,30 @@ test('the eye and hat only fly away in their own gust and settle independently',
   assert.ok(bottom.y>650&&bottom.turn>0)
   aim(null)
   assert.ok(Math.hypot(bottom.x-550,bottom.y-570)<.01&&bottom.turn<.01)
+})
+
+test('backdrop responds locally, settles and stops immediately for reduced motion',()=>{
+  const drift=backdropMotion()
+  const wind={...windFor('thin',0,0,true),x:500,y:246}
+  const step=(air,reduced)=>drift(air,1000,600,1/60,0,reduced)
+  const still=()=>Array.from({length:3},()=>({x:0,y:0}))
+  assert.deepEqual(step(null),still())
+  for(let i=0;i<60;i++)step(wind)
+  const [left,right,hills]=step(wind)
+  assert.ok(right.x>.03&&right.x<=.06)
+  assert.equal(left.x,0)
+  assert.equal(hills.x,0)
+  const peak=right.x
+  step(null)
+  assert.ok(right.x>0&&right.x<peak)
+  for(let i=0;i<100;i++)step({...wind,dx:-1})
+  assert.ok(left.x<0&&right.x===0)
+  for(let i=0;i<100;i++)step({...wind,dx:0,dy:1})
+  assert.ok(hills.y>0&&hills.y<=.014)
+  assert.deepEqual(step(wind,true),still())
+  step(wind)
+  for(let i=0;i<100;i++)step(null)
+  assert.deepEqual(step(null),still())
 })
 
 test('only visible widgets in the path of a gust flutter',()=>{
@@ -1127,7 +1171,7 @@ test('hidden views release streams, including during reconnect and page restore'
     const stream=Object.assign(new EventTarget(),{ready,CLOSED:2,readyState:1,
       close(){this.closed=true}})
     return active=stream
-  },()=>drops++,schedule,id=>timers.delete(id))
+  },()=>drops++,{schedule,cancel:id=>timers.delete(id)})
   view.visibility(true)
   assert.equal(opens,0)
   view.visibility(false)
@@ -1163,6 +1207,53 @@ test('hidden views release streams, including during reconnect and page restore'
   view.visibility(false)
   assert.equal(opens,5)
   assert.equal(drops,4)
+})
+
+test('only local activity extends a visible stream and resume opens one fresh channel',t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout']})
+  const streams=[]
+  let busy=false,pauses=0,drops=0
+  const view=viewConnection(ready=>{
+    const stream=Object.assign(new EventTarget(),{ready,CLOSED:2,readyState:1,
+      close(){this.closed=true}})
+    streams.push(stream)
+    return stream
+  },()=>drops++,{now:Date.now,idle:{busy:()=>busy,pause:()=>pauses++}})
+  const tick=ms=>t.mock.timers.tick(ms)
+  view.visibility(false)
+  tick(170000)
+  view.activity()
+  tick(10000)
+  streams[0].ready()
+  tick(169999)
+  assert.equal(drops,0)
+  busy=true
+  tick(1)
+  assert.equal(pauses,0)
+  busy=false
+  tick(5000)
+  assert.ok(streams[0].closed)
+  assert.deepEqual([drops,pauses],[1,1])
+  view.activity()
+  view.visibility(true)
+  view.resume()
+  view.visibility(false)
+  tick(600000)
+  assert.equal(streams.length,1)
+  view.resume()
+  view.resume()
+  assert.equal(streams.length,2)
+  streams[1].ready()
+  tick(179000)
+  streams[1].readyState=2
+  streams[1].dispatchEvent(new Event('error'))
+  tick(1000)
+  tick(2000)
+  assert.deepEqual([streams.length,drops,pauses],[2,2,2])
+  view.resume()
+  view.leave()
+  tick(180000)
+  assert.deepEqual([streams.length,drops,pauses],[3,3,2])
 })
 
 test('portrait frames preserve metadata and reject incomplete or surplus bytes',async()=>{

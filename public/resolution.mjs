@@ -104,8 +104,35 @@ export function streamView(reload,storage){
 
 // A paused tab still holds a server instance while its event stream is open.
 // Keep short switches cheap, but release the stream on a prolonged absence.
-export function viewConnection(connect,drop,schedule=setTimeout,cancel=clearTimeout,exhausted=()=>{}){
-  let active,hidden=true,sleep,retry
+export function viewConnection(connect,drop,{
+  schedule=setTimeout,cancel=clearTimeout,now=()=>performance.now(),exhausted=()=>{},idle
+}={}){
+  let active,hidden=true,sleep,retry,paused=false,check,deadline
+  const idleMs=180000
+  // Only local input moves the deadline. Server events and automatic
+  // reconnects must not keep an unattended tab alive. Use one timer even
+  // when the pointer sends many events per frame.
+  function activity(){
+    if(!idle||hidden||paused)return
+    deadline=now()+idleMs
+    if(check===undefined)check=schedule(checkIdle,idleMs)
+  }
+  function stopChecking(){
+    cancel(check)
+    check=undefined
+  }
+  function checkIdle(){
+    check=undefined
+    if(hidden||paused)return
+    const remaining=deadline-now()
+    if(remaining>0)check=schedule(checkIdle,remaining)
+    else if(idle.busy())check=schedule(checkIdle,5000)
+    else{
+      paused=true
+      close()
+      idle.pause()
+    }
+  }
   function close(){
     cancel(sleep)
     cancel(retry)
@@ -118,7 +145,7 @@ export function viewConnection(connect,drop,schedule=setTimeout,cancel=clearTime
   }
   function open(delay=2000){
     retry=undefined
-    if(hidden||active)return
+    if(hidden||paused||active)return
     const stream=active=connect(()=>{
       if(active===stream)delay=2000
     })
@@ -126,13 +153,26 @@ export function viewConnection(connect,drop,schedule=setTimeout,cancel=clearTime
       if(active!==stream||stream.readyState!==stream.CLOSED)return
       close()
       if(hidden)return
-      if(delay>32000)return exhausted()
+      if(delay>32000){
+        stopChecking()
+        return exhausted()
+      }
       retry=schedule(()=>open(delay*2),delay)
     })
   }
   return {
+    activity,
+    resume(){
+      if(hidden||retry!==undefined||active)return
+      paused=false
+      activity()
+      open()
+    },
     visibility(background){
+      const returning=hidden&&!background
       hidden=background
+      if(hidden)stopChecking()
+      if(returning)activity()
       if(!hidden){
         cancel(sleep)
         sleep=undefined
@@ -140,7 +180,7 @@ export function viewConnection(connect,drop,schedule=setTimeout,cancel=clearTime
       }else if(!active)close()
       else if(sleep===undefined)sleep=schedule(close,12000)
     },
-    leave(){hidden=true;close()}
+    leave(){hidden=true;stopChecking();close()}
   }
 }
 

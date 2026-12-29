@@ -4,11 +4,41 @@ export const messageLimit=40
 export const usernameLimit=16
 export const defaultUsername=id=>'fan'+String(id).padStart(3,'0')
 
-// Empty restores the generated handle. Reserve numbered names for their owners.
+// Keep letter text selectable and literal, including any angle brackets.
+export function letterParagraphs({lines=[],emphasis={}},id){
+  const fill=text=>id===undefined?text:text.replaceAll('{id}',id)
+  return lines.map(line=>{
+    const p=document.createElement('p'),marks=[]
+    for(const [style,tag] of [['bold','strong'],['italic','em'],['underline','u']]){
+      for(const phrase of emphasis[style]??[]){
+        const start=line.indexOf(phrase)
+        if(start>=0)marks.push({start,phrase,tag})
+      }
+    }
+    let cursor=0
+    for(const {start,phrase,tag} of marks.sort((a,b)=>a.start-b.start)){
+      if(start<cursor)continue
+      const mark=document.createElement(tag)
+      mark.textContent=fill(phrase)
+      p.append(fill(line.slice(cursor,start)),mark)
+      cursor=start+phrase.length
+    }
+    p.append(fill(line.slice(cursor)))
+    return p
+  })
+}
+
+// Only reserve spellings the generator can actually issue.
+export function numberedUsername(name){
+  const number=Number(name.slice(3))
+  return Number.isSafeInteger(number)&&number>0&&name.toLowerCase()===defaultUsername(number)
+}
+
+// Empty restores the generated handle.
 export function usernameText(raw,id){
   const trimmed=raw.trim(),name=trimmed.replace(/^@/,'')
   if(!trimmed||name.toLowerCase()===defaultUsername(id))return ''
-  if(!name||name.length>usernameLimit||/[^a-zA-Z0-9_]/.test(name)||/^fan\d+$/i.test(name))return null
+  if(!name||name.length>usernameLimit||/[^a-zA-Z0-9_]/.test(name)||numberedUsername(name))return null
   return name
 }
 

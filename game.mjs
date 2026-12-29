@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {characterProfile} from './roster.mjs'
+import {characterProfile,letterBody} from './roster.mjs'
 
 const step=0x6d2b79f5
 
@@ -39,14 +39,19 @@ export function* fanSequence(models,seed,first,previous,size=models.length){
 
 // A draw consumes one random number. Jump to the current round and
 // replay only its prefix. Keep its original size when the catalogue grows.
-function deck(items,seed,saved={},first){
+function deck(items,seed,saved={},first,history){
   let {offset=0,start=0,size=items.length,boundary}=saved
   if(size>items.length){
     start=offset
     size=items.length
   }
   const sequence=fanSequence(items,seed+Math.imul(start,step),first,items[boundary],size)
-  for(let i=start;i<offset;i++)sequence.next()
+  // Old saves retain the last draw before this round and its exact prefix.
+  if(history&&items[boundary])history.add(boundary)
+  for(let i=start;i<offset;i++){
+    const item=sequence.next().value
+    history?.add(items.indexOf(item))
+  }
   let current=sequence.next().value,upcoming=sequence.next().value
   return {
     get value(){return current},
@@ -63,13 +68,21 @@ function deck(items,seed,saved={},first){
   }
 }
 
+function specs({displayName,rpm}){return {displayName,rpm}}
+export function presentModel(m,art){
+  const {blades,span,hub,finish,axis,top,grille,profile,tall}=m
+  return {...art(m),rotor:art(m.rotor,'rotor'),...specs(m),blades,span,hub,finish,axis,top,grille,profile,tall}
+}
+
 // Durable saves and short-lived session data are separate. Hosted workers
 // restore the latter so a receipt can arrive on a different worker.
 export function game(data,id,seed,saved={},first,live){
   const {models,events,notes,rules,phrases}=data
   const route=rules.wait-rules.delay
   const spanMs=Math.ceil(route/rules.rate)
-  const fans=deck(models,seed,saved.fans,first)
+  const collection=new Set(saved.collection)
+  const fans=deck(models,seed,saved.fans,first,saved.collection?null:collection)
+  collection.add(models.indexOf(fans.value))
   const lines=deck(rules.opening&&phrases.length>1?phrases.slice(1):phrases,seed^0x74616773,saved.lines)
   const noticeSeed=seed^0x6e6f7465
   let notices=saved.notices&&deck(notes,noticeSeed,saved.notices)
@@ -111,11 +124,6 @@ export function game(data,id,seed,saved={},first,live){
     detail=handle(detail)
     return {src,detail,sizes,srcset:src+' '+width+'w, '+detail+' '+(width*2)+'w'}
   }
-  function specs({displayName,rpm}){return {displayName,rpm}}
-  function present(m){
-    const {blades,span,hub,finish,axis,top,grille,profile,tall}=m
-    return {...art(m),rotor:art(m.rotor),...specs(m),blades,span,hub,finish,axis,top,grille,profile,tall}
-  }
   // Keep handles stable across workers. An earlier protocol could cache
   // unreleased media in a session, so only restore this protocol's handles.
   const resume=live?.version===2
@@ -124,7 +132,7 @@ export function game(data,id,seed,saved={},first,live){
     bannerShown=live.bannerShown
     assets=new Map(live.assets)
   }
-  let model=resume?{...live.model,...specs(fans.value)}:present(fans.value)
+  let model=resume?{...live.model,...specs(fans.value)}:presentModel(fans.value,art)
   let transition=resume?live.transition:undefined
   let selected,track,frame
   function select(){
@@ -153,7 +161,7 @@ export function game(data,id,seed,saved={},first,live){
     const note=notices?.value??notes[fans.value.note]??notes[0]
     const {steps,label,sprite,layout}=data.panel
     const {width,height,mask,parts,diameter,crop,origin}=layout??{}
-    transition.note={heading:note.heading,lines:note.lines.map(line=>line.replaceAll('{id}',id||'pending')),
+    transition.note={heading:note.heading,...letterBody(note,id||'pending'),
       steps,label,sprite:handle(sprite),
       layout:layout&&{width,height,mask,parts,diameter,crop,origin}}
     transition.event=cue()
@@ -183,7 +191,8 @@ export function game(data,id,seed,saved={},first,live){
     get id(){return id},
     get blownMs(){return blownMs},
     get messageOffset(){return messageOffset},
-    mailbox(){return {messageCount:Math.min(messageCount,messageOffset+1),messageOffset}},
+    // The badge counts the whole queue. Subjects and bodies still unlock in order.
+    mailbox(){return {messageCount,messageOffset}},
     // Receipts are one-based. A retry or a second tab must never skip a letter.
     readMessage(number){
       if(!Number.isSafeInteger(number)||number<1||number>messageCount||number>messageOffset+1)return false
@@ -192,9 +201,10 @@ export function game(data,id,seed,saved={},first,live){
     },
     assign(number){id=number},
     get assets(){return assets},
+    get collection(){return [...collection]},
     get busy(){return Boolean(transition)},
     liveSession(){
-      return {version:2,sid,bannerId,bannerShown,model,transition,assets:[...assets]}
+      return {version:2,sid,bannerId,bannerShown,model,transition,assets:[...assets],collection:this.collection}
     },
     state(){
       const {office,stamp,dismiss,share}=data.ui
@@ -203,7 +213,7 @@ export function game(data,id,seed,saved={},first,live){
     snapshot(){
       return compatible({blownMs,activeMs,elapsed,cycles,intro,lineMs,wait,panelShown,cueShown,messageOffset,
         positions:Object.fromEntries([...pools].map(([key,pool])=>[key,pool.position()])),
-        fans:fans.position(),lines:lines.position(),notices:notices?.position(),seen:[...seen]})
+        fans:fans.position(),collection:this.collection,lines:lines.position(),notices:notices?.position(),seen:[...seen]})
     },
     shown(ticket){
       if(ticket===bannerId){bannerShown=true;return false}
@@ -239,9 +249,10 @@ export function game(data,id,seed,saved={},first,live){
         wait=panelShown?Math.max(0,wait-rules.rate*ms):Math.max(route,wait-ms)
         if(!wait){
           if(rules.rotate)fans.next()
+          collection.add(models.indexOf(fans.value))
           notices?.next()
           assets=new Map()
-          model=present(fans.value)
+          model=presentModel(fans.value,art)
           transition=undefined
           panelShown=false
           cueShown=false

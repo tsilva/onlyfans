@@ -1,3 +1,18 @@
+// The URL uses the visitor's discovery number, independent of catalogue
+// indices and the number of people in the register.
+export const collectionRoute=/^collection\/([1-9]\d{0,8})(\/rotor)?$/
+export function collectionArt({models},collection,match){
+  const model=models[collection?.[Number(match[1])-1]]
+  return match[2]?model?.rotor.src:model?.src
+}
+export function collectionCards({models},collection=[]){
+  return collection.flatMap((index,i)=>{
+    if(!models[index])return []
+    const {displayName,rpm,blades,finish,top,grille,span,tall,hub}=models[index]
+    return [{number:i+1,displayName,rpm,blades,finish,top,grille,span,tall,hub}]
+  }).reverse()
+}
+
 // Only these three strings belong in a public character file.
 export function characterProfile({profile}){
   if(profile===undefined)return
@@ -7,7 +22,36 @@ export function characterProfile({profile}){
   return {name,identity,bio}
 }
 
-export function checkNotices({assignment,registryNotice,inbox=[]}){
+// Match only text already in this letter. Never forward arbitrary markup
+// or annotations from a draft or a different letter.
+export function letterBody({lines,emphasis},id){
+  const fill=text=>id===undefined?text:text.replaceAll('{id}',id)
+  const body={lines:lines.map(fill)}
+  if(emphasis===undefined)return body
+  const invalid=()=>{throw Error('Invalid letter emphasis')}
+  if(!emphasis||typeof emphasis!=='object'||Array.isArray(emphasis))invalid()
+  const spans=lines.map(()=>[])
+  body.emphasis={}
+  for(const [style,phrases] of Object.entries(emphasis)){
+    if(!['bold','italic','underline'].includes(style)||!Array.isArray(phrases))invalid()
+    body.emphasis[style]=phrases.map(phrase=>{
+      if(typeof phrase!=='string'||!phrase.trim())invalid()
+      const i=lines.findIndex(line=>line.includes(phrase))
+      if(i<0)invalid()
+      const start=lines[i].indexOf(phrase),end=start+phrase.length
+      for(const {index} of lines[i].matchAll(/\{id\}/g)){
+        if(start<index+4&&end>index&&(start>index||end<index+4))invalid()
+      }
+      if(lines[i].lastIndexOf(phrase)!==start||lines.some((line,j)=>j!==i&&line.includes(phrase))||
+        spans[i].some(([a,b])=>start<b&&end>a))invalid()
+      spans[i].push([start,end])
+      return fill(phrase)
+    })
+  }
+  return body
+}
+
+export function checkNotices({assignment,registryNotice,inbox=[],notes=[]}){
   const valid=value=>typeof value==='string'&&value.trim()
   if(assignment!==undefined&&(!Array.isArray(assignment?.lines)||!assignment.lines.length||
     !assignment.lines.every(valid)||![assignment.title,assignment.stamp,assignment.dismiss].every(valid)))throw Error('Invalid assignment letter')
@@ -15,6 +59,8 @@ export function checkNotices({assignment,registryNotice,inbox=[]}){
   if(!Array.isArray(inbox)||!inbox.every(item=>valid(item?.subject)&&
     (item.sender===undefined||valid(item.sender))&&Array.isArray(item.lines)&&
     item.lines.length&&item.lines.every(valid)))throw Error('Invalid inbox message')
+  if(assignment)letterBody(assignment)
+  for(const letter of [...inbox,...notes])letterBody(letter)
 }
 
 export const inboxRoute=/^inbox(?:\/[1-9]\d{0,15})?$/
@@ -22,8 +68,8 @@ export function inboxContent({inbox=[]},offset,action){
   if(action==='inbox')return inbox.slice(0,offset+1).map(item=>item.subject)
   const index=Number(action.slice(6))-1
   if(index>offset||!inbox[index])return
-  const {subject,sender,lines}=inbox[index]
-  return {subject,sender,lines}
+  const {subject,sender}=inbox[index]
+  return {subject,sender,...letterBody(inbox[index])}
 }
 
 export function checkProfiles({portraits,events}){
@@ -32,8 +78,8 @@ export function checkProfiles({portraits,events}){
 
 export function assignmentContent({assignment}){
   if(!assignment)return true
-  const {title,stamp,dismiss,lines}=assignment
-  return {title,stamp,dismiss,lines}
+  const {title,stamp,dismiss}=assignment
+  return {title,stamp,dismiss,...letterBody(assignment)}
 }
 
 export function helpContent({help}){

@@ -6,9 +6,28 @@ With Node.js 24.2 or newer, run `npm ci`, then `npm run dev -- --port auto`. Ope
 
 Hold and drag to aim, or press Space. Scroll, drag with two fingers or use the arrow keys to move. Press Home to return. Hover over the fan or focus it with Tab to inspect it. Press Escape to dismiss the tooltip. Use the speaker button to mute or unmute sound.
 
-Your face and its label appear together once the portrait loads. With reduced motion enabled, the face appears immediately without the pop animation.
+Aim toward the clouds or hills to move the scenery. The backdrop settles when the wind stops and stays still with reduced motion enabled.
+
+Select the fan count to open the four-column registry. Scroll through the cards and select any unlocked entry to inspect it. Keep the same browser cookie to retain your personal discoveries.
+
+Your face and its label appear together once the portrait loads. With reduced motion enabled, the face appears immediately without the pop animation. If your face leaves the screen, select the yellow arrow at the edge to return to it.
+
+Select the envelope to open your inbox. New mail stays closed until you choose a letter. The badge counts unread letters, drops by one when you read a new letter and disappears at zero. Letters open in order. You can reread earlier letters at any time.
 
 Local sample previews such as `?preview=16`, `?preview=64` or `?preview=16&model=wide` use temporary state. They leave the visitor register untouched.
+
+### Temporary debug mode
+
+Append `?debug=1` to the game URL. Anyone can use the flag. Each tab starts with one character and one desk fan. The banner lists the shortcuts. Close dialogs and finish editing before using them.
+
+- **C** adds the next character to the scene and registry and moves the camera to them.
+- **N** switches to the next desk fan and adds it to the collection. After the last model it returns to the first.
+- **F** switches between the full crowd and one character.
+- **M** opens the registry and toggles between all models and those seen in the tab.
+
+Reload to reset the preview. Remove the flag to resume normal play. The preview has no inbox or automatic progression. Unlocks and edits stay in page memory. It never opens a player session, sets an owner cookie or updates saved progress or timestamps.
+
+For a dedicated loopback server without a visitor database, run `npm run dev -- --port auto --debug` for the sample or `CATALOGUE_MODE=local npm run dev -- --port auto --debug` for the private working copy. This launcher includes all catalogue portraits. The hosted preview includes only playable portraits. Neither serves archived artwork.
 
 ## Session and privacy
 
@@ -16,9 +35,9 @@ Keep the original browser cookie to return to the same session and edit your pub
 
 Select your portrait or badge to edit your public message. Tap the pencil or username in the lower left of the bubble to change your handle. Edits save automatically. Press Enter or tap outside the bubble to finish. Clearing the message removes it. Clearing the username restores your numbered handle, such as `@fan001`. Your fan number and shared links stay the same.
 
-Custom usernames accept 1 to 16 letters (A-Z, a-z), digits or underscores. They are unique regardless of case. The game reserves `fan` followed by digits for numbered handles. Usernames and messages are public and appear without moderation. Only the owner can edit them. The server stores both separately from progress.
+Custom usernames accept 1 to 16 letters (A-Z, a-z), digits or underscores. They are unique regardless of case. The game reserves numbered handles exactly as it generates them, from `fan001` through `fan999`, then `fan1000` and up without extra zeros. You can use other spellings such as `fan0010`. Usernames and messages are public and appear without moderation. Only the owner can edit them. The server stores both separately from progress.
 
-The server shares one clock across visible tabs. It pauses when all tabs are hidden, disconnected or showing a dialog. Progress and read positions persist across reconnects. A preview starts over on reload.
+The server shares one clock across visible tabs. It pauses when all tabs are hidden, disconnected or showing a dialog. After three minutes without input, a visible game tab disconnects and shows **Resume**. Select it to reconnect. Other active tabs keep playing. Progress and read positions persist across reconnects. Previews skip the inactivity timer and start over on reload.
 
 Reloading or reconnecting with a live session cookie keeps the same game and does not count toward the limit of 12 new sessions per address per minute. Up to eight tabs can share a game. If the server temporarily refuses a connection, the page retries after 2, 4, 8, 16 and 32 seconds. Keep the cookie when troubleshooting a missing face.
 
@@ -48,9 +67,11 @@ Keep only the interface art listed in [the server](server.mjs) under `public/art
 | `local` | Ignored `.local/catalogue/` | Private database |
 | `r2` | Private R2 bucket | Private database |
 
-Only sample mode supports previews. CI runs the tests with fixtures and fake storage. Production mode requires R2. Missing credentials or an invalid source stop startup. The local and R2 modes share the original private register. Use a disposable register for isolated tests.
+Only sample mode supports numeric `?preview=` links. The [temporary debug mode](#temporary-debug-mode) runs separately from the registers above. CI runs the tests with fixtures and fake storage. Production mode requires R2. Missing credentials or an invalid source stop startup. The local and R2 modes share the original private register. Use a disposable register for isolated tests.
 
 Use the [fictional sample](sample/catalogue.json) and [validator](catalogue.mjs) for the data format. Keep real text, artwork, audio, rules, ordering and authoring notes private. The server interprets the catalogue. Browser responses must explicitly select currently authorized fields. Never serialize whole catalogue records or prefetch future content.
+
+Keep letter paragraphs as plain text in `lines`. Assignment letters, inbox messages and notes can include an optional `emphasis` object with `bold`, `italic` and `underline` arrays. Each entry must match an exact phrase once within the letter, without overlapping another phrase. Include the whole `{id}` placeholder when styling a number. The sample inbox shows all three styles.
 
 Keep IDs, numeric indices, existing order and saved positions stable. Append new entries to ordered lists. Use paired WebPs for images with multiple resolutions. List storage-only WebPs in `archive`. They have no HTTP route. Keep drafts and source material outside the catalogue.
 
@@ -116,11 +137,15 @@ The [hosted handler](hosted/runtime.mjs) uses a dedicated Neon Postgres database
 
 The hosted function serves the original `/events` path and subpaths. Preserve the request path, host, cookies and streaming response. Disable body parsing, response buffering and shared caching on those routes. The browser reconnects when a stream ends. Set the function duration above four minutes. Keep the game origin and the Turnstile hostname identical. Public interface assets need a separate approved CDN manifest. Never include the private catalogue in a build.
 
-The opening stream includes the population immediately. After each pulse the stream waits 700 ms during active updates, two seconds during ordinary play, three seconds after three quiet visible pulses, or four seconds while paused. An update resets the quiet counter. A resumed tab may wait for the next pulse to display the change. A hidden browser tab pauses immediately and closes the stream after 12 seconds. Returning opens one fresh stream with the existing owner cookie. A background page waits until it is visible to connect. Open dialogs pause play without closing the connection. The six-second tab lease and server-side play clock still apply.
+The opening stream includes the population immediately. After each pulse the stream waits 700 ms during active updates, two seconds during ordinary play, three seconds after three quiet visible pulses, or four seconds while paused. An update resets the quiet counter. A resumed tab may wait for the next pulse to display the change. A hidden browser tab pauses immediately and closes the stream after 12 seconds. A background page waits until it is visible to connect. The six-second tab lease and server-side play clock still apply.
+
+Pointer, wheel, keyboard and editing input reset the foreground timer. Stream updates and automatic retries leave it unchanged. Held controls, an open editor, verification and active transitions defer the cutoff. Dialogs pause play immediately and can also go idle. Once idle, the tab stops loading portraits and stays disconnected until Resume opens a fresh stream with the existing owner cookie.
 
 The browser requests up to four base portraits at once for faces drawn in the current frame. When the server advertises batching, two to four base portraits share one private request and one database statement. Each seat still costs one read credit. A single seat, an older server or a sample game uses individual requests. Besides current seats it retains up to 8 MiB of recently used decoded base portraits in page memory, estimated at four bytes per pixel. Changing sessions clears both base and enlarged portraits. No private artwork goes to persistent browser storage or a shared cache.
 
-Heartbeats read the current claim, population and nearby messages together after locking the player. A content request checks the session and spends a read credit in one PostgreSQL statement. Only stream and control updates advance play and refresh the two-minute session lifetime. Each worker can reuse up to 16 MiB of verified private artwork from its current R2 snapshot. Concurrent misses for the same file share one read. Every request still requires authorization and returns `private, no-store`.
+Heartbeats read the current claim, population and nearby messages together after locking the player. A normal content request checks the session and spends a read credit in one PostgreSQL statement. Only stream and control updates advance play and refresh the two-minute session lifetime. Each worker can reuse up to 16 MiB of verified private artwork from its current R2 snapshot. Concurrent misses for the same file share one read.
+
+The public, read-only `/events/debug/` routes serve the preview, including playable profiles and model artwork on demand. They ignore player credentials and use a separate per-worker rate limit. Preview numbers are independent of real claims. All event and artwork responses use `private, no-store`.
 
 Run `npm ci --prefix hosted` and `npm test --prefix hosted` after the root install. The integration test needs a local PostgreSQL installation with `pg_config` and permission to run `initdb` as a non-root user. It uses a fresh Unix socket and disposable data directory. It does not read a database connection string or production credentials.
 

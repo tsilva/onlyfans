@@ -1,10 +1,10 @@
-import {applicationState,progress,present,roster,presenterFile,mailbox} from './allocation.mjs'
-import {world,edgeDrive} from './world.mjs'
+import {applicationState,applying,progress,present,roster,presenterFile,mailbox,modelSpecs,styleModel} from './allocation.mjs'
+import {world,edgeDrive,edgeArrow,edgePosition} from './world.mjs'
 import {appliance,overFan,noise,clamp,magnify} from './layout.mjs'
-import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion} from './motion.mjs'
+import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion,backdropMotion} from './motion.mjs'
 import {pixelRatio,portraitCache,retainPortraits,portraitRequests,portraitFrames,viewConnection,streamView} from './resolution.mjs'
 import {facePop,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,airflowFor} from './fans.mjs'
-import {defaultUsername,usernameLimit,usernameText,messageLimit,messageText,bubblePosition,chatter,autosave} from './speech.mjs'
+import {defaultUsername,numberedUsername,usernameLimit,usernameText,messageLimit,messageText,bubblePosition,chatter,autosave,letterParagraphs} from './speech.mjs'
 
 const $=s=>document.querySelector(s)
 // Keep withdrawal available to visitors who opted in before the prompt was retired.
@@ -34,7 +34,10 @@ const sharedNumber=()=>Number(location.hash.match(/^#fan-(\d+)$/)?.[1])||0
 let focusId=sharedNumber()
 const params=new URLSearchParams(location.search)
 const requested=Number(params.get('preview'))
-const preview=Number.isSafeInteger(requested)&&requested>0?requested:0
+const previewCount=Number.isSafeInteger(requested)&&requested>0?requested:0
+const debug=params.has('debug')&&['','1','true'].includes(params.get('debug'))
+const preview=debug||Boolean(previewCount)
+let modelNumber=1,discoveredModels=1,allModels=false
 let pointingUntil=0,tracking=false
 // Follow the seams between overlapping paper letters in the 1500 by 352 title.
 const title=$('h1'),banner=$('.tag')
@@ -214,12 +217,8 @@ function fitModel(model){
   if(!fan.busy)fanSound.prepare(model)
   soundLevel()
   fanTip.querySelector('strong').textContent=model.displayName
-  fanTip.querySelector('span').textContent=model.rpm+' RPM · '+model.blades+(model.blades===1?' blade':' blades')+' · '+model.finish+' finish'
-  prop.classList.toggle('tall',Boolean(model.tall))
-  prop.dataset.finish=model.finish
-  prop.style.setProperty('--motor-top',model.top)
-  prop.style.setProperty('--grille-width',model.grille)
-  prop.style.setProperty('--rotor-width',model.span*100+'%')
+  fanTip.querySelector('span').textContent=modelSpecs(model)
+  styleModel(prop,model)
   const retry=()=>{
     if(fan.model!==model)return
     clearTimeout(fan.retry)
@@ -227,9 +226,6 @@ function fitModel(model){
   }
   loadFanArt(fan.rotor,model.rotor,retry)
   loadFanArt(prop.firstElementChild,model,retry)
-  $('#hub').querySelectorAll('stop').forEach((stop,i)=>{
-    stop.setAttribute('stop-color',model.hub[i])
-  })
 }
 for(let angle=0;angle<360;angle+=15){
   const spoke=$('#wire').cloneNode(true)
@@ -244,6 +240,34 @@ function positionFan(){
 }
 const drive=edgeDrive()
 const sky=$('.sky'),home=$('#home')
+const landscape=sky.querySelector('img'),drift=backdropMotion()
+const layers=['to right','to left'].map(side=>{
+  const bank=landscape.parentElement.cloneNode(true)
+  bank.className='clouds'
+  bank.style.setProperty('--side',side)
+  bank.hidden=true
+  sky.append(bank)
+  return bank.querySelector('img')
+})
+layers.push(landscape)
+function measureSky(){
+  if(!landscape.naturalWidth)return
+  const height=Math.max(H,sky.clientWidth*landscape.naturalHeight/landscape.naturalWidth)
+  sky.style.setProperty('--gap',height*.165+'px')
+}
+landscape.addEventListener('load',measureSky)
+let drifting=false
+function blowBackdrop(wind,dt,now){
+  if(!drifting&&(!wind||quietMotion.matches))return
+  const offsets=drift(wind,W,H,dt,now,quietMotion.matches)
+  drifting=offsets.some(({x,y})=>x||y)
+  for(const [i,{x,y}] of offsets.entries()){
+    const image=layers[i]
+    // Stretch from the upwind edge so panning never exposes the page.
+    image.style.transform=x||y?'translate('+x*50+'%,'+y*50+'%) scale('+(1+Math.abs(x))+','+(1+Math.abs(y))+')':''
+    if(image!==landscape)image.parentElement.hidden=!drifting
+  }
+}
 let map,camera,byId=new Map(),travelled=false,skyX=0,skyY=0
 // Keep at most four base portraits in flight. Re-evaluate the current view
 // each frame so a fast pan never queues the entire route.
@@ -362,7 +386,7 @@ function layout(){
   if(!w||!h)return
   const resize=W!==w||H!==h
   W=w;H=h
-  if(resize)sizeCanvas()
+  if(resize){sizeCanvas();measureSky()}
   titleBox=title.getBoundingClientRect()
   measurePhrase()
   posePhrase(0,0)
@@ -419,6 +443,25 @@ function badge(el,id){
   const inset=el.offsetHeight/2+el.offsetWidth*.05+3
   const y=clamp(a.y+a.d*.46,Math.max(22,inset),H-Math.max(18,inset))
   el.style.left=x+'px';el.style.top=y+'px'
+}
+function homeIndicator(mine){
+  if(!myId||!map||!$('#you').hidden){home.hidden=true;return}
+  // Wind moves the portrait independently of its seat, even at a stationary camera.
+  const point=mine?.view??mine??map.position(camera,myId)
+  const arrow=point&&edgeArrow(point,W,H)
+  home.hidden=!arrow&&!travelled
+  if(home.hidden)return
+  const label=handle(myId)
+  const text=arrow&&point.x>W?label+' '+arrow:(arrow||'↩')+' '+label
+  if(home.textContent!==text)home.textContent=text
+  home.classList.toggle('at-edge',Boolean(arrow))
+  if(!arrow){
+    home.style.left=home.style.top=''
+    return
+  }
+  const {x,y}=edgePosition(point,W,H,home.offsetWidth,home.offsetHeight,widgets)
+  home.style.left=x+'px'
+  home.style.top=y+'px'
 }
 function pick(x,y){
   let best=0,dist=Infinity
@@ -521,6 +564,11 @@ window.addEventListener('blur',stop)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
 window.addEventListener('keydown',e=>{
   if(editor.contains(e.target)||!visible()||e.altKey||e.ctrlKey||e.metaKey||!map)return
+  if(debug&&!e.shiftKey&&!e.isComposing&&/^[cfnm]$/i.test(e.key)){
+    e.preventDefault()
+    if(!e.repeat)debugKey(e.key.toLowerCase())
+    return
+  }
   if(e.code==='Home'){e.preventDefault();goHome();return}
   if(e.code.startsWith('Arrow')){
     e.preventDefault()
@@ -598,7 +646,7 @@ for(const button of document.querySelectorAll('.share')){
   const label=button.querySelector('span')
   let timer
   button.onclick=async()=>{
-    const link=location.origin+'/'+(preview?'?preview='+preview:'')+(myId?'#fan-'+myId:'')
+    const link=debug?location.origin+'/?debug=1':location.origin+'/'+(previewCount?'?preview='+previewCount:'')+(myId?'#fan-'+myId:'')
     try{
       await navigator.clipboard.writeText(link)
       label.textContent='Link copied!'
@@ -777,10 +825,10 @@ function smoke(m,t){
 }
 const letter=$('.letter'),presenter=$('#presenter'),dialog=$('#help'),editor=$('#editor')
 const register=$('#roster'),assignment=$('#assignment')
-const profile=$('#profile')
+const profile=$('#profile'),idle=$('#idle')
 const inbox=$('#inbox'),mail=mailbox(visibility,command)
-const visible=()=>!document.hidden&&!dialog.open&&!register.open&&!assignment.open&&!profile.open&&!inbox.open
-let registry,registerNames
+const visible=()=>!document.hidden&&!idle.open&&!dialog.open&&!register.open&&!assignment.open&&!profile.open&&!inbox.open
+let registry,registerNames,collection
 function handle(id){
   return '@'+(usernames.get(id)||defaultUsername(id))
 }
@@ -795,26 +843,31 @@ function refreshRoster(){
       focusId=id
       returnTo(id)
     }
-  })
+  },collection)
 }
-$('#count').onclick=async()=>{
+$('#count').onclick=()=>openRegister()
+async function openRegister(showModels=false){
   refreshRoster()
   register.showModal()
   visibility()
-  if(preview)return
-  // Only the open registry needs usernames beyond the visible neighbourhood.
+  await loadRegister()
+  if(showModels&&register.open)$('#roster [data-model]')?.scrollIntoView({block:'start'})
+}
+async function loadRegister(){
   const path=base
   try{
-    const response=await fetch(path+'roster')
+    const route=debug?'roster/'+(allModels?'all':discoveredModels):'roster'
+    const response=await fetch(path+route)
     if(!response.ok)return
-    const {usernames:names}=await response.json()
+    const {usernames:names,collection:cards}=await response.json()
     if(register.open&&base===path){
       registerNames=names
+      collection=cards
       refreshRoster()
     }
   }catch{/* The streamed slots are still usable offline. */}
 }
-register.addEventListener('close',()=>{registerNames=null;visibility()})
+register.addEventListener('close',()=>{registerNames=collection=undefined;visibility()})
 assignment.addEventListener('close',()=>{
   command('acknowledge')
   goHome()
@@ -822,7 +875,6 @@ assignment.addEventListener('close',()=>{
 })
 function updateOwner(state){
   myId=state.id||0
-  if(myId)home.textContent='↩ '+handle(myId)
   $('.share').setAttribute('aria-description',myId?'Share your face':'Share the game')
   applicationState(base,channel,state.allocation)
   if(myId)present(myId,state.allocation?.letter,visible,()=>{
@@ -1041,7 +1093,7 @@ function showTransition({ticket,effect,note,event,wait,spanMs}){
   }
   configurePanel(note)
   $('.letterhead').textContent=note.heading
-  writeLines('.letter .body',note.lines)
+  $('.letter .body').replaceChildren(...letterParagraphs(note))
   if(!visible())return
   letter.hidden=false
   shown(ticket)
@@ -1077,7 +1129,6 @@ let writer,nameWriter
 function setUsername(id,name){
   if(name)usernames.set(id,name)
   else usernames.delete(id)
-  if(id===myId)home.textContent='↩ '+handle(id)
   if(registerNames)registerNames[id]=name
   if(register.open)refreshRoster()
 }
@@ -1187,7 +1238,7 @@ function updateUsername(composing=false){
   const name=usernameText(username.value,myId)
   username.setAttribute('aria-invalid',String(name===null))
   nameState.textContent=name!==null?'':username.value.trim().length>usernameLimit?
-    'Max '+usernameLimit+' characters':/^@?fan\d+$/i.test(username.value.trim())?'Reserved fan number':'Use letters, numbers or _'
+    'Max '+usernameLimit+' characters':numberedUsername(username.value.trim().replace(/^@/,''))?'Reserved fan number':'Use letters, numbers or _'
   nameWriter.edit(composing?null:name)
 }
 username.oninput=e=>updateUsername(e.isComposing)
@@ -1274,7 +1325,7 @@ function animate(now){
   const elapsed=Math.max(0,(now-last)/1000)
   const dt=Math.min(.066,elapsed)
   last=now
-  if(!map){requestAnimationFrame(animate);return}
+  if(!map||idle.open){requestAnimationFrame(animate);return}
   drawn.clear()
   ink.clearRect(0,0,W,H)
   if(fan.busy){
@@ -1298,6 +1349,7 @@ function animate(now){
     fan.rotor.style.transform='rotate('+fan.angle+'deg)'
   }
   const wind=!fan.busy&&gust>.03?fanWind(fan,heading,gust,swept,quietMotion.matches):null
+  blowBackdrop(wind,dt,now)
   flutter(wind,now)
   flutterControls(quietMotion.matches?null:wind,now)
   if(wind)draught(wind,now/1000)
@@ -1364,27 +1416,86 @@ function animate(now){
     ink.restore()
   }
   badge($('#you'),myId)
-  home.hidden=!myId||!travelled||!$('#you').hidden
+  homeIndicator(mine)
   const indicated=selected||(now<pointingUntil&&!held?focusId:0)
   badge($('#other'),indicated!==myId?indicated:0)
   showSpeech(indicated,now)
   requestAnimationFrame(animate)
 }
+function setInterface(state){
+  const {office,stamp,dismiss,share}=state.ui
+  for(const node of document.querySelectorAll('dialog:not(#help) .office'))node.textContent=office
+  $('#roster .stamp').textContent=stamp
+  $('#roster .dismiss').textContent=dismiss
+  const label=$('.recruit .share span')
+  label.textContent=label.dataset.copy=share
+  $('.recruit>span').textContent=state.registryNotice??''
+}
+
+// Debug pages never create a view, open the event stream, or acquire a
+// control channel. The counters and preview edits belong to this page only.
+async function debugData(route){
+  const response=await fetch('/events/debug/'+route,{credentials:'omit',signal:AbortSignal.timeout(10000)})
+  if(!response.ok)throw Error()
+  return response.json()
+}
+async function startDebug(){
+  try{
+    const state=await debugData('start')
+    base='/events/debug/'
+    myId=1
+    registry={size:state.size,ids:[1]}
+    setInterface(state)
+    $('#mail').hidden=true
+    banner.textContent='Debug · C add character · N next fan · F all faces · M all models'
+    fitModel(state.model)
+    population(1)
+    requestAnimationFrame(animate)
+  }catch{notice('Could not start debug mode. Reload to try again.')}
+}
+function debugKey(key){
+  if(key==='n'){
+    queue=queue.then(async()=>{
+      const {number,model}=await debugData('next/'+modelNumber)
+      modelNumber=number
+      discoveredModels=Math.max(discoveredModels,number)
+      $('#receipt').hidden=true
+      replaceFan(model)
+    }).catch(()=>notice('Could not load the next fan. Press N to retry.'))
+    return
+  }
+  if(key==='m'){
+    allModels=!allModels
+    openRegister(true)
+    return
+  }
+  if(key==='c'&&total===registry.size)return
+  const count=key==='c'?total+1:total===registry.size?1:registry.size
+  registry.ids=Array.from({length:count},(_,i)=>i+1)
+  population(count)
+  if(key==='c'){
+    focusId=count
+    returnTo(count)
+  }else goHome()
+}
 function start(){
   loadPicture('eye')
   loadPicture('hat')
   if(focusId)loadPicture('hand')
+  if(debug)return startDebug()
   const query=new URLSearchParams()
-  if(preview){
-    query.set('preview',preview)
+  if(previewCount){
+    query.set('preview',previewCount)
     if(params.has('model'))query.set('model',params.get('model'))
   }
   let storage
   try{storage=window.sessionStorage}catch{/* Disabled by the browser. */}
-  const tab=preview?null:streamView(performance.getEntriesByType('navigation')[0]?.type==='reload',storage)
+  const tab=previewCount?null:streamView(performance.getEntriesByType('navigation')[0]?.type==='reload',storage)
+  const resume=$('#idle button'),status=$('#idle p'),pausedText=status.textContent
   const connection=viewConnection(ready=>join(tab?tab.url():'/events?'+query,state=>{
     tab?.remember(state.viewId)
     ready()
+    if(idle.open)idle.close()
   }),()=>{
     // A proxy can delay socket close. End only this tab's hosted lease so
     // the server also exits its loop at the next pulse in that case.
@@ -1395,7 +1506,33 @@ function start(){
     channel=undefined
     clearTimeout(listenTimer)
     clearTimeout(retrySync)
-  },setTimeout,clearTimeout,()=>notice('Unable to join. Please try again later.'))
+  },{
+    exhausted(){
+      if(!idle.open)return notice('Unable to join. Please try again later.')
+      status.textContent='Unable to reconnect. Try again.'
+      resume.disabled=false
+    },
+    idle:tab&&{
+      busy:()=>held||pointer!==null||touches.size||arrows.size||!editor.hidden||applying()||
+        (visible()&&(fan.busy||!presenter.hidden)),
+      pause(){
+        stop()
+        status.textContent=pausedText
+        resume.disabled=false
+        if(!idle.open)idle.showModal()
+      }
+    }
+  })
+  if(tab){
+    for(const type of ['pointerdown','pointermove','pointerup','wheel','keydown','keyup','input','click'])
+      document.addEventListener(type,connection.activity,{capture:true,passive:true})
+    resume.onclick=()=>{
+      resume.disabled=true
+      status.textContent='Reconnecting…'
+      connection.resume()
+    }
+    idle.oncancel=event=>{event.preventDefault();resume.click()}
+  }
   const syncConnection=()=>connection.visibility(document.hidden)
   document.addEventListener('visibilitychange',syncConnection)
   window.addEventListener('pagehide',connection.leave)
@@ -1440,16 +1577,14 @@ function join(url,ready){
     }
     syncFan(state,true)
     updateOwner(state)
-    const {office,stamp,dismiss,share}=state.ui
-    for(const node of document.querySelectorAll('dialog:not(#help) .office'))node.textContent=office
-    $('#roster .stamp').textContent=stamp
-    $('#roster .dismiss').textContent=dismiss
-    const label=$('.recruit .share span')
-    label.textContent=label.dataset.copy=share
-    $('.recruit>span').textContent=state.registryNotice??''
+    setInterface(state)
     registry=state.roster
-    if(register.open)refreshRoster()
-    mail.sync(base,state,visible())
+    if(register.open){
+      registerNames=collection=undefined
+      refreshRoster()
+      loadRegister()
+    }
+    mail.sync(base,state)
     visibility()
   })
   stream.addEventListener('mailbox',event=>mail.advance(JSON.parse(event.data)))
@@ -1486,7 +1621,7 @@ function join(url,ready){
     const state=JSON.parse(event.data)
     $('#receipt').hidden=true
     updateOwner(state)
-    if(mail.sync(base,state,visible()))return visibility()
+    mail.sync(base,state)
     showPhrase(state)
     syncFan(state)
     if(!state.transition&&speed)command('start')

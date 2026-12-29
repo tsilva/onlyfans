@@ -2,7 +2,9 @@ import {randomBytes,randomUUID} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
 import {sessions,requireState} from './session.mjs'
 import {prepare,readContent} from './store.mjs'
-import {characterProfile,checkNotices,decorationContent,helpContent,inboxRoute,inboxContent} from '../roster.mjs'
+import {debugPath,debugReader} from '../debug.mjs'
+import {characterProfile,checkNotices,decorationContent,helpContent,inboxRoute,inboxContent,
+  collectionRoute,collectionArt,collectionCards} from '../roster.mjs'
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 async function body(req,limit){
@@ -80,7 +82,7 @@ async function stream(res,update,address,cookie,viewId){
 }
 
 // One bounded cache per verified R2 snapshot. Never store responses, player
-// state or session URLs here. Every request still goes through readContent.
+// state or session URLs here. Normal sessions still go through readContent.
 export function artworkReader(catalogue,limit=16*1024*1024){
   const cache=new Map(),pending=new Map()
   let size=0
@@ -115,6 +117,7 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
   checkNotices(data)
   const artwork=artworkReader(catalogue)
   const store=await prepare(pool,data)
+  const inspect=debugReader(data,store.order,artwork,clock)
   const transition=sessions(pool,data,store,guard,clock)
   return async(req,res)=>{
     const finish=status=>{res.writeHead(status);res.end()}
@@ -129,6 +132,8 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
       const get=req.method==='GET'
       requireState(req.headers.host===hostname&&(!req.headers.origin||req.headers.origin==='https://'+hostname)
         &&req.headers['sec-fetch-site']!=='cross-site',403)
+      const address=req.headers['x-vercel-forwarded-for']?.split(',')[0].trim()||req.socket.remoteAddress
+      if(req.url.startsWith(debugPath))return await inspect(req,res,store.digest('debug',address))
       const cookie=req.headers.cookie?.match(/(?:^|;\s*)__Host-fan=([a-f0-9]{64})(?:;|$)/)?.[1]
       const viewId=/^\/events\?view=([a-f0-9-]{36})$/.exec(req.url)?.[1]
       const opening=get&&(req.url==='/events'||viewId!==undefined)
@@ -137,7 +142,6 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
       const owner=store.digest('owner',value)
       const update=(...args)=>transition(owner,...args)
       if(opening){
-        const address=req.headers['x-vercel-forwarded-for']?.split(',')[0].trim()||req.socket.remoteAddress
         if(res.destroyed)return
         return await stream(res,update,address,value,viewId)
       }
@@ -193,10 +197,11 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
       }
       const portrait=/^portrait\/([1-9]\d{0,9})(\/detail|\/profile)?$/.exec(action)
       const media=action.startsWith('media/')&&uuid.test(action.slice(6))
-      requireState(media||portrait||action==='roster'||action==='help'||inboxRoute.test(action))
+      const collection=action.match(collectionRoute)
+      requireState(media||portrait||collection||action==='roster'||action==='help'||inboxRoute.test(action))
       if(portrait)requireState(Number(portrait[1])<=2147483647)
       const content=await readContent(pool,owner,sid,clock(),{
-        media:media?action.slice(6):null,portrait:portrait?.[1],roster:action==='roster'
+        media:media?action.slice(6):null,portrait:portrait?.[1],roster:action==='roster',collection
       })
       requireState(content)
       requireState(content.allowed,429)
@@ -207,7 +212,9 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
         requireState(value)
         return json(value)
       }
-      if(action==='roster')return json({size:store.order.length,ids:content.ids,usernames:content.usernames??{}})
+      if(action==='roster')return json({size:store.order.length,ids:content.ids,usernames:content.usernames??{},
+        collection:collectionCards(data,content.collection??[])})
+      if(collection)key=collectionArt(data,content.collection,collection)
       if(portrait){
         const row=content.face
         const face=store.byKey.get(row?.portrait)

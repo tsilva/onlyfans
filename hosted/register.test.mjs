@@ -204,6 +204,23 @@ test('disposable PostgreSQL register across workers',async t=>{
       await a(reloader,tab.sid,tab.channel,'resume')
       assert.equal((await b(reloader,tab.sid,tab.channel,'pulse')).visible,true)
     }
+    // An idle close releases only this channel. After all views sleep past
+    // session expiry the same owner gets saved progress on a fresh stream.
+    await b(reloader,current.sid,current.channel,'close')
+    assert.equal((await a(reloader,siblingTab.sid,siblingTab.channel,'pulse')).visible,true)
+    await a(reloader,siblingTab.sid,siblingTab.channel,'start')
+    now+=700
+    await b(reloader,siblingTab.sid,siblingTab.channel,'stop')
+    await a(reloader,siblingTab.sid,siblingTab.channel,'read/1')
+    await b(reloader,siblingTab.sid,siblingTab.channel,'close')
+    now+=120001
+    const awake=await reloadView(a)
+    assert.notEqual(awake.sid,current.sid)
+    assert.notEqual(awake.channel,current.channel)
+    assert.equal(awake.allocation.blown,700)
+    assert.equal(awake.messageOffset,1)
+    await b(reloader,awake.sid,awake.channel,'resume')
+    assert.equal((await a(reloader,awake.sid,awake.channel,'pulse')).visible,true)
     const requests=[]
     const servers=await Promise.all(pools.map(async pool=>{
       const handle=await createHandler({pool,guard,hostname,catalogue:{...sample,data},clock:()=>now})
@@ -240,7 +257,9 @@ test('disposable PostgreSQL register across workers',async t=>{
         assert.equal(response.statusCode,200,'Register HTTP status on worker '+worker)
         assert.match(response.headers['content-type'],/^application\/json/)
         assert.match(response.headers['cache-control'],/no-store/)
-        return JSON.parse(await read(response))
+        const {collection,...people}=JSON.parse(await read(response))
+        assert.deepEqual(collection.map(m=>m.displayName),[state.model.displayName])
+        return people
       }
       assert.equal((await request(1,'/events/'+state.sid+'/roster')).statusCode,404)
       assert.equal((await request(1,'/events/'+randomUUID()+'/roster',{headers})).statusCode,404)
@@ -248,6 +267,10 @@ test('disposable PostgreSQL register across workers',async t=>{
       for(const roster of await Promise.all([register(0),register(1)]))
         assert.deepEqual(roster,{size:3,ids:[1],usernames:{1:'North'}})
       assert.equal((await get('portrait/2')).statusCode,404)
+      assert.equal((await get('collection/2')).statusCode,404)
+      assert.equal((await get('collection/1',1)).statusCode,200)
+      assert.equal((await get('collection/1/rotor',0)).statusCode,200)
+      assert.equal((await request(1,'/events/'+state.sid+'/collection/1')).statusCode,404)
       assert.equal((await get('portrait/2/profile')).statusCode,404)
       const profile=await get('portrait/1/profile')
       assert.equal(profile.headers['cache-control'],'private, no-store')
@@ -261,7 +284,7 @@ test('disposable PostgreSQL register across workers',async t=>{
       assert.equal((await get('media/'+randomUUID())).statusCode,404)
       assert.equal((await request(1,'/events/'+state.sid+'/verified',{method:'POST',headers})).statusCode,404)
       const post=(path,body='')=>request(1,'/events/'+state.sid+'/'+path,{headers,method:'POST',body})
-      assert.equal(state.messageCount,1)
+      assert.equal(state.messageCount,data.inbox.length)
       assert.deepEqual(JSON.parse(await read(await get('inbox'))),[data.inbox[0].subject])
       assert.equal((await get('inbox/2')).statusCode,404)
       assert.equal((await post('read/2')).statusCode,409)
@@ -311,6 +334,35 @@ test('disposable PostgreSQL register across workers',async t=>{
       await read(events)
       events.destroy()
       await Promise.all(requests)
+      // No live stream is running. Exercise the public reader across workers
+      // with and without a real cookie, including the player's timestamp.
+      const players=async()=> (await pools[0].query(
+        'SELECT owner,progress,session,touched::text FROM fan_game.players ORDER BY owner')).rows
+      const before=await players()
+      const debug=async(worker,route,options={})=>{
+        const reply=await request(worker,'/events/debug/'+route,options)
+        assert.equal(reply.statusCode,200)
+        assert.equal(reply.headers['set-cookie'],undefined)
+        assert.match(reply.headers['cache-control'],/no-store/)
+        return read(reply)
+      }
+      const initial=JSON.parse(await debug(0,'start'))
+      assert.equal(initial.size,stores[0].order.length)
+      assert.equal(initial.sid,undefined)
+      assert.equal(initial.channel,undefined)
+      assert.equal(initial.allocation,undefined)
+      assert.equal(JSON.parse(await debug(1,'next/1',{headers})).number,2)
+      assert.equal(JSON.parse(await debug(0,'roster/all',{headers})).collection.length,data.models.length)
+      const sorted=stores[0].order.toSorted((a,b)=>a.index-b.index)
+      for(const [index,face] of sorted.entries()){
+        const path='portrait/'+(index+1)
+        assert.deepEqual(await debug(1,path,{headers}),await sample.read(face.src))
+        assert.deepEqual(JSON.parse(await debug(0,path+'/profile')),face.profile)
+      }
+      assert.equal((await request(0,'/events/debug/portrait/'+(initial.size+1))).statusCode,404)
+      assert.equal((await request(1,'/events/debug/start',{headers:{'Sec-Fetch-Site':'cross-site'}})).statusCode,403)
+      assert.equal((await request(1,'/events/debug/claim',{headers,method:'POST'})).statusCode,405)
+      assert.deepEqual(await players(),before)
       // Repeated page loads carry only the cookie, even across workers.
       for(let i=0;i<16;i++){
         const reload=await request(i%2,'/events',{headers:{cookie}})

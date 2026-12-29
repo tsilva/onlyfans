@@ -6,7 +6,14 @@ button,a,.sheets{outline:none}
 .keyboard :is(button,a,.sheets):focus-visible{outline:2px dashed var(--ink);outline-offset:2px}
 img,svg{display:block;width:100%;pointer-events:none;-webkit-user-drag:none}
 .sky,.paper{position:absolute;inset:0;height:100%}
-.sky{object-fit:cover;z-index:-3;scale:1.05}
+.sky{width:100%;z-index:-3;scale:1.05;pointer-events:none}
+.sky picture,.sky img{position:absolute;inset:0;height:100%;width:100%;object-fit:cover}
+/* Feather the cloud layers in the clear sky above the hills. */
+.sky .clouds{
+  mask-image:linear-gradient(black calc(50% + var(--gap)),transparent calc(50% + var(--gap) * 1.32)),
+    linear-gradient(var(--side),black 37%,transparent 49%);
+  mask-composite:intersect
+}
 .paper{z-index:9;pointer-events:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='161' height='161'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.81' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath filter='url(%23n)' d='M0 0h161v161H0z'/%3E%3C/svg%3E");opacity:.22;mix-blend-mode:multiply}
 .sound svg{width:53%}
 .sound[aria-pressed=false] .waves,.sound[aria-pressed=true] .mute{display:none}
@@ -19,7 +26,7 @@ header{position:absolute;inset:calc(3.2 * var(--h)) 0 auto;text-align:center;z-i
   clip-path:polygon(0 3%,16% 1%,51% 3%,77% 0,100% 4%,99% 28%,99.7% 50%,99% 65%,100% 100%,69% 97%,32% 100%,.4% 98%,1% 77%,.2% 55%,.8% 30%)
 }
 .rotor,.grille{position:absolute;left:49.75%;top:var(--motor-top,33.8%);transform:translate(-50%,-50%);width:var(--rotor-width,69%)}
-.rotor img{will-change:transform}
+.machine .rotor img{will-change:transform}
 .grille{width:var(--grille-width,99%)}
 .prop{position:relative;transform-origin:center bottom}
 .prop>img{aspect-ratio:3/4}
@@ -72,6 +79,7 @@ h1.flutter img:first-child{visibility:hidden}
 #you{text-align:center;padding:.24em .55em;line-height:1.05;pointer-events:auto}
 #home{position:absolute;bottom:max(var(--margin),env(safe-area-inset-bottom));left:var(--margin);z-index:5;transform:rotate(-4deg);font-size:clamp(14px,1.9dvh,21px);background:#ffca33;padding:.55em .85em;box-shadow:2px 3px var(--ink)}
 #home:hover{transform:rotate(-1deg)}
+#home.at-edge{bottom:auto;translate:-50% -50%;white-space:nowrap}
 #you small{display:block;font-size:max(10px,.72em);letter-spacing:0;margin-top:.08em}
 #other{background:#2c2319;color:var(--ivory);transform:translate(-50%,-50%) rotate(4deg)}
 dialog{--wax:#ac2812;color:#332419;border:.3em double;outline:.36em solid #edd7a9;box-shadow:.6em .9em #38261366;text-align:center;padding:1.5em 1.65em;font-size:clamp(13px,min(3.55vw,2.25dvh),21px);width:min(86vw,29em);max-height:87dvh;transform:rotate(-2deg);background:linear-gradient(93deg,transparent 48%,#7d442216 49.7%,#fff5 50%,transparent 53%),radial-gradient(ellipse,#fff5d8 10%,#f8e6bf 68%,#dec392)}
@@ -275,9 +283,10 @@ dialog .stamp{white-space:pre-line}
 .byline{min-width:0;cursor:text;min-height:2em}
 .byline svg{width:1.15em;margin-right:.37em;flex:none}
 #username{
-  width:16ch;min-width:0;background:transparent;border:0;padding:0;outline:none;
+  appearance:none;width:16ch;min-width:0;background:transparent;border:0;padding:0;outline:none;
   color:inherit;font:inherit;caret-color:#ac2812;user-select:text;-webkit-user-select:text
 }
+#username::-webkit-search-decoration,#username::-webkit-search-cancel-button{display:none}
 .byline:focus-within{box-shadow:0 1px currentColor;color:#98270f}
 #username::placeholder{color:#74523b;opacity:.65}
 #editor [role=status]{color:#98270f}
@@ -310,7 +319,13 @@ dialog .stamp{white-space:pre-line}
 #inbox .mail-sender{font:italic 1em Georgia,serif;margin-top:.25em}
 #mail-title{outline:none;text-wrap:balance;font-size:1.7em}
 #inbox .mail-body{margin:1em 0}
-#inbox p{line-height:1.4;white-space:pre-line;user-select:text;-webkit-user-select:text}
+#inbox p{line-height:1.4;white-space:pre-line;text-wrap:pretty;user-select:text;-webkit-user-select:text}
+#inbox p *{user-select:text;-webkit-user-select:text}
+:is(#inbox,#assignment,.letter) p strong{font-weight:700}
+:is(#inbox,#assignment,.letter) p em{font-style:italic}
+:is(#inbox,#assignment,.letter) p u{
+  text-decoration:underline #a42e1b .085em;text-underline-offset:.15em;text-decoration-skip-ink:auto
+}
 #inbox .mail-body button{display:flex;align-items:center;gap:.55em;width:100%;text-align:left;padding:.8em .25em;
   font:1.08em/1.2 Georgia,serif}
 #inbox .mail-body button+button{border-top:1px dashed #6e512f}
@@ -361,7 +376,7 @@ dialog .stamp{white-space:pre-line}
 #file-name{border:none;text-transform:none;padding:0;line-height:1.03;text-wrap:balance}
 #file-identity{font:inherit;font-size:.95em;line-height:1.3}
 #file-bio{margin-bottom:0;line-height:1.35;text-wrap:pretty}
-#profile:has(.dismiss[hidden]) .back{visibility:hidden}
+#profile:has(.dismiss[hidden]):not(:has(.model-art)) .back{visibility:hidden}
 #profile .back{padding:.65em 0;text-decoration:underline;text-underline-offset:.2em}
 #profile .back:hover{color:var(--wax)}
 @media(max-width:550px) and (min-height:500px){
@@ -375,23 +390,28 @@ dialog .stamp{white-space:pre-line}
 @media(max-height:499px){
   #profile{padding:1em}
   .file-body{gap:1em;padding:.5em 0}
-  .file-body .mug img{width:min(20vw,22dvh)}
+  .file-body .mug>img,.file-body .model-art{width:min(20vw,22dvh)}
   #file-name{font-size:1.55em}
 }
-.sheets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(5.3em,27%),1fr));gap:.5em;min-height:min(7em,49dvh);max-height:49dvh;overflow:auto;overscroll-behavior:contain;padding:.35em .25em;margin:0 0 .85em;align-content:start}
+.sheets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5em;min-height:min(7em,49dvh);max-height:49dvh;overflow:auto;overscroll-behavior:contain;padding:.35em .25em;margin:0 0 .85em;align-content:start}
 .sheets button{position:relative;background:#fff2d6a8;border:1px solid #81643877;padding:.25em;box-shadow:1px 2px #84552b40;font-size:1em}
 .sheets button:disabled{background:#a78a5421;cursor:default;box-shadow:none;border-style:dashed;color:#6b553b}
 .sheets button.mine,#profile .mug.mine{background:#ffce48;border-color:var(--ink)}
 .sheets button:enabled:hover{rotate:-3deg;background:white}
-.sheets :is(img,svg){aspect-ratio:1;object-fit:contain}
-.sheets svg{opacity:.7}
+.sheets button>:is(img,svg){aspect-ratio:1;object-fit:contain}
+.sheets button>svg{opacity:.7}
+.model-art{display:grid;place-items:center;aspect-ratio:1}
+.model-art .prop{width:70%}
+.model-art .prop.tall{width:63%}
+.mug .model-art{width:min(9em,25dvh,28vw)}
+.mug img[hidden]{display:none}
 .sheets small{display:block;font:inherit;font-size:.81em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sheets button{min-width:0}
 .file-body figcaption{overflow-wrap:anywhere}
 #profile .mug{max-width:100%}
 #assignment{width:min(86vw,24em)}
 .mug{background:var(--ivory);border:1px solid #7d44225c;box-shadow:2px 3px 1px #68472850;width:fit-content;margin:1em auto;rotate:4deg;padding:.3em .6em}
-.mug img{width:min(9em,25dvh);aspect-ratio:1;object-fit:contain;filter:var(--shadow)}
+.mug>img{width:min(9em,25dvh);aspect-ratio:1;object-fit:contain;filter:var(--shadow)}
 .mug strong{display:block;padding:.36em 0 .1em}
 #assignment .body{text-wrap:pretty}
 #assignment .body p{text-align:center}

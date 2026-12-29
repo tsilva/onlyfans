@@ -11,7 +11,8 @@ import {createServer,source} from './server.mjs'
 import {manifest,publish,r2,readR2,verifyR2} from './r2.mjs'
 import {sync} from './scripts/sync-catalogue.mjs'
 import {game,checkModels} from './game.mjs'
-import {characterProfile,checkNotices,checkProfiles} from './roster.mjs'
+import {characterProfile,checkNotices,checkProfiles,inboxContent,letterBody,collectionCards} from './roster.mjs'
+import {letterParagraphs} from './public/speech.mjs'
 import {fileInspector,privateText} from './scripts/check-private.mjs'
 import {protection,turnstile} from './turnstile.mjs'
 
@@ -30,6 +31,34 @@ test('notices are optional plain text, never arbitrary catalogue objects',()=>{
     assert.throws(()=>checkNotices({inbox}),/inbox message/)
   checkNotices({inbox:[]})
   assert.throws(()=>checkNotices({inbox:[{...sample.data.inbox[0],sender:{}}]}),/inbox message/)
+})
+
+test('letter emphasis is scoped to the current letter and must match unambiguous text',()=>{
+  assert.deepEqual(inboxContent(sample.data,0,'inbox'),[sample.data.inbox[0].subject])
+  assert.equal(inboxContent(sample.data,0,'inbox/2'),undefined)
+  assert.deepEqual(inboxContent(sample.data,0,'inbox/1'),sample.data.inbox[0])
+  const lines=['One cup, two cups.','One plate for #{id}.']
+  assert.deepEqual(letterBody({lines,draft:true}),{lines})
+  const note={lines,emphasis:{bold:['#{id}']}}
+  assert.deepEqual(letterBody(note,42),{lines:[lines[0],'One plate for #42.'],emphasis:{bold:['#42']}})
+  for(const emphasis of [null,[],{html:['cup']},{bold:'plate'},{bold:['']},{bold:[42]},
+    {bold:['fork']},{italic:['One']},{bold:['cup']},{bold:['id']},{bold:['two cups'],underline:['cups']}]){
+    assert.throws(()=>checkNotices({notes:[{lines,emphasis}]}),/Invalid letter emphasis/)
+  }
+})
+
+test('letters render ordered emphasis and keep other text literal',t=>{
+  globalThis.document={createElement:tag=>({
+    tag,children:[],append(...parts){this.children.push(...parts)}
+  })}
+  t.after(()=>delete globalThis.document)
+  const lines=['<b> #{id}, green tea.','Plain text.']
+  const emphasis={underline:['tea'],bold:['#{id}'],italic:['green']}
+  const [first,second]=letterParagraphs({lines,emphasis},42)
+  assert.equal(first.tag,'p')
+  assert.deepEqual(first.children.map(part=>typeof part==='string'?part:[part.tag,part.textContent]),
+    ['<b> ',['strong','#42'],', ',['em','green'],' ',['u','tea'],'.'])
+  assert.deepEqual(second.children,[lines[1]])
 })
 
 test('the local content check rejects copied catalogue text without quoting it',()=>{
@@ -234,6 +263,36 @@ test('the displayed name and specs follow the installed fan through a replacemen
   assert.equal(finishTransition(resumed).displayName,ready.displayName)
   assert.notEqual(ready.displayName,initial.displayName)
   check(ready)
+})
+
+test('only installed models enter the register, once each, newest discovery first',()=>{
+  const data=structuredClone(sample.data)
+  const extra=data.models.pop()
+  let play=game(data,1,42)
+  const names=[play.state().model.displayName]
+  const cards=()=>collectionCards(data,play.collection).map(m=>m.displayName)
+  for(let i=1;i<data.models.length;i++){
+    play.advance(period,true)
+    assert.deepEqual(cards(),names)
+    names.unshift(finishTransition(play).displayName)
+    assert.deepEqual(cards(),names)
+    play=game(data,1,42,play.snapshot())
+  }
+  const legacy=play.snapshot()
+  delete legacy.collection
+  assert.deepEqual(game(data,1,42,legacy).collection,play.collection)
+  data.models.push(extra)
+  play=game(data,1,42,play.snapshot())
+  assert.deepEqual(cards(),names)
+  for(let i=0;i<data.models.length;i++){
+    play.advance(period,true)
+    const {displayName}=finishTransition(play)
+    if(displayName===extra.displayName)names.unshift(displayName)
+    play=game(data,1,42,play.snapshot(),undefined,play.liveSession())
+    assert.deepEqual(cards(),names)
+  }
+  assert.equal(names[0],extra.displayName)
+  assert.equal(names.length,data.models.length)
 })
 
 test('the server measures cumulative motor use, transition delay and event conditions',()=>{
@@ -521,7 +580,7 @@ test('invalid plans and unlisted media fail validation',()=>{
 })
 
 const pass={siteKey:'fixture-site',verify:async token=>token==='valid'}
-async function serve(t,preview=false,catalogue=sample,guard=pass){
+async function serve(t,preview=false,catalogue=sample,guard=pass,{debug=false}={}){
   const dir=mkdtempSync(join(tmpdir(),'sample-game-'))
   let now=1000
   let server
@@ -531,7 +590,7 @@ async function serve(t,preview=false,catalogue=sample,guard=pass){
   }
   async function restart(){
     if(server)await close()
-    server=createServer(catalogue,dir,{sample:preview,clock:()=>now,guard})
+    server=createServer(catalogue,dir,{sample:preview,debug,clock:()=>now,guard})
     server.listen(0,'127.0.0.1')
     await once(server,'listening')
   }
@@ -567,7 +626,7 @@ async function serve(t,preview=false,catalogue=sample,guard=pass){
     try{return db.prepare('SELECT state FROM progress UNION ALL SELECT state FROM applicants').all().map(row=>JSON.parse(row.state))}
     finally{db.close()}
   }
-  return {get,connect,progress,restart,advance:ms=>{now+=ms}}
+  return {get,connect,dir,progress,restart,advance:ms=>{now+=ms}}
 }
 
 test('a session cannot retrieve a pending item early or replay a receipt',async t=>{
@@ -598,6 +657,78 @@ test('a session cannot retrieve a pending item early or replay a receipt',async 
   assert.equal((await get(note.sprite,{headers})).status,404)
 })
 
+test('mail stays closed on arrival and only a displayed unread letter reduces the badge',async t=>{
+  const nodes=new Map(),frames=[],requests=[],reads=[]
+  const element=()=>({
+    children:[],open:false,focus(){},showModal(){this.open=true},close(){this.open=false;this.onclose()},
+    append(...items){this.children.push(...items)},replaceChildren(){this.children=[]},
+    setAttribute(){},querySelector:element,cloneNode:element
+  })
+  const $=selector=>{
+    if(!nodes.has(selector))nodes.set(selector,element())
+    return nodes.get(selector)
+  }
+  $('#mail-row').content={firstElementChild:element()}
+  globalThis.document={querySelector:$,createElement:element}
+  globalThis.IntersectionObserver=class {}
+  globalThis.requestAnimationFrame=fn=>frames.push(fn)
+  t.after(()=>{
+    delete globalThis.document
+    delete globalThis.IntersectionObserver
+    delete globalThis.requestAnimationFrame
+  })
+  const play=game(sample.data,1,7)
+  t.mock.method(globalThis,'fetch',async path=>{
+    requests.push(path)
+    const data=inboxContent(sample.data,play.messageOffset,path.slice(1))
+    return {ok:data!==undefined,json:async()=>data}
+  })
+  const {mailbox}=await import('./public/allocation.mjs')
+  const mail=mailbox(()=>{},async action=>{
+    reads.push(action)
+    return play.readMessage(Number(action.split('/')[1]))
+  })
+  const icon=$('#mail'),badge=$('#mail small'),box=$('#inbox')
+  const click=async node=>{
+    node.onclick()
+    await new Promise(resolve=>setImmediate(resolve))
+  }
+  const paint=async()=>{while(frames.length)await frames.shift()()}
+  mail.sync('/',play.mailbox())
+  mail.sync('/',play.mailbox())
+  assert.equal(box.open,false)
+  assert.deepEqual(requests,[])
+  assert.equal(badge.textContent,'2')
+  await click(icon)
+  assert.equal(box.open,true)
+  assert.deepEqual(requests,['/inbox'])
+  assert.equal($('#inbox .stamp').textContent,'2 unread')
+  const first=$('.mail-body').children[0]
+  await click(first)
+  box.close()
+  await paint()
+  assert.deepEqual(reads,[])
+  await click(icon)
+  await click($('.mail-body').children[0])
+  await paint()
+  assert.equal(badge.textContent,'1')
+  mail.advance(play.mailbox())
+  await click($('#inbox .back'))
+  await click($('.mail-body').children[1])
+  await paint()
+  assert.equal(badge.textContent,'1')
+  await click($('#inbox .dismiss'))
+  await paint()
+  assert.deepEqual(reads,['read/1','read/2'])
+  assert.equal(badge.hidden,true)
+  assert.equal(icon.title,'Messages')
+  box.close()
+  mail.advance({messageCount:3,messageOffset:2})
+  assert.equal(box.open,false)
+  assert.equal(badge.hidden,false)
+  assert.equal(badge.textContent,'1')
+})
+
 test('mail is delivered in order, per visitor, even before the first motor use',async t=>{
   const [first,second]=sample.data.inbox
   const catalogue={...sample,data:{...sample.data,inbox:[{...first,draft:'omit'},second]}}
@@ -610,7 +741,7 @@ test('mail is delivered in order, per visitor, even before the first motor use',
     return res.json()
   }
   const read=(n,channel)=>get(a.base+'read/'+n,{method:'POST',headers:{...headers,'X-Play':channel}})
-  assert.equal(a.state.messageCount,1)
+  assert.equal(a.state.messageCount,2)
   assert.equal(a.state.messageOffset,0)
   assert.equal((await get(a.base+'inbox')).status,404)
   assert.deepEqual(await inbox(a),[first.subject])
@@ -681,6 +812,14 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
     assert.equal((await get(base+action,{headers})).status,404)
   }
   const other=await connect()
+  const collected=async()=> (await (await get(base+'roster',{headers})).json()).collection
+  const [card]=await collected()
+  assert.equal(card.displayName,state.model.displayName)
+  assert.equal(card.number,1)
+  assert.ok(!JSON.stringify(card).includes('art/'))
+  assert.equal((await get(base+'collection/1',{headers:{cookie:other.cookie}})).status,404)
+  assert.equal((await get(base+'collection/2',{headers})).status,404)
+  assert.equal((await get(base+'collection/1/rotor',{headers})).status,200)
   assert.equal((await get(state.model.src,{headers:{cookie:other.cookie}})).status,404)
   assert.equal((await get(base+'portrait/2',{headers})).status,404)
   const reconnect=await connect('',{cookie,'Last-Event-ID':state.sid},true)
@@ -712,7 +851,38 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
   await reconnect.reader.cancel()
   assert.equal((await get(state.model.src,{headers})).status,404)
   assert.equal((await get(transition.note.sprite,{headers})).status,404)
+  const cards=await collected()
+  assert.deepEqual(cards.map(m=>m.number),[2,1])
+  assert.deepEqual(cards[1],card)
+  assert.equal((await get(base+'collection/1',{headers})).status,200)
+  assert.equal((await get(base+'collection/2',{headers})).status,200)
 
+})
+
+test('a collection survives a restart and new human slots without changing discovery numbers',async t=>{
+  const data=structuredClone(sample.data)
+  data.rules.clock='active'
+  const {connect,get,restart,advance}=await serve(t,false,{...sample,data})
+  const tab=await connect('',{},true)
+  const headers={cookie:tab.cookie}
+  await tab.post('resume')
+  advance(period)
+  await tab.post('resume')
+  advance(delay)
+  const {state:{transition}}=await connect('',headers)
+  await tab.post('shown/'+transition.ticket)
+  advance(travel)
+  await tab.post('pause')
+  const roster=async base=>(await get(base+'roster',{headers})).json()
+  const before=await roster(tab.base)
+  assert.deepEqual(before.collection.map(m=>m.number),[2,1])
+  await tab.reader.cancel()
+  data.portraits.push({...data.portraits[0],index:99,key:'extra-seat'})
+  await restart()
+  const back=await connect('',headers)
+  const after=await roster(back.base)
+  assert.equal(after.size,before.size+1)
+  assert.deepEqual(after.collection,before.collection)
 })
 
 test('tabs share one active clock and motor, pause offscreen and resume from disk',async t=>{
@@ -770,6 +940,67 @@ test('tabs share one active clock and motor, pause offscreen and resume from dis
   const other=await connect()
   assert.equal(other.state.phrase,a.state.phrase)
   assert.equal(other.state.transition,undefined)
+})
+
+test('debug pages use only read-only preview routes and never open the register',async t=>{
+  const {get,dir,restart,advance}=await serve(t,false,sample,undefined,{debug:true})
+  const headers={cookie:'fan='+'a'.repeat(64)}
+  const read=action=>get('/events/debug/'+action,{headers})
+  const root=await get('/',{redirect:'manual'})
+  assert.equal(root.headers.get('location'),'/?debug=1')
+  assert.equal((await get('/events',{headers})).status,404)
+  const response=await read('start')
+  assert.equal(response.headers.get('set-cookie'),null)
+  const initial=await response.json()
+  assert.equal(initial.size,sample.data.portraits.length)
+  assert.equal(initial.number,1)
+  assert.deepEqual(Object.keys(initial).sort(),['model','number','size','ui'])
+  for(let id=1;id<=initial.size;id++){
+    for(const suffix of ['','/detail','/profile'])
+      assert.equal((await read('portrait/'+id+suffix)).status,200)
+  }
+  assert.equal((await read('portrait/'+(initial.size+1))).status,404)
+  let current=initial
+  for(const [index,model] of sample.data.models.entries()){
+    assert.equal(current.number,index+1)
+    assert.equal(current.model.displayName,model.displayName)
+    for(const item of [current.model,current.model.rotor]){
+      for(const field of ['src','detail']){
+        const image=await get(item[field])
+        assert.equal(image.headers.get('content-type'),'image/webp')
+        assert.deepEqual(Buffer.from(await image.arrayBuffer()),await sample.read((item===current.model?model:model.rotor)[field]))
+      }
+    }
+    current=await (await read('next/'+current.number)).json()
+  }
+  assert.deepEqual(current.model,initial.model)
+  const cards=async count=>(await (await read('roster/'+count)).json()).collection
+  assert.equal((await cards(1)).length,1)
+  assert.equal((await cards('all')).length,sample.data.models.length)
+  for(const path of ['claim','username','message','inbox','media/1','collection/0','next/0','roster/0','start?view=1'])
+    assert.equal((await read(path)).status,404)
+  assert.equal((await get('/events/debug/start',{method:'POST'})).status,405)
+  await restart()
+  assert.deepEqual(await (await read('start')).json(),initial)
+  assert.equal(existsSync(join(dir,'claims.sqlite')),false)
+  for(let i=1;i<120;i++)assert.equal((await read('start')).status,200)
+  assert.equal((await read('start')).status,429)
+  advance(50)
+  assert.equal((await read('start')).status,200)
+})
+
+test('ordinary sessions and sample previews cannot turn on debug fans',async t=>{
+  const {connect,get}=await serve(t,true)
+  assert.equal((await get('/events?debug=1')).status,404)
+  for(const query of ['','?preview=1']){
+    const tab=await connect(query,{},true)
+    assert.equal(tab.state.debug,undefined)
+    const headers={'X-Play':tab.state.channel}
+    if(tab.cookie)headers.cookie=tab.cookie
+    for(const action of ['debug-fans','debug-models'])
+      assert.equal((await get(tab.base+action,{method:'POST',headers})).status,405)
+    await tab.reader.cancel()
+  }
 })
 
 test('sample previews do not issue a cookie or consume claims',async t=>{
@@ -1065,7 +1296,9 @@ test('simultaneous duplicate claims never share ownership and other devices on t
   async function roster(tab){
     return (await get(tab.base+'roster',{headers:{cookie:tab.cookie}})).json()
   }
-  assert.deepEqual(await roster(peers[0]),{size:sample.data.portraits.length,ids:[],usernames:{}})
+  const {collection,...initial}=await roster(peers[0])
+  assert.deepEqual(initial,{size:sample.data.portraits.length,ids:[],usernames:{}})
+  assert.equal(collection.length,1)
   for(const peer of peers){
     await peer.post('resume')
     await peer.post('start')
@@ -1121,11 +1354,15 @@ test('the register and preview expose only the scheduled pool',async t=>{
   const {connect,get}=await serve(t,true,{...sample,data:{...sample.data,portraits,roster}})
   const visitor=await connect()
   const headers={cookie:visitor.cookie}
-  assert.deepEqual(await (await get(visitor.base+'roster',{headers})).json(),{size:3,ids:[],usernames:{}})
+  const {collection,...people}=await (await get(visitor.base+'roster',{headers})).json()
+  assert.equal(collection[0].displayName,visitor.state.model.displayName)
+  assert.deepEqual(people,{size:3,ids:[],usernames:{}})
   assert.deepEqual(visitor.state.roster,{size:3,ids:[]})
   assert.equal((await get(visitor.base+'portrait/3',{headers})).status,404)
   const preview=await connect('?preview=4')
-  assert.deepEqual(await (await get(preview.base+'roster')).json(),{size:3,ids:[1,2,3]})
+  const {collection:cards,...slots}=await (await get(preview.base+'roster')).json()
+  assert.equal(cards[0].displayName,preview.state.model.displayName)
+  assert.deepEqual(slots,{size:3,ids:[1,2,3]})
   assert.deepEqual(preview.state.roster,{size:3,ids:[1,2,3]})
   for(const [id,p] of [[3,portraits[3]],[4,portraits[0]]]){
     assert.deepEqual(await (await get(preview.base+'portrait/'+id+'/profile')).json(),p.profile)

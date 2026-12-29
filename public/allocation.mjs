@@ -1,4 +1,4 @@
-import {defaultUsername} from './speech.mjs'
+import {defaultUsername,letterParagraphs} from './speech.mjs'
 
 const $=selector=>document.querySelector(selector)
 const register=$('#roster'),sheets=$('.sheets'),notice=$('#assignment')
@@ -14,7 +14,9 @@ function fillFile(profile){
   bio.textContent=profile.bio
 }
 function openFile(src,label,mine=false){
-  mug.src=src
+  mug.hidden=typeof src!=='string'
+  if(mug.hidden)mug.after(src)
+  else mug.src=src
   $('#profile .mug').classList.toggle('mine',mine)
   $('#profile figcaption').textContent=label+(mine?' (you)':'')
   file.showModal()
@@ -26,6 +28,8 @@ file.onclose=()=>{
   if(file.open)return
   reading?.abort()
   find.onclick=null
+  file.querySelector('.model-art')?.remove()
+  mug.hidden=false
   mug.removeAttribute('src')
   fileName.textContent=identity.textContent=bio.textContent=''
 }
@@ -57,7 +61,65 @@ async function fanFile(src,id,label,mine,go){
   }
 }
 
-// Only fetch portraits as their unlocked slots scroll into view.
+export function modelSpecs(model){
+  return model.rpm+' RPM · '+model.blades+(model.blades===1?' blade':' blades')+' · '+model.finish+' finish'
+}
+export function styleModel(prop,model){
+  prop.classList.toggle('tall',Boolean(model.tall))
+  prop.dataset.finish=model.finish
+  prop.style.setProperty('--motor-top',model.top)
+  prop.style.setProperty('--grille-width',model.grille)
+  prop.style.setProperty('--rotor-width',model.span*100+'%')
+  prop.querySelector('radialGradient').querySelectorAll('stop').forEach((stop,i)=>{
+    stop.setAttribute('stop-color',model.hub[i])
+  })
+}
+function modelArt(base,model,large=false){
+  const frame=document.createElement('span'),prop=document.createElement('span')
+  frame.className='model-art'
+  prop.className='prop'
+  const body=new Image(),rotor=document.createElement('span'),blades=new Image()
+  rotor.className='rotor'
+  rotor.append(blades)
+  // Reuse the full-size grille's spokes and metal paint across the grid.
+  const grille=$('.machine .grille').cloneNode(false)
+  for(const part of $('.machine .grille').children){
+    if(part.id==='spokes'){
+      const spokes=document.createElementNS(grille.namespaceURI,'use')
+      spokes.setAttribute('href','#spokes')
+      grille.append(spokes)
+    }else if(part.tagName==='defs')grille.append($('#hub').cloneNode(true))
+    else grille.append(part.cloneNode(true))
+  }
+  const paint='paint-'+(large?'file':model.number)
+  grille.querySelector('radialGradient').id=paint
+  grille.querySelector('[fill="url(#hub)"]').setAttribute('fill','url(#'+paint+')')
+  prop.append(body,rotor,grille)
+  styleModel(prop,model)
+  frame.append(prop)
+  for(const img of [body,blades]){
+    img.alt=''
+    const src=base+'collection/'+model.number+(img===body?'':'/rotor')
+    if(large)img.src=src
+    else observeArt(img,src)
+  }
+  return frame
+}
+function modelCard(base,model){
+  const button=document.createElement('button'),label=document.createElement('small')
+  button.dataset.model=model.number
+  button.setAttribute('aria-haspopup','dialog')
+  label.textContent=button.title=model.displayName
+  button.append(modelArt(base,model),label)
+  button.onclick=()=>{
+    find.hidden=true
+    fillFile({name:model.displayName,identity:modelSpecs(model),bio:''})
+    openFile(modelArt(base,model,true),'#'+model.number)
+  }
+  return button
+}
+
+// Only fetch artwork as unlocked slots scroll into view.
 const lazy=new IntersectionObserver(entries=>{
   for(const entry of entries){
     if(!entry.isIntersecting)continue
@@ -66,8 +128,15 @@ const lazy=new IntersectionObserver(entries=>{
     img.src=img.dataset.src
   }
 },{root:sheets})
+function observeArt(img,src){
+  img.onerror=()=>setTimeout(()=>{
+    if(img.isConnected)lazy.observe(img)
+  },3000)
+  img.dataset.src=src
+  lazy.observe(img)
+}
 // The stream supplies the slot order before the count becomes clickable.
-export function roster(base,mine,{size,ids},handle,go){
+export function roster(base,mine,{size,ids},handle,go,collection=[]){
   const message=$('.recruit>span')
   message.hidden=!message.textContent||ids.length===size
   if(sheets.dataset.base!==base){
@@ -75,7 +144,7 @@ export function roster(base,mine,{size,ids},handle,go){
     lazy.disconnect()
     sheets.replaceChildren()
   }
-  while(sheets.childElementCount>size)sheets.lastElementChild.remove()
+  while(sheets.childElementCount>size+collection.length)sheets.lastElementChild.remove()
   const slots=Array.from({length:size},(_,i)=>{
     const id=ids[i]
     const existing=sheets.children[i]
@@ -92,13 +161,9 @@ export function roster(base,mine,{size,ids},handle,go){
     if(id){
       button.dataset.fan=id
       const img=new Image()
-      img.onerror=()=>setTimeout(()=>{
-        if(img.isConnected)lazy.observe(img)
-      },3000)
       img.alt=''
-      img.dataset.src=base+'portrait/'+id
       button.append(img)
-      lazy.observe(img)
+      observeArt(img,base+'portrait/'+id)
       button.classList.toggle('mine',mine===id)
       button.onclick=()=>fanFile(img.dataset.src,id,handle(id),button.classList.contains('mine'),go)
       button.setAttribute('aria-haspopup','dialog')
@@ -113,6 +178,10 @@ export function roster(base,mine,{size,ids},handle,go){
     button.append(label)
     return button
   })
+  for(const model of collection){
+    const existing=sheets.children[slots.length]
+    slots.push(existing?.dataset.model===String(model.number)?existing:modelCard(base,model))
+  }
   for(const [i,slot] of slots.entries()){
     const old=sheets.children[i]
     if(!old)sheets.append(slot)
@@ -133,17 +202,17 @@ export function mailbox(visibility,command){
   const body=$('.mail-body'),back=$('#inbox .back'),stamp=$('#inbox .stamp')
   const action=$('#inbox .dismiss'),error=$('.mail-error')
   const sender=$('#inbox .mail-sender')
-  let base,count=0,offset=0,offered=0,selected=0,request
+  let base,count=0,offset=0,selected=0,request
   function badgeCount(){
     const unread=Math.max(0,count-offset)
     badge.hidden=!unread
-    badge.textContent=unread>99?'99+':String(unread)
+    badge.textContent=unread?String(unread):''
     icon.title=unread?'Messages · '+unread+' unread':'Messages'
     icon.setAttribute('aria-label',icon.title)
   }
   function advance({messageCount,messageOffset:number}){
+    if(number<offset||number===offset&&count===messageCount)return
     count=messageCount
-    if(number<=offset)return
     offset=number
     badgeCount()
     if(!box.open)return
@@ -167,14 +236,17 @@ export function mailbox(visibility,command){
         document.addEventListener('visibilitychange',()=>receipt(number,current),{once:true,signal:current.signal})
         return
       }
-      if(!await command('read/'+number)&&!current.signal.aborted&&number>offset){
+      const path=base
+      if(await command('read/'+number)){
+        if(path===base&&number>offset)advance({messageCount:count,messageOffset:number})
+      }else if(!current.signal.aborted&&number>offset){
         error.textContent='Could not save your place. Reopen this message to try again.'
       }
     }))
   }
   function list(subjects){
     stamp.hidden=false
-    stamp.textContent=count>offset?'1 unread':'Up to date'
+    stamp.textContent=count>offset?(count-offset)+' unread':'Up to date'
     if(!subjects.length)body.textContent='No messages yet.'
     for(let i=subjects.length-1;i>=0;i--){
       const row=$('#mail-row').content.firstElementChild.cloneNode(true),unread=i===offset
@@ -209,11 +281,7 @@ export function mailbox(visibility,command){
         title.textContent=content.subject
         sender.textContent=content.sender??''
         sender.hidden=!content.sender
-        for(const line of content.lines){
-          const p=document.createElement('p')
-          p.textContent=line
-          body.append(p)
-        }
+        body.append(...letterParagraphs(content))
         nextAction(number)
         if(number>offset)receipt(number,current)
       }
@@ -223,13 +291,9 @@ export function mailbox(visibility,command){
       if(!current.signal.aborted)body.textContent='Could not collect mail. Reopen Messages to try again.'
     }
   }
-  function open(number){
-    offered=true
-    box.showModal()
-    load(number)
-  }
   icon.onclick=()=>{
-    open(0)
+    box.showModal()
+    load(0)
     visibility()
   }
   back.onclick=()=>load(0)
@@ -241,19 +305,15 @@ export function mailbox(visibility,command){
   }
   return {
     advance,
-    sync(path,state,canOpen){
+    sync(path,state){
       if(path!==base){
         if(box.open)box.close()
         base=path
-        offset=offered=0
+        count=-1
+        offset=0
       }
       advance(state)
       icon.disabled=false
-      badgeCount()
-      if(canOpen&&!state.allocation?.letter&&count>offset&&!offered){
-        open(offset+1)
-        return true
-      }
     }
   }
 }
@@ -304,6 +364,9 @@ async function deviceId(){
 }
 
 let attempt,session,presenting
+export function applying(){
+  return presenting||Boolean(attempt&&!attempt.signal.aborted)
+}
 function cancel(){
   attempt?.abort()
   attempt=null
@@ -364,12 +427,7 @@ export async function present(id,letter,visible,onShow){
   $('#assignedTitle').textContent=letter.title??''
   $('#assignment .stamp').textContent=letter.stamp??''
   $('#assignment .dismiss').textContent=letter.dismiss??'Close'
-  const lines=letter.lines??[]
-  $('#assignment .body').replaceChildren(...lines.map(text=>{
-    const p=document.createElement('p')
-    p.textContent=text.replaceAll('{id}',id)
-    return p
-  }))
+  $('#assignment .body').replaceChildren(...letterParagraphs(letter,id))
   notice.style.setProperty('--pop-x',(Math.random()-.5)*24+'vw')
   notice.style.setProperty('--pop-y',(Math.random()-.5)*12+'dvh')
   notice.showModal()

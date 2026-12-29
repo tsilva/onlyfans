@@ -1,8 +1,9 @@
 {
   "version": 1,
-  "assignment": {"title": "Sample card", "stamp": "Approved", "dismiss": "View", "lines": ["Welcome to the workshop, #{id}."]},
+  "assignment": {"title": "Sample card", "stamp": "Approved", "dismiss": "View", "lines": ["Welcome to the workshop, #{id}."], "emphasis": {"bold": ["#{id}"]}},
   "inbox": [
-    {"subject": "Missing teaspoon", "sender": "Workshop Kitchen", "lines": ["A teaspoon has gone missing from the workshop.", "Please check your saucer."]},
+    {"subject": "Missing teaspoon", "sender": "Workshop Kitchen", "lines": ["A teaspoon has gone missing from the workshop.", "Please check your saucer."],
+      "emphasis": {"bold": ["teaspoon"], "italic": ["workshop"], "underline": ["your saucer"]}},
     {"subject": "Teaspoon recovered", "lines": ["It was in the tea.", "Thank you for your discretion."]}
   ],
   "registryNotice": "The workshop still has a few seats left.\nPlease bring a friend along to join the afternoon shift.",
