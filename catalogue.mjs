@@ -69,12 +69,20 @@ function validMotion(motion){
         f[0]<=30000&&f[4]>0&&f[5]>=0&&f[5]<=1)))&&layers.some(layer=>layer.frames)
 }
 
+function validInteraction(d){
+  if(!validTarget(d)||!validMotion(d.motion))return false
+  if(d.effectMp3===undefined)return lines(d.lines)&&validConversation(d.conversation)
+  return d.conversation===undefined&&(d.lines===undefined||lines(d.lines))&&
+    text(d.effectMp3)&&d.effectMp3.length<=131072&&
+    /^(?:SUQz|\/\/)[A-Za-z0-9+/]+={0,2}$/.test(d.effectMp3)&&d.effectMp3.length%4===0
+}
+
 function validScene(scene){
   if(scene===undefined)return true
   const {src,alt,frame,dialogues=[],requiresFace=false}=scene??{}
   return validTarget(scene)&&validPath(src)&&text(alt)&&(frame===undefined||validPath(frame))&&
     typeof requiresFace==='boolean'&&Array.isArray(dialogues)&&(!dialogues.length||requiresFace)&&
-    dialogues.every(d=>validTarget(d)&&lines(d.lines)&&validConversation(d.conversation)&&validMotion(d.motion))
+    dialogues.every(validInteraction)
 }
 
 function checkScreens({screens=[]}){

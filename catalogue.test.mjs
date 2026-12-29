@@ -744,6 +744,8 @@ test('personal scenes require an assignment and return one selected response at 
   const [entry]=sample.data.screens
   const layer={path:'M1 1L10 2L8 9Z',pivot:[4,4],frames:[[0,0,0,0,1,1],[210,1,2,20,1,0]]}
   const motion={box:[0,0,12,12],layers:[layer]}
+  const effectMp3=Buffer.from('ID3\x04\0\0\0\0\0\0').toString('base64')
+  const effect={action:'Stamp',area:[50,50,50,50],motion,effectMp3}
   const scene={src:sample.data.portraits[0].src,alt:'Print layout',action:'Print',area:[0,0,50,50],
     requiresFace:true,dialogues:[
       {action:'Read',area:[50,0,50,50],motion,lines:['This is a proof.','Check the type.']},
@@ -758,6 +760,10 @@ test('personal scenes require an assignment and return one selected response at 
     const target={...scene.dialogues[0],motion:{...motion,...invalid}}
     assert.throws(()=>validate(config({dialogues:[target]})),/Invalid screen/)
   }
+  for(const invalid of ['',null,'not audio',effectMp3.repeat(10000)])
+    assert.throws(()=>validate(config({dialogues:[{...effect,effectMp3:invalid}]})),/Invalid screen/)
+  validate(config({dialogues:[effect]}))
+  scene.dialogues.push({...effect,lines:['Fallback copy.']})
   const data=config({})
   validate(data)
   const {connect,get,restart,advance}=await serve(t,false,{...sample,data})
@@ -775,14 +781,19 @@ test('personal scenes require an assignment and return one selected response at 
   await owner.reader.cancel()
   await restart()
   const html=await (await page()).text()
-  assert.ok(!html.includes(layer.path))
+  assert.ok(!html.includes(layer.path)&&!html.includes(effectMp3))
   for(const d of scene.dialogues)assert.ok(html.includes(d.action)&&!html.includes(d.lines[0]))
   const activate=id=>get(entry.path,{method:'POST',headers:{...headers,'X-Interact':id}})
-  for(const id of ['0','04','1e0','4'])assert.equal((await activate(id)).status,404)
+  for(const id of ['0','04','1e0','5'])assert.equal((await activate(id)).status,404)
   for(const [i,d] of scene.dialogues.entries()){
     const response=await activate(String(i+2))
     assert.match(response.headers.get('cache-control'),/no-store/)
     const reply=await response.json()
+    if(d.effectMp3){
+      assert.deepEqual(reply,{effectMp3,motion})
+      continue
+    }
+    assert.equal(reply.effectMp3,undefined)
     assert.deepEqual(reply.motion,d.motion)
     assert.deepEqual(reply.lines,d.lines)
     assert.equal(reply.portrait,Buffer.from(portrait).toString('base64'))

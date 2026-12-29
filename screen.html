@@ -121,7 +121,7 @@ dialog::backdrop{background:#160c031f}
     </div>
   </div>
   <footer><span id="model"></span>
-    <button id="sound" aria-label="Keyboard sound" aria-pressed="true" title="Mute keyboard">
+    <button id="sound" aria-label="Sound effects" aria-pressed="true" title="Mute sound effects">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
         <path fill="currentColor" d="M3 9h4l5-4v14l-5-4H3Z"/>
         <path class="on" d="M16 9q3 3 0 6M19 6q6 6 0 12"/><path class="off" d="m16 9 6 6m0-6-6 6"/>
@@ -180,14 +180,17 @@ function submit(){
 }
 const sound=document.querySelector('#sound')
 let audio,strokes,lastStroke=-1,lastTime=-1
+function decode(ctx,encoded){
+  const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))
+  return ctx.decodeAudioData(bytes.buffer)
+}
 async function loadKeys(encoded){
   try{
     audio??=new AudioContext()
-    const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))
-    strokes=await audio.decodeAudioData(bytes.buffer)
+    strokes=await decode(audio,encoded)
   }catch{sound.hidden=true}
 }
-function keyboard(){
+function enableAudio(){
   if(!window.AudioContext||sound.ariaPressed==='false')return
   try{
     audio??=new AudioContext()
@@ -198,12 +201,12 @@ function keyboard(){
 sound.onclick=()=>{
   const enabled=sound.ariaPressed==='false'
   sound.ariaPressed=String(enabled)
-  sound.title=enabled?'Mute keyboard':'Enable keyboard sound'
-  keyboard()
+  sound.title=enabled?'Mute sound effects':'Enable sound effects'
+  enableAudio()
   input.focus()
 }
 function clack(key){
-  const ctx=keyboard()
+  const ctx=enableAudio()
   if(!ctx||!strokes||ctx.currentTime-lastTime<.055)return
   lastTime=ctx.currentTime
   // Six recorded presses in equal slots. Reserve two for larger keys.
@@ -334,7 +337,31 @@ function speak({portrait,flip,lines,response}){
   next.onclick()
   dialog.showModal()
 }
-let selected,busy=false
+let selected,busy=false,playing
+function stopEffect(){
+  if(!playing)return
+  const {source,gain}=playing
+  playing=undefined
+  const now=audio.currentTime
+  gain.gain.setTargetAtTime(0,now,.006)
+  source.stop(now+.03)
+}
+async function playEffect(ctx,content){
+  let buffer
+  if(ctx){
+    try{buffer=await decode(ctx,content.effectMp3)}catch{/* Motion still works without a decoder. */}
+  }
+  if(scene.hidden||document.hidden)return
+  if(content.motion)animateScene(content.motion)
+  if(!buffer)return
+  const source=ctx.createBufferSource(),gain=ctx.createGain()
+  source.buffer=buffer
+  source.connect(gain).connect(ctx.destination)
+  playing={source,gain}
+  source.onended=()=>{if(playing?.source===source)playing=undefined}
+  source.start()
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopEffect()})
 function closeScreen(){
   if(!initial.targets)return location.assign('/')
   main.hidden=true
@@ -345,10 +372,10 @@ async function interact(button,id){
   if(busy)return
   selected=button
   button.focus({preventScroll:true})
-  if(id===1){
-    keyboard()
-    if(replies)return showScreen()
-  }
+  // Unlock audio during the gesture, before awaiting the selected response.
+  const ctx=enableAudio()
+  stopEffect()
+  if(id===1&&replies)return showScreen()
   busy=true
   const waiting=setTimeout(()=>{statusLine.textContent='Connecting…'},350)
   try{
@@ -356,7 +383,9 @@ async function interact(button,id){
     if(response.status===403)return location.replace('/')
     if(!response.ok)throw Error()
     const content=await response.json()
+    clearTimeout(waiting)
     statusLine.textContent=''
+    if(content.effectMp3)return await playEffect(ctx,content)
     if(content.lines)speak(content)
     else showScreen(content)
     if(content.motion)animateScene(content.motion)

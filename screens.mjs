@@ -43,7 +43,9 @@ export function screenReader(data,artwork,assigned,advance){
       const dialogue=dialogues[Number(id)-2]
       const encode=async key=>(await artwork(key)).toString('base64')
       let payload
-      if(dialogue){
+      if(dialogue?.effectMp3){
+        payload={effectMp3:dialogue.effectMp3,motion:dialogue.motion}
+      }else if(dialogue){
         const c=dialogue.conversation
         const portrait=!c||c.exchanges.some(e=>e.question)?await encode(face.src):undefined
         if(c){
