@@ -752,6 +752,12 @@ test('personal scenes require an assignment and return one selected response at 
       {action:'Sign',area:[0,50,50,50],lines:['Ready for printing.']}
     ]}
   const config=changes=>({...sample.data,screens:[{...entry,scene:{...scene,...changes}}]})
+  const exit={action:'Leave the studio',area:[0,0,10,20],shape:[[0,0],[100,50],[0,100]]}
+  for(const invalid of [null,{...exit,area:[85,90,20,20]},{...exit,shape:[]},
+    {...exit,shape:[[0,0],[100,101],[0,1]]}]){
+    assert.throws(()=>validate(config({exit:invalid})),/Invalid screen/)
+  }
+  scene.exit={...exit,extra:'Private metadata'}
   for(const changes of [{requiresFace:false},{requiresFace:1},{dialogues:null},
     {dialogues:[{...scene.dialogues[0],lines:[]}]},{dialogues:[{...scene.dialogues[0],area:[90,0,20,20]}]}])
     assert.throws(()=>validate(config(changes)),/Invalid screen/)
@@ -781,6 +787,9 @@ test('personal scenes require an assignment and return one selected response at 
   await owner.reader.cancel()
   await restart()
   const html=await (await page()).text()
+  const {targets}=JSON.parse(html.match(/^const initial=(.+)$/m)[1])
+  assert.deepEqual(targets.at(-1),{...exit,exit:true})
+  assert.ok(!html.includes(scene.exit.extra))
   assert.ok(!html.includes(layer.path)&&!html.includes(effectMp3))
   for(const d of scene.dialogues)assert.ok(html.includes(d.action)&&!html.includes(d.lines[0]))
   const activate=id=>get(entry.path,{method:'POST',headers:{...headers,'X-Interact':id}})
@@ -806,6 +815,9 @@ test('conversation progress belongs to the player and only one exchange is serve
   const outline=[[1,1],[9,1],[1,8]]
   const exchanges=[{question:'Which ink?',reply:'Violet.'},{reply:'Proof approved.'}]
   const conversation={id:'proof',speaker:'Printer',outline,exchanges}
+  const effectMp3=Buffer.from('ID3\x04\0\0\0\0\0\0').toString('base64')
+  const motion={box:[0,0,12,12],layers:[{path:'M1 1L9 1L1 8Z',inPortrait:true,
+    frames:[[0,0,0,0,1,1],[140,0,2,0,1,1]]}]}
   const action={area:[0,50,100,50],action:'Proof',lines:['Check ink.'],conversation}
   const scene={area:[0,0,100,50],action:'Print',src:sample.data.portraits[0].src,
     alt:'Plate',requiresFace:true,dialogues:[action]}
@@ -813,11 +825,13 @@ test('conversation progress belongs to the player and only one exchange is serve
     id:'margin',exchanges:[{reply:'Check spacing.'}]}}
   scene.dialogues.push(aside)
   const data={...sample.data,screens:[{...entry,scene}]}
-  for(const changes of [{exchanges:[]},{exchanges:[{reply:''}]},{outline:[[0,1]]},{speaker:null}]){
+  for(const changes of [{exchanges:[]},{exchanges:[{reply:''}]},{outline:[[0,1]]},{speaker:null},
+    {effectMp3:'invalid'},{motion:{...motion,layers:[{...motion.layers[0],inPortrait:1}]}}]){
     action.conversation={...conversation,...changes}
     assert.throws(()=>validate(data),/Invalid screen/)
   }
   action.conversation=conversation
+  Object.assign(conversation,{motion,effectMp3})
   scene.dialogues.push(action)
   assert.throws(()=>validate(data),/Duplicate conversation/)
   scene.dialogues.pop()
@@ -837,15 +851,16 @@ test('conversation progress belongs to the player and only one exchange is serve
   const first=await join('a')
   const html=await (await get(entry.path,{headers:{cookie:first}})).text()
   assert.ok(!html.includes(exchanges[0].question)&&!html.includes(exchanges[0].reply))
+  assert.ok(!html.includes(effectMp3)&&!html.includes(motion.layers[0].path))
   const interrupt=async()=>get(entry.path,{method:'POST',headers:{cookie:first,'X-Interact':'3'}})
   for(let n=0;n<2;n++)assert.deepEqual(await (await interrupt()).json(),
     {lines:[],response:{speaker:'Printer',outline,reply:'Check spacing.'}})
   const initial=await ask(first)
   assert.deepEqual(initial.lines,['Which ink?'])
-  assert.deepEqual(initial.response,{speaker:'Printer',outline,reply:'Violet.'})
+  assert.deepEqual(initial.response,{speaker:'Printer',outline,reply:'Violet.',motion,effectMp3})
   assert.ok(initial.portrait&&!JSON.stringify(initial).includes(exchanges[1].reply))
   await restart()
-  const end={lines:[],response:{speaker:'Printer',outline,reply:'Proof approved.'}}
+  const end={lines:[],response:{speaker:'Printer',outline,reply:'Proof approved.',motion,effectMp3}}
   assert.deepEqual(await ask(first),end)
   assert.deepEqual(await ask(first),end)
   assert.deepEqual((await ask(await join('b'))).lines,initial.lines)

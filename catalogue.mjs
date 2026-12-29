@@ -50,6 +50,7 @@ function validConversation(c){
   if(c===undefined)return true
   return text(c?.id)&&text(c.speaker)&&Array.isArray(c.outline)&&c.outline.length>=3&&
     c.outline.every(p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isSafeInteger(n)&&n>=0))&&
+    validMotion(c.motion)&&(c.effectMp3===undefined||validEffect(c.effectMp3))&&
     Array.isArray(c.exchanges)&&c.exchanges.length>0&&c.exchanges.every(e=>
       text(e?.reply)&&(e.question===undefined||text(e.question)))
 }
@@ -64,17 +65,29 @@ function validMotion(motion){
     (layer.offset===undefined||tuple(layer.offset,2))&&
     (layer.fill===undefined||/^#[a-f0-9]{6}([a-f0-9]{2})?$/i.test(layer.fill))&&
     (layer.pivot===undefined||tuple(layer.pivot,2))&&
+    (layer.inPortrait===undefined||typeof layer.inPortrait==='boolean')&&
     (layer.frames===undefined||Array.isArray(layer.frames)&&layer.frames.length>=2&&
       layer.frames.every((f,i)=>tuple(f,6)&&(i?f[0]>layer.frames[i-1][0]:f[0]===0)&&
         f[0]<=30000&&f[4]>0&&f[5]>=0&&f[5]<=1)))&&layers.some(layer=>layer.frames)
 }
 
+function validEffect(encoded){
+  return text(encoded)&&encoded.length<=131072&&
+    /^(?:SUQz|\/\/)[A-Za-z0-9+/]+={0,2}$/.test(encoded)&&encoded.length%4===0
+}
+
 function validInteraction(d){
   if(!validTarget(d)||!validMotion(d.motion))return false
   if(d.effectMp3===undefined)return lines(d.lines)&&validConversation(d.conversation)
-  return d.conversation===undefined&&(d.lines===undefined||lines(d.lines))&&
-    text(d.effectMp3)&&d.effectMp3.length<=131072&&
-    /^(?:SUQz|\/\/)[A-Za-z0-9+/]+={0,2}$/.test(d.effectMp3)&&d.effectMp3.length%4===0
+  return d.conversation===undefined&&(d.lines===undefined||lines(d.lines))&&validEffect(d.effectMp3)
+}
+
+function validExit(exit){
+  if(exit===undefined)return true
+  if(!validTarget(exit))return false
+  const {shape}=exit
+  return shape===undefined||Array.isArray(shape)&&shape.length>=3&&shape.every(p=>
+    Array.isArray(p)&&p.length===2&&p.every(v=>Number.isFinite(v)&&v>=0&&v<=100))
 }
 
 function validScene(scene){
@@ -82,7 +95,7 @@ function validScene(scene){
   const {src,alt,frame,dialogues=[],requiresFace=false}=scene??{}
   return validTarget(scene)&&validPath(src)&&text(alt)&&(frame===undefined||validPath(frame))&&
     typeof requiresFace==='boolean'&&Array.isArray(dialogues)&&(!dialogues.length||requiresFace)&&
-    dialogues.every(validInteraction)
+    dialogues.every(validInteraction)&&validExit(scene.exit)
 }
 
 function checkScreens({screens=[]}){

@@ -83,9 +83,13 @@ To require an interaction before displaying the text, add a `scene` with a priva
 
 Set `scene.requiresFace` to true for an assigned player view. Direct links use the existing browser cookie, even without an open game tab. Visitors without an assignment return home. The server checks artwork and actions separately. Personal scenes can define `dialogues`, each with an `area`, an `action` and nonempty `lines`. Targets brighten on hover, keyboard focus or touch. Activating one requests the selected response and player portrait. Use Tab and Enter to select a target, advance with a click or Enter, and dismiss with Escape. The speaker button on text screens toggles keyboard and scene sounds.
 
+Add an optional `scene.exit` with an `area` and an accessible `action` to link directly to the home page. To limit the hit area, set `shape` to a polygon of at least three `[x,y]` points expressed as percentages of the area. This link does not advance an interaction.
+
 For a changing reply, add a `conversation` with a stable unique `id`, a `speaker`, an `outline` polygon of pixel coordinates in the original scene, and `exchanges`. Each exchange contains an optional player `question` followed by a `reply`. Each activation selects one exchange for the current player. The last repeats. Keep `lines` for compatibility with earlier readers.
 
 An interaction can include `motion` with a `box` of pixel coordinates `[x,y,width,height]` and an ordered stack of `layers`. Each layer clips the artwork with an SVG `path` in scene coordinates. Use `offset` to sample another part of the image, or `fill` for a solid color. Animated layers can define a rotation `pivot` and use `frames` of `[milliseconds,dx,dy,degrees,scale,opacity]` starting at zero. Only the selected interaction receives the animation. Reduced motion keeps the dialogue and skips the animation.
+
+Place `motion` or `effectMp3` inside a `conversation` to play it when the reply appears. Set `inPortrait` on the layers that together form the animated portrait. The dialogue uses the motion box for framing and restores the static portrait after the animation.
 
 For an interaction without dialogue, use `effectMp3` with a base64 MP3 of up to 96 KiB and optional `motion`. Omit `conversation`. Existing `lines` may stay for older readers and are excluded from the response. Playback starts with the animation, even if the player has skipped previous effects. Reduced motion leaves sound enabled. Muting leaves motion enabled.
 

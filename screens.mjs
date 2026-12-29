@@ -11,6 +11,10 @@ export function screenReader(data,artwork,assigned,advance){
   for(const {path,title,banner,label,prompt,boot,unknown,replies,scene} of data.screens??[]){
     const display={banner,label,prompt,boot,unknown,replies,keys}
     const targets=scene&&[scene,...scene.dialogues??[]].map(({area,action})=>({area,action}))
+    if(scene?.exit){
+      const {area,action,shape}=scene.exit
+      targets.push({area,action,shape,exit:true})
+    }
     const initial=scene?{targets,alt:scene.alt}:{display}
     const config=JSON.stringify(initial).replaceAll('<','\\u003c')
     pages.set(path,{title:escape(title),config,display,scene})
@@ -51,7 +55,8 @@ export function screenReader(data,artwork,assigned,advance){
         if(c){
           const step=c.exchanges.length===1?0:await advance(cookie,c.id,c.exchanges.length-1)
           const {question,reply}=c.exchanges[step]
-          payload={lines:question?[question]:[],response:{speaker:c.speaker,outline:c.outline,reply}}
+          const {speaker,outline,motion,effectMp3}=c
+          payload={lines:question?[question]:[],response:{speaker,outline,reply,motion,effectMp3}}
         }else payload={lines:dialogue.lines}
         if(payload.lines.length)Object.assign(payload,{portrait,flip:!!face.flip})
         if(dialogue.motion)payload.motion=dialogue.motion

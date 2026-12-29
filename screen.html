@@ -61,6 +61,8 @@ body{--ink:#291d12;--gold:#ffdf8d;--teal:#123d37;--paper:#ffe6ad}
   background:radial-gradient(ellipse,#ffe18a30 18%,#ffcf5040 46%,transparent 71%);
   backdrop-filter:brightness(1.42) saturate(1.35);
   mask-image:radial-gradient(ellipse,#000 38%,transparent 71%)}
+a.target{overflow:hidden}
+a.target:before{inset:0;mask-image:none;backdrop-filter:brightness(1.2) saturate(1.2)}
 .target:focus-visible{outline:2px solid #fff3ae}
 .target:is(:focus-visible,:active):before{opacity:1}
 @media(hover:hover){.target:hover:before{opacity:1}}
@@ -73,7 +75,7 @@ dialog::backdrop{background:#160c031f}
   grid-template-columns:clamp(70px,16vmin,128px) 1fr;padding:clamp(10px,2vmin,20px);
   border:4px double var(--ink);border-radius:9px;outline-offset:-5px;
   background:repeating-linear-gradient(115deg,#613d110b 0 1px,transparent 1px 4px),var(--paper)}
-#cameo{grid-row:1/4;aspect-ratio:1;display:grid;place-items:center;background:radial-gradient(#ffe49c,#d9964d);
+#cameo{position:relative;grid-row:1/4;aspect-ratio:1;display:grid;place-items:center;background:radial-gradient(#ffe49c,#d9964d);
   border:4px double var(--ink);border-radius:50%;box-shadow:0 0 0 2px #b2793a}
 #cameo :is(img,canvas){width:94%;height:94%;object-fit:contain;filter:drop-shadow(0 2px 1px #331e12aa)}
 #next b,#advance{font:900 clamp(12px,1.8vmin,16px)/1.2 'Courier New',monospace;text-transform:uppercase;letter-spacing:.13em}
@@ -269,12 +271,12 @@ function showScreen(content){
   bottom()
 }
 const dialog=document.querySelector('dialog'),next=document.querySelector('#next')
-function animateScene({box,layers}){
+function animateScene({box,layers},portrait){
   if(matchMedia('(prefers-reduced-motion: reduce)').matches)return
   const [x,y,w,h]=box
   const duration=Math.max(...layers.map(layer=>layer.frames?.at(-1)[0]??0))
   const segments=[]
-  for(const {path,fill,offset=[0,0],pivot=[x,y],frames} of layers){
+  for(const {path,fill,offset=[0,0],pivot=[x,y],frames,inPortrait} of layers){
     const canvas=document.createElement('canvas')
     canvas.width=w
     canvas.height=h
@@ -290,25 +292,41 @@ function animateScene({box,layers}){
       width:w/image.naturalWidth*100+'%',height:h/image.naturalHeight*100+'%',
       transformOrigin:(pivot[0]-x)/w*100+'% '+(pivot[1]-y)/h*100+'%'
     })
-    segments.push({canvas,frames})
+    segments.push({canvas,frames,parent:picture})
+    if(portrait&&inPortrait){
+      const copy=canvas.cloneNode()
+      copy.getContext('2d').drawImage(canvas,0,0)
+      const unit=94/Math.max(w,h)
+      Object.assign(copy.style,{position:'absolute',left:'auto',top:'auto',width:w*unit+'%',height:h*unit+'%'})
+      segments.push({canvas:copy,frames,parent:portrait.parentElement})
+    }
   }
   // Keep the entire stack on the same timeline, including the stationary layers.
-  picture.querySelectorAll('canvas').forEach(canvas=>canvas.remove())
-  for(const {canvas,frames} of segments){
-    picture.append(canvas)
+  clearMotion()
+  if(portrait)portrait.style.visibility='hidden'
+  for(const {canvas,frames,parent} of segments){
+    parent.append(canvas)
     if(!frames)continue
     const end=frames.at(-1)[0]
     canvas.animate(frames.map(([ms,dx,dy,degrees,scale,opacity])=>({
       offset:ms/end,opacity,transform:'translate('+dx/w*100+'%,'+dy/h*100+'%) rotate('+degrees+'deg) scale('+scale+')'
     })),{duration:end,fill:'forwards'})
   }
-  setTimeout(()=>segments.forEach(({canvas})=>canvas.remove()),duration)
+  clearMotion=()=>{
+    clearTimeout(timer)
+    segments.forEach(({canvas})=>canvas.remove())
+    if(portrait)portrait.style.visibility=''
+    clearMotion=()=>{}
+  }
+  const timer=setTimeout(clearMotion,duration)
 }
-function drawPortrait(canvas,outline){
+let clearMotion=()=>{}
+function drawPortrait(canvas,outline,box){
   const xs=outline.map(p=>p[0]),ys=outline.map(p=>p[1])
-  const x=Math.min(...xs),y=Math.min(...ys)
-  canvas.width=Math.max(...xs)-x
-  canvas.height=Math.max(...ys)-y
+  const left=Math.min(...xs),top=Math.min(...ys)
+  const [x,y,w,h]=box??[left,top,Math.max(...xs)-left,Math.max(...ys)-top]
+  canvas.width=w
+  canvas.height=h
   const ctx=canvas.getContext('2d')
   ctx.translate(-x,-y)
   ctx.beginPath()
@@ -322,7 +340,8 @@ function speak({portrait,flip,lines,response}){
     face.src='data:image/webp;base64,'+portrait
     face.style.transform=flip?'scaleX(-1)':''
   }
-  if(response)drawPortrait(other,response.outline)
+  const animated=response?.motion?.layers.some(layer=>layer.inPortrait)
+  if(response)drawPortrait(other,response.outline,animated?response.motion.box:undefined)
   let i=0
   const count=lines.length+(response?1:0)
   next.onclick=()=>{
@@ -333,12 +352,17 @@ function speak({portrait,flip,lines,response}){
     document.querySelector('#speaker').textContent=answering?response.speaker:'You'
     document.querySelector('#line').textContent=answering?response.reply:lines[i]
     document.querySelector('#advance').textContent=++i===count?'Close ◆':'Next ▸'
+    if(answering&&(response.motion||response.effectMp3)){
+      playEffect(enableAudio(),response,animated?other:undefined)
+    }
   }
   next.onclick()
   dialog.showModal()
 }
-let selected,busy=false,playing
+let selected,busy=false,playing,generation=0
 function stopEffect(){
+  generation++
+  clearMotion()
   if(!playing)return
   const {source,gain}=playing
   playing=undefined
@@ -346,13 +370,14 @@ function stopEffect(){
   gain.gain.setTargetAtTime(0,now,.006)
   source.stop(now+.03)
 }
-async function playEffect(ctx,content){
+async function playEffect(ctx,content,portrait){
+  const current=generation
   let buffer
-  if(ctx){
+  if(ctx&&content.effectMp3){
     try{buffer=await decode(ctx,content.effectMp3)}catch{/* Motion still works without a decoder. */}
   }
-  if(scene.hidden||document.hidden)return
-  if(content.motion)animateScene(content.motion)
+  if(current!==generation||scene.hidden||document.hidden)return
+  if(content.motion)animateScene(content.motion,portrait)
   if(!buffer)return
   const source=ctx.createBufferSource(),gain=ctx.createGain()
   source.buffer=buffer
@@ -362,6 +387,7 @@ async function playEffect(ctx,content){
   source.start()
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopEffect()})
+dialog.addEventListener('close',stopEffect)
 function closeScreen(){
   if(!initial.targets)return location.assign('/')
   main.hidden=true
@@ -401,13 +427,15 @@ if(initial.targets){
   })
   image.alt=initial.alt
   image.onload=()=>{
-    for(const [index,{area,action}] of initial.targets.entries()){
+    for(const [index,{area,action,shape,exit}] of initial.targets.entries()){
       const [x,y,w,h]=area
-      const button=document.createElement('button')
+      const button=document.createElement(exit?'a':'button')
       button.className='target'
       Object.assign(button.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%'})
       button.setAttribute('aria-label',action)
-      button.onclick=()=>interact(button,index+1)
+      if(shape)button.style.clipPath='polygon('+shape.map(([x,y])=>x+'% '+y+'%').join(',')+')'
+      if(exit)button.href='/'
+      else button.onclick=()=>interact(button,index+1)
       picture.append(button)
     }
     const [x,y,w,h]=initial.targets[0].area
