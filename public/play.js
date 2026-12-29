@@ -920,7 +920,7 @@ function updateOwner(state){
     if(sound&&ctx)facePop(ctx)
   })
 }
-let channel,queue=Promise.resolve(),presenterTimer,retrySync,view=0
+let connection,channel,queue=Promise.resolve(),presenterTimer,retrySync,view=0
 // Serialize visibility, display receipts and motor transitions for this tab.
 function command(action){
   const current=channel
@@ -1174,16 +1174,18 @@ function syncFan({model,transition},opening=false){
     if(map)positionFan()
   }
 }
-function visibility(){
+function visibility(opening){
   view++
   clearTimeout(retrySync)
-  if(!visible()){
+  const playing=visible()
+  if(!playing){
     stop()
     speed=gust=0
     soundLevel()
     pauseTransition()
-    command('pause')
-  }else command('resume')
+    clearTimeout(listenTimer)
+  }
+  connection?.playback(playing,opening===true)
 }
 document.addEventListener('visibilitychange',visibility)
 dialog.addEventListener('close',visibility)
@@ -1201,11 +1203,11 @@ function setUsername(id,name){
 let listening='',listenTimer,listenPending=false,echoUntil=0
 // Subscribe once the visible seats settle, never once per frame or per face.
 function listenNearby(){
-  if(preview||listenPending||!channel)return
+  if(preview||listenPending||!channel||!visible())return
   clearTimeout(listenTimer)
   listenTimer=setTimeout(async()=>{
     const ids=[...byId.keys()].join(',')
-    if(!channel||!ids||ids===listening)return
+    if(!channel||!visible()||!ids||ids===listening)return
     const current=channel
     listenPending=true
     try{
@@ -1559,7 +1561,7 @@ function start(){
   try{storage=window.sessionStorage}catch{/* Disabled by the browser. */}
   const tab=previewCount?null:streamView(performance.getEntriesByType('navigation')[0]?.type==='reload',storage)
   const resume=$('#idle button'),status=$('#idle p'),pausedText=status.textContent
-  const connection=viewConnection(ready=>join(tab?tab.url():'/events?'+query,state=>{
+  connection=viewConnection(ready=>join(tab?tab.url():'/events?'+query,state=>{
     tab?.remember(state.viewId)
     ready()
     if(idle.open)idle.close()
@@ -1574,6 +1576,7 @@ function start(){
     clearTimeout(listenTimer)
     clearTimeout(retrySync)
   },{
+    command,nearby:listenNearby,
     exhausted(){
       if(!idle.open)return notice('Unable to join. Please try again later.')
       status.textContent='Unable to reconnect. Try again.'
@@ -1630,7 +1633,6 @@ function join(url,ready){
       usernames.clear()
       if(state.username)usernames.set(state.id,state.username)
       listening=''
-      listenNearby()
     }
     const path='/events/'+state.sid+'/'
     if(base!==path){
@@ -1652,7 +1654,7 @@ function join(url,ready){
       loadRegister()
     }
     mail.sync(base,state)
-    visibility()
+    visibility(true)
   })
   stream.addEventListener('mailbox',event=>mail.advance(JSON.parse(event.data)))
   stream.addEventListener('roster',event=>{
