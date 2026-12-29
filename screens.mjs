@@ -4,28 +4,51 @@ import {readFileSync} from 'node:fs'
 const template=readFileSync(new URL('./screen.html',import.meta.url),'utf8')
 const escape=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 
-// Serve only the requested presentation. No player session or file lookup by URL.
-export function screenReader(data,artwork){
+// Serving a screen never opens a play session or advances the game.
+export function screenReader(data,artwork,assigned){
   const pages=new Map()
   for(const {path,title,banner,label,prompt,boot,unknown,replies,scene} of data.screens??[]){
     const display={banner,label,prompt,boot,unknown,replies}
-    const initial=scene?{area:scene.area,alt:scene.alt,action:scene.action}:{display}
+    const targets=scene&&[scene,...scene.dialogues??[]].map(({area,action})=>({area,action}))
+    const initial=scene?{targets,alt:scene.alt}:{display}
     const config=JSON.stringify(initial).replaceAll('<','\\u003c')
-    pages.set(path,{title:escape(title),config,display,src:scene?.src,frame:scene?.frame})
+    pages.set(path,{title:escape(title),config,display,scene})
   }
-  return async(req,res)=>{
+  return async(req,res,cookie)=>{
     const [path,query]=req.url.split('?')
     const page=pages.get(path.replace(/\/$/,''))
     if(!page)return false
-    const {title,config,display,src,frame}=page
-    res.setHeader('X-Robots-Tag','noindex, nofollow')
-    if(src&&req.method==='POST'&&req.headers['x-interact']==='1'){
-      const image=frame?(await artwork(frame)).toString('base64'):undefined
-      res.writeHead(200,{'Content-Type':'application/json'})
-      res.end(JSON.stringify({...display,frame:image}))
+    const {title,config,display,scene}=page
+    const {src,frame,requiresFace,dialogues=[]}=scene??{}
+    const read=req.method==='GET'||req.method==='HEAD'
+    const document=read&&query!=='image'
+    const {'sec-fetch-site':site,'sec-fetch-mode':mode,'sec-fetch-dest':dest}=req.headers
+    if(site==='cross-site'&&(!document||(mode&&mode!=='navigate')||(dest&&dest!=='document'))){
+      res.writeHead(403)
+      res.end()
       return true
     }
-    if(!['GET','HEAD'].includes(req.method))return false
+    res.setHeader('X-Robots-Tag','noindex, nofollow')
+    const face=requiresFace&&cookie&&await assigned(cookie)
+    if(requiresFace&&!face){
+      if(document)res.writeHead(302,{Location:'/','Referrer-Policy':'no-referrer'})
+      else res.writeHead(403)
+      res.end()
+      return true
+    }
+    if(src&&req.method==='POST'){
+      const id=req.headers['x-interact']
+      if(!/^[1-9]\d*$/.test(id)||Number(id)>dialogues.length+1)return false
+      const dialogue=dialogues[Number(id)-2]
+      const encode=async key=>(await artwork(key)).toString('base64')
+      const payload=dialogue
+        ?{lines:dialogue.lines,portrait:await encode(face.src),flip:!!face.flip}
+        :{...display,frame:frame?await encode(frame):undefined}
+      res.writeHead(200,{'Content-Type':'application/json'})
+      res.end(JSON.stringify(payload))
+      return true
+    }
+    if(!read)return false
     if(src&&query==='image'){
       const bytes=await artwork(src)
       res.writeHead(200,{'Content-Type':'image/webp'})

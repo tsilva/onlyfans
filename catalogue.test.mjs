@@ -738,6 +738,47 @@ test('a scene loads its image before interaction and releases screen text only o
   assert.deepEqual(progress(),[])
 })
 
+test('personal scenes require an assignment and return one selected response at a time',async t=>{
+  const [entry]=sample.data.screens
+  const scene={src:sample.data.portraits[0].src,alt:'Print layout',action:'Print',area:[0,0,50,50],
+    requiresFace:true,dialogues:[
+      {action:'Read',area:[50,0,50,50],lines:['This is a proof.','Check the type.']},
+      {action:'Sign',area:[0,50,50,50],lines:['Ready for printing.']}
+    ]}
+  const config=changes=>({...sample.data,screens:[{...entry,scene:{...scene,...changes}}]})
+  for(const changes of [{requiresFace:false},{requiresFace:1},{dialogues:null},
+    {dialogues:[{...scene.dialogues[0],lines:[]}]},{dialogues:[{...scene.dialogues[0],area:[90,0,20,20]}]}])
+    assert.throws(()=>validate(config(changes)),/Invalid screen/)
+  const data=config({})
+  validate(data)
+  const {connect,get,restart,advance}=await serve(t,false,{...sample,data})
+  const owner=await connect('',{},true)
+  const headers={cookie:owner.cookie}
+  const page=()=>get(entry.path,{headers,redirect:'manual'})
+  assert.equal((await page()).headers.get('location'),'/')
+  assert.equal((await get(entry.path+'?image',{headers})).status,403)
+  await owner.post('resume')
+  await owner.post('start')
+  advance(unlockMs)
+  await owner.post('stop')
+  assert.equal((await owner.claim('c'.repeat(32))).status,200)
+  const portrait=await (await get(owner.base+'portrait/1',{headers})).arrayBuffer()
+  await owner.reader.cancel()
+  await restart()
+  const html=await (await page()).text()
+  for(const d of scene.dialogues)assert.ok(html.includes(d.action)&&!html.includes(d.lines[0]))
+  const activate=id=>get(entry.path,{method:'POST',headers:{...headers,'X-Interact':id}})
+  for(const id of ['0','04','1e0','4'])assert.equal((await activate(id)).status,404)
+  for(const [i,d] of scene.dialogues.entries()){
+    const response=await activate(String(i+2))
+    assert.match(response.headers.get('cache-control'),/no-store/)
+    const reply=await response.json()
+    assert.deepEqual(reply.lines,d.lines)
+    assert.equal(reply.portrait,Buffer.from(portrait).toString('base64'))
+    assert.equal(reply.replies,undefined)
+  }
+})
+
 test('a session cannot retrieve a pending item early or replay a receipt',async t=>{
   const {connect,advance,restart,get}=await serve(t)
   let tab=await connect('',{},true)

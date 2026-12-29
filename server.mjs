@@ -36,8 +36,8 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
   if(debug&&process.env.NODE_ENV==='production')throw Error('Debug mode requires local development')
   const {data}=catalogue
   checkNotices(data)
-  const screen=screenReader(data,key=>catalogue.read(key))
   const crowd=debug?null:openCrowd(dir,data.portraits,data.roster)
+  const screen=screenReader(data,key=>catalogue.read(key),cookie=>crowd?.assigned(cookie))
   const faces=debug?data.portraits:discoveryOrder(data.portraits,data.roster)
   const inspect=debugReader(data,faces,key=>catalogue.read(key),clock)
   const sessions=new Map(),visitors=new Map(),limits=new Map()
@@ -154,7 +154,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
     const address=req.socket.remoteAddress
     const cookie=req.headers.cookie?.match(cookiePattern)?.[1]
     try{
-      if(await screen(req,res))return
+      if(await screen(req,res,cookie))return
       if(path.startsWith(debugPath))return await inspect(req,res,address)
       if(debug)return finish(404)
       if(get&&path==='/events'){
@@ -184,7 +184,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
           sessions.set(play.sid,s)
           if(!preview)visitors.set(visitor.cookie,s)
         }
-        if(!preview)res.setHeader('Set-Cookie',cookieName+'='+s.cookie+'; Path=/events; Max-Age=34560000; HttpOnly; SameSite=Lax'+(process.env.NODE_ENV==='production'?'; Secure':''))
+        if(!preview)res.setHeader('Set-Cookie',cookieName+'='+s.cookie+'; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax'+(process.env.NODE_ENV==='production'?'; Secure':''))
         advance(s,now)
         if(replaced){
           streams.delete(replaced)

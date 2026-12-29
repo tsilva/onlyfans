@@ -234,7 +234,8 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal((await a(reloader,awake.sid,awake.channel,'pulse')).visible,true)
     const requests=[]
     const servers=await Promise.all(pools.map(async pool=>{
-      const screens=data.screens.map(s=>({...s,scene:{src:portrait[0].src,alt:'Dot',action:'Print',area:[0,0,50,50]}}))
+      const screens=data.screens.map(s=>({...s,scene:{src:portrait[0].src,alt:'Dot',action:'Print',area:[0,0,50,50],
+        requiresFace:true,dialogues:[{action:'Proofread',area:[50,0,50,50],lines:['A missing comma.']}]}}))
       const handle=await createHandler({pool,guard,hostname,catalogue:{...sample,data:{...data,screens}},clock:()=>now})
       const server=http.createServer((req,res)=>requests.push(handle(req,res)))
       server.listen(0,'127.0.0.1')
@@ -258,23 +259,25 @@ test('disposable PostgreSQL register across workers',async t=>{
         return JSON.parse(block.match(/^data: (.+)$/m)[1])
       }
       const [screen]=data.screens
-      const page=await request(0,screen.path)
-      assert.equal(page.statusCode,200)
-      assert.match(page.headers['cache-control'],/no-store/)
-      assert.equal(page.headers['set-cookie'],undefined)
-      page.resume()
-      const picture=await request(1,screen.path+'?image')
-      assert.equal(picture.headers['content-type'],'image/webp')
-      picture.resume()
-      const active=await request(1,screen.path,{method:'POST',headers:{'X-Interact':'1'}})
-      assert.equal(active.statusCode,200)
-      assert.equal(active.headers['content-type'],'application/json')
-      active.resume()
+      const link={'Sec-Fetch-Site':'cross-site','Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document'}
+      async function redirected(headers){
+        const res=await request(0,screen.path,{headers})
+        assert.equal(res.statusCode,302)
+        assert.equal(res.headers.location,'/')
+        assert.match(res.headers['cache-control'],/no-store/)
+        assert.equal(res.headers['set-cookie'],undefined)
+        res.resume()
+      }
+      await redirected(link)
+      await redirected({cookie:'__Host-fan='+'f'.repeat(64)})
+      assert.equal((await request(0,screen.path+'?image')).statusCode,403)
+      assert.equal((await request(0,screen.path,{method:'POST',headers:{'X-Interact':'1'}})).statusCode,403)
       assert.equal((await request(0,screen.path+'-other')).statusCode,404)
       const events=await request(0,'/events')
       const state=await opening(events)
       const cookie=events.headers['set-cookie'][0].split(';')[0]
       assert.deepEqual(state.roster,{size:3,ids:[1]})
+      await redirected({...link,cookie})
       const headers={cookie,'X-Play':state.channel}
       const get=(path,worker=1)=>request(worker,'/events/'+state.sid+'/'+path,{headers})
       const read=async r=>{const chunks=[];for await(const c of r)chunks.push(c);return Buffer.concat(chunks)}
@@ -328,6 +331,30 @@ test('disposable PostgreSQL register across workers',async t=>{
       assert.equal((await claim('wrong')).statusCode,422)
       now+=2000
       assert.deepEqual(JSON.parse(await read(await claim('ok'))),{id:2})
+      const navigation={...link,cookie}
+      const page=await request(0,screen.path,{headers:navigation})
+      assert.equal(page.statusCode,200)
+      assert.match(page.headers['cache-control'],/no-store/)
+      assert.equal(page.headers['set-cookie'],undefined)
+      const html=(await read(page)).toString()
+      assert.ok(html.includes('Proofread')&&!html.includes('A missing comma.'))
+      for(const [path,method,extra] of [
+        [screen.path+'?image','GET',{}],[screen.path,'POST',{'X-Interact':'1'}],
+        [screen.path,'GET',{'Sec-Fetch-Dest':'iframe'}],[screen.path,'GET',{'Sec-Fetch-Mode':'cors'}],
+        [screen.path,'GET',{Origin:'https://other.example'}],[screen.path,'GET',{Host:'other.example'}],
+        ['/events','GET',{}]
+      ])assert.equal((await request(1,path,{method,headers:{...navigation,...extra}})).statusCode,403)
+      const picture=await request(1,screen.path+'?image',{headers:{cookie}})
+      assert.equal(picture.headers['content-type'],'image/webp')
+      picture.resume()
+      const activate=id=>request(1,screen.path,{method:'POST',headers:{cookie,'X-Interact':id}})
+      const active=await activate('1')
+      assert.equal(active.statusCode,200)
+      assert.equal(active.headers['content-type'],'application/json')
+      assert.equal(JSON.parse(await read(active)).banner,screen.banner)
+      const reply=JSON.parse(await read(await activate('2')))
+      assert.deepEqual(reply.lines,['A missing comma.'])
+      assert.deepEqual(Buffer.from(reply.portrait,'base64'),await read(await get('portrait/2')))
       for(const roster of await Promise.all([register(0),register(1)]))
         assert.deepEqual(roster,{size:3,ids:[1,2],usernames:{1:'North'}})
       assert.equal((await post('username','north')).statusCode,409)

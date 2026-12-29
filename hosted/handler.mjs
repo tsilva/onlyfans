@@ -117,8 +117,11 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
   const {data}=catalogue
   checkNotices(data)
   const artwork=artworkReader(catalogue)
-  const screen=screenReader(data,artwork)
   const store=await prepare(pool,data)
+  const screen=screenReader(data,artwork,async cookie=>{
+    const {rows}=await pool.query('SELECT portrait FROM fan_game.claims WHERE owner=$1',[store.digest('owner',cookie)])
+    return store.byKey.get(rows[0]?.portrait)
+  })
   const inspect=debugReader(data,store.order,artwork,clock)
   const transition=sessions(pool,data,store,guard,clock)
   return async(req,res)=>{
@@ -132,12 +135,12 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
     res.setHeader('X-Content-Type-Options','nosniff')
     try{
       const get=req.method==='GET'
-      requireState(req.headers.host===hostname&&(!req.headers.origin||req.headers.origin==='https://'+hostname)
-        &&req.headers['sec-fetch-site']!=='cross-site',403)
-      if(await screen(req,res))return
+      requireState(req.headers.host===hostname&&(!req.headers.origin||req.headers.origin==='https://'+hostname),403)
+      const cookie=req.headers.cookie?.match(/(?:^|;\s*)__Host-fan=([a-f0-9]{64})(?:;|$)/)?.[1]
+      if(await screen(req,res,cookie))return
+      requireState(req.headers['sec-fetch-site']!=='cross-site',403)
       const address=req.headers['x-vercel-forwarded-for']?.split(',')[0].trim()||req.socket.remoteAddress
       if(req.url.startsWith(debugPath))return await inspect(req,res,store.digest('debug',address))
-      const cookie=req.headers.cookie?.match(/(?:^|;\s*)__Host-fan=([a-f0-9]{64})(?:;|$)/)?.[1]
       const viewId=/^\/events\?view=([a-f0-9-]{36})$/.exec(req.url)?.[1]
       const opening=get&&(req.url==='/events'||viewId!==undefined)
       requireState(cookie||opening)

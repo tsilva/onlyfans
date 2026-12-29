@@ -38,14 +38,20 @@ function validEvent(e){
       (f.motion===undefined||[0,1,2,3,4].includes(f.motion))))
 }
 
-function validScene(scene){
-  if(scene===undefined)return true
-  const {src,area,alt,action,frame}=scene??{}
-  if(frame!==undefined&&!validPath(frame))return false
-  if(!validPath(src)||!text(alt)||!text(action)||!Array.isArray(area)||area.length!==4||!area.every(Number.isFinite))
+function validTarget(target){
+  const {area,action}=target??{}
+  if(!text(action)||!Array.isArray(area)||area.length!==4||!area.every(Number.isFinite))
     return false
   const [x,y,w,h]=area
   return x>=0&&y>=0&&w>0&&h>0&&x+w<=100&&y+h<=100
+}
+
+function validScene(scene){
+  if(scene===undefined)return true
+  const {src,alt,frame,dialogues=[],requiresFace=false}=scene??{}
+  return validTarget(scene)&&validPath(src)&&text(alt)&&(frame===undefined||validPath(frame))&&
+    typeof requiresFace==='boolean'&&Array.isArray(dialogues)&&(!dialogues.length||requiresFace)&&
+    dialogues.every(d=>validTarget(d)&&lines(d.lines))
 }
 
 function checkScreens({screens=[]}){

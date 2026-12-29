@@ -149,6 +149,10 @@ export function openCrowd(dir,portraits,schedule){
     get size(){return active.length},
     preview(id){return portraitFor(active,id)},
     get total(){return count.get().total},
+    assigned(cookie){
+      const owner=lookup.get(fingerprint('browser:'+cookie))
+      return owner&&this.portrait(owner.id)
+    },
     portrait(id){
       const row=face.get(id)
       return row&&resolve(row.portrait,id)

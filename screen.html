@@ -54,11 +54,39 @@ footer{position:absolute;inset:auto calc(191 * var(--unit)) calc(7 * var(--unit)
 #picture{position:relative;min-width:100%;min-height:100%}
 #picture img{position:absolute;width:100%;height:100%;inset:0;pointer-events:none}
 button{color:inherit;border:0;background:none;cursor:pointer}
-#open{position:absolute;padding:0;border-radius:8%;outline-offset:3px}
-#open:after{content:"";position:absolute;inset:-15%;background:radial-gradient(ellipse,#80ff791f,transparent 70%);
-  transition:opacity .2s;opacity:0}
-#open:is(:hover,:focus-visible):after{opacity:1}
-#open:focus-visible{outline:2px solid #afff9f}
+body{--ink:#291d12;--gold:#ffdf8d;--teal:#123d37;--paper:#ffe6ad}
+.target{position:absolute;padding:0;border-radius:12%;outline-offset:3px}
+.target:before,.pan{display:grid;place-items:center;width:clamp(28px,3.8vmin,42px);aspect-ratio:1;
+  background:var(--teal);color:#fff3b1;border-radius:50%;border:2px solid var(--ink);
+  box-shadow:inset 0 0 0 2px var(--gold),0 0 0 1px #ffefb5,0 3px 4px #251508a6,0 0 16px #ffdc65aa;
+  font:bold clamp(18px,2.7vmin,28px)/1 Georgia,serif}
+.target:before{content:"✦";position:absolute;left:50%;top:0;transform:translate(-50%,-50%);box-sizing:border-box}
+.target:is(:hover,:focus-visible){z-index:1;outline:2px solid #fff3ae;
+  box-shadow:0 0 14px #ffdb72,inset 0 0 30px #ffd36577;background:#ffdd681c}
+.target:is(:hover,:focus-visible):before{background:#952d16}
+.target:is(:hover,:focus-visible):after{content:attr(aria-label);position:absolute;top:24px;left:50%;transform:translateX(-50%);
+  white-space:nowrap;font:bold 16px/1.3 Georgia,serif;background:var(--paper);color:var(--ink);padding:.35em .75em;
+  border:3px double;border-radius:4px;box-shadow:0 3px 5px #1c120a88}
+.pan{position:fixed;top:50%;left:8px;width:44px;transform:translateY(-50%);z-index:2}
+#right{left:auto;right:8px}
+dialog{position:fixed;inset:auto 0 max(3dvh,env(safe-area-inset-bottom)) 0;margin:0 auto;width:min(760px,94vw);
+  max-height:90dvh;padding:5px;border:3px solid var(--ink);border-radius:14px;background:var(--teal);color:var(--ink);
+  box-shadow:0 0 0 2px var(--gold),0 0 0 4px var(--ink),0 8px 18px #24150899}
+dialog::backdrop{background:#160c031f}
+#next{width:100%;display:grid;text-align:left;align-items:center;gap:4px clamp(12px,3vw,24px);
+  grid-template-columns:clamp(70px,16vmin,128px) 1fr;padding:clamp(10px,2vmin,20px);
+  border:4px double var(--ink);border-radius:9px;outline-offset:-5px;
+  background:repeating-linear-gradient(115deg,#613d110b 0 1px,transparent 1px 4px),var(--paper)}
+#cameo{grid-row:1/4;aspect-ratio:1;display:grid;place-items:center;background:radial-gradient(#ffe49c,#d9964d);
+  border:4px double var(--ink);border-radius:50%;box-shadow:0 0 0 2px #b2793a}
+#cameo img{width:94%;height:94%;object-fit:contain;filter:drop-shadow(0 2px 1px #331e12aa)}
+#next b,#advance{font:900 clamp(12px,1.8vmin,16px)/1.2 'Courier New',monospace;text-transform:uppercase;letter-spacing:.13em}
+#next b{color:#8e2918}
+#line{font:600 clamp(17px,2.7vmin,25px)/1.3 Georgia,serif}
+#advance{justify-self:end;color:var(--teal);padding-top:4px}
+#sound{margin-left:auto;height:100%;min-width:36px;font:inherit;color:var(--ink);text-shadow:0 1px #ffebaf}
+#sound svg{width:24px;vertical-align:middle}
+#sound[aria-pressed=true] .off,#sound[aria-pressed=false] .on{display:none}
 #leave{height:100%;min-height:44px;padding:0;position:relative;font:inherit;letter-spacing:inherit}
 #leave span{display:block;color:#ffefd2;padding:.42em 1em;text-shadow:0 1px 1px #36150a;
   border:2px solid #2b190e;border-radius:5px;background:repeating-linear-gradient(113deg,#46110016 0 1px,transparent 1px 3px),#a42e19;
@@ -76,7 +104,15 @@ button{color:inherit;border:0;background:none;cursor:pointer}
 </head>
 <body>
 <div id="scene" hidden>
-  <div id="picture"><img alt=""><button id="open" hidden></button></div>
+  <div id="picture"><img alt=""></div>
+  <button class="pan" id="left" aria-label="Look left" hidden>←</button>
+  <button class="pan" id="right" aria-label="Look right" hidden>→</button>
+  <dialog aria-labelledby="line">
+    <button id="next" autofocus>
+      <span id="cameo"><img alt=""></span><b>You</b>
+      <span id="line" aria-live="polite"></span><span id="advance"></span>
+    </button>
+  </dialog>
   <div role="status" id="status"></div>
 </div>
 <main hidden>
@@ -90,13 +126,20 @@ button{color:inherit;border:0;background:none;cursor:pointer}
       </span></label>
     </div>
   </div>
-  <footer><span id="model"></span><button id="leave" hidden><span><b aria-hidden="true">← </b>BACK</span></button></footer>
+  <footer><span id="model"></span>
+    <button id="sound" aria-label="Keyboard sound" aria-pressed="true" title="Mute keyboard">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path fill="currentColor" d="M3 9h4l5-4v14l-5-4H3Z"/>
+        <path class="on" d="M16 9q3 3 0 6M19 6q6 6 0 12"/><path class="off" d="m16 9 6 6m0-6-6 6"/>
+      </svg>
+    </button>
+    <button id="leave" hidden><span><b aria-hidden="true">← </b>BACK</span></button></footer>
 </main>
 <script nonce="{{nonce}}">
 'use strict'
 const initial={{config}}
 const scene=document.querySelector('#scene'),picture=document.querySelector('#picture'),image=picture.querySelector('img')
-const main=document.querySelector('main'),openButton=document.querySelector('#open'),leave=document.querySelector('#leave')
+const main=document.querySelector('main'),leave=document.querySelector('#leave')
 const statusLine=document.querySelector('#status')
 let prompt,unknown,replies
 const display=document.querySelector('#display'),log=document.querySelector('#log')
@@ -141,9 +184,56 @@ function submit(){
   else if(Object.hasOwn(replies,name))print(replies[name])
   else print(name+': '+unknown)
 }
+// A short switch click followed by the hollow impact of the key on the case.
+const sound=document.querySelector('#sound')
+let audio
+let stroke
+function keyboard(){
+  if(!window.AudioContext||sound.ariaPressed==='false')return
+  try{
+    audio??=new AudioContext()
+    if(audio.state==='suspended')audio.resume().catch(()=>{})
+    return audio
+  }catch{return}
+}
+sound.onclick=()=>{
+  const enabled=sound.ariaPressed==='false'
+  sound.ariaPressed=String(enabled)
+  sound.title=enabled?'Mute keyboard':'Enable keyboard sound'
+  keyboard()
+  input.focus()
+}
+function clack(key){
+  const ctx=keyboard()
+  if(!ctx)return
+  const heavy=key==='Enter'||key===' '
+  const pitch=key==='Enter'?0.68:heavy?0.79:key==='Backspace'?0.9:1
+  if(!stroke){
+    const buffer=ctx.createBuffer(1,Math.ceil(ctx.sampleRate*.095),ctx.sampleRate)
+    const samples=buffer.getChannelData(0)
+    let low=0
+    for(let i=0;i<samples.length;i++){
+      const t=i/ctx.sampleRate,u=t-.007,noise=Math.random()*2-1
+      low+=.35*(noise-low)
+      samples[i]=(.32*noise+.23*Math.sin(t*19800))*Math.exp(-t*630)
+      if(u>0)samples[i]+=(low*.63+Math.sin(6100*u)*.17)*Math.exp(-u*155)
+        +(.17*Math.sin(1460*u)+.1*Math.sin(2780*u))*Math.exp(-u*62)
+    }
+    stroke=buffer
+  }
+  const source=ctx.createBufferSource()
+  source.buffer=stroke
+  source.playbackRate.value=pitch*(.95+Math.random()*.1)
+  source.connect(ctx.destination)
+  source.start()
+}
+input.addEventListener('input',event=>{
+  if(!event.isComposing)clack(event.inputType?.startsWith('delete')?'Backspace':event.data)
+})
 input.addEventListener('keydown',event=>{
   if(event.isComposing)return
   const key=event.key
+  if(['Enter','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Tab'].includes(key))clack(key)
   if(key==='Enter')submit()
   else if(key==='Tab'&&!event.shiftKey&&input.value.trim()){
     const words=[...Object.keys(replies),'clear','history','date','echo','exit']
@@ -186,25 +276,75 @@ function showScreen(content){
   cursor()
   bottom()
 }
+const dialog=document.querySelector('dialog'),next=document.querySelector('#next')
+function speak({portrait,flip,lines}){
+  const face=dialog.querySelector('img')
+  face.src='data:image/webp;base64,'+portrait
+  face.style.transform=flip?'scaleX(-1)':''
+  let i=0
+  next.onclick=()=>{
+    if(i===lines.length)return dialog.close()
+    document.querySelector('#line').textContent=lines[i++]
+    document.querySelector('#advance').textContent=i===lines.length?'Close ◆':'Next ▸'
+  }
+  next.onclick()
+  dialog.showModal()
+}
+let selected,busy=false
 function closeScreen(){
-  if(!initial.area)return location.assign('/')
+  if(!initial.targets)return location.assign('/')
   main.hidden=true
   scene.hidden=false
-  openButton.focus({preventScroll:true})
+  selected.focus({preventScroll:true})
 }
-if(initial.area){
+async function interact(button,id){
+  if(busy)return
+  selected=button
+  button.focus({preventScroll:true})
+  if(id===1){
+    keyboard()
+    if(replies)return showScreen()
+  }
+  busy=true
+  const waiting=setTimeout(()=>{statusLine.textContent='Connecting…'},350)
+  try{
+    const response=await fetch(location.pathname,{method:'POST',headers:{'X-Interact':String(id)}})
+    if(response.status===403)return location.replace('/')
+    if(!response.ok)throw Error()
+    const content=await response.json()
+    statusLine.textContent=''
+    if(content.lines)speak(content)
+    else showScreen(content)
+  }catch{statusLine.textContent='Could not connect. Try again.'}
+  finally{clearTimeout(waiting);busy=false}
+}
+if(initial.targets){
   scene.hidden=false
   leave.hidden=false
   leave.onclick=closeScreen
   document.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&!main.hidden)closeScreen()
   })
-  const [x,y,w,h]=initial.area
-  Object.assign(openButton.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%'})
-  openButton.setAttribute('aria-label',initial.action)
+  const left=document.querySelector('#left'),right=document.querySelector('#right')
+  function panControls(){
+    left.hidden=scene.scrollLeft<=1
+    right.hidden=scene.scrollLeft+scene.clientWidth>=scene.scrollWidth-1
+  }
+  scene.onscroll=panControls
+  left.onclick=()=>scene.scrollBy(-scene.clientWidth*.7,0)
+  right.onclick=()=>scene.scrollBy(scene.clientWidth*.7,0)
   image.alt=initial.alt
   image.onload=()=>{
-    // Scale artwork and hit area as one surface. Let narrow screens pan across it.
+    for(const [index,{area,action}] of initial.targets.entries()){
+      const [x,y,w,h]=area
+      const button=document.createElement('button')
+      button.className='target'
+      Object.assign(button.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%'})
+      button.setAttribute('aria-label',action)
+      button.onclick=()=>interact(button,index+1)
+      picture.append(button)
+    }
+    const [x,y,w,h]=initial.targets[0].area
     new ResizeObserver(()=>{
       const scale=Math.max(scene.clientWidth/image.naturalWidth,scene.clientHeight/image.naturalHeight)
       if(!scale)return
@@ -212,24 +352,11 @@ if(initial.area){
       picture.style.height=image.naturalHeight*scale+'px'
       scene.scrollLeft=picture.offsetWidth*(x+w/2)/100-scene.clientWidth/2
       scene.scrollTop=picture.offsetHeight*(y+h/2)/100-scene.clientHeight/2
+      panControls()
     }).observe(scene)
-    openButton.hidden=false
   }
   image.onerror=()=>{statusLine.textContent='Could not load image. Reload to try again.'}
   image.src='?image'
-  openButton.onclick=async()=>{
-    if(replies)return showScreen()
-    openButton.disabled=true
-    const waiting=setTimeout(()=>{statusLine.textContent='Connecting…'},350)
-    try{
-      const response=await fetch(location.pathname,{method:'POST',headers:{'X-Interact':'1'}})
-      if(!response.ok)throw Error()
-      const content=await response.json()
-      statusLine.textContent=''
-      showScreen(content)
-    }catch{statusLine.textContent='Could not connect. Try again.'}
-    finally{clearTimeout(waiting);openButton.disabled=false}
-  }
 }else showScreen(initial.display)
 </script>
 </body>
