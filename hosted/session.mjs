@@ -73,6 +73,10 @@ export function sessions(pool,data,store,guard,clock){
         }else if(action==='start'||action==='stop'){
           requireState(tab.visible,409)
           tab.blowing=action==='start'&&!play.busy
+        }else if(action.startsWith('peel/')){
+          requireState(tab.visible,409)
+          result=play.peel(action.slice(5),tab.blowing)
+          if(result)for(const t of tabs)if(t!==tab&&t.visible)t.events.phrase=result
         }else if(action.startsWith('shown/')){
           requireState(tab.visible,409)
           play.shown(action.slice(6))

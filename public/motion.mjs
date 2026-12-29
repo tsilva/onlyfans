@@ -103,6 +103,34 @@ export function widgetFlutter(wind,box,index,now){
   }
 }
 
+// Sample the paper itself, including both ends of a long or wrapped line.
+// The loose end sticks back down if the stream leaves before it tears free.
+export function phrasePeel(){
+  let progress=0,side=1,latched=false
+  return (wind,box,dt,blocked=false)=>{
+    let force=0
+    if(wind&&wind.dy<0&&box.halfW){
+      for(let i=-6;i<=6;i++){
+        const x=i*box.halfW/6
+        const hit=windStrength(wind,box.x+x*box.cos,box.y+x*box.sin,box.halfH)
+        if(hit>force){
+          force=hit
+          if(!progress)side=i<0?-1:1
+        }
+      }
+    }
+    if(!force)latched=false
+    if(blocked){progress=0;return}
+    if(latched)return
+    if(!force&&!progress)return
+    progress=clamp(progress+dt*(force?Math.min(force,1)*1.8:-4),0,1)
+    if(progress===1)latched=true
+    const pose={progress,side}
+    if(latched)progress=0
+    return pose
+  }
+}
+
 // A circle against the actual tilted strip of paper, including its corners.
 export function pushFromPhrase(a,box,animate=true){
   const dx=a.x-box.x,dy=a.y-box.y,r=a.d*.5+2

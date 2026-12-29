@@ -1,5 +1,6 @@
 import {randomBytes,randomUUID} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
+import {screenReader} from '../screens.mjs'
 import {sessions,requireState} from './session.mjs'
 import {prepare,readContent} from './store.mjs'
 import {debugPath,debugReader} from '../debug.mjs'
@@ -116,6 +117,7 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
   const {data}=catalogue
   checkNotices(data)
   const artwork=artworkReader(catalogue)
+  const screen=screenReader(data,artwork)
   const store=await prepare(pool,data)
   const inspect=debugReader(data,store.order,artwork,clock)
   const transition=sessions(pool,data,store,guard,clock)
@@ -132,6 +134,7 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
       const get=req.method==='GET'
       requireState(req.headers.host===hostname&&(!req.headers.origin||req.headers.origin==='https://'+hostname)
         &&req.headers['sec-fetch-site']!=='cross-site',403)
+      if(await screen(req,res))return
       const address=req.headers['x-vercel-forwarded-for']?.split(',')[0].trim()||req.socket.remoteAddress
       if(req.url.startsWith(debugPath))return await inspect(req,res,store.digest('debug',address))
       const cookie=req.headers.cookie?.match(/(?:^|;\s*)__Host-fan=([a-f0-9]{64})(?:;|$)/)?.[1]
@@ -162,6 +165,10 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
           // Never hold a row lock while waiting for the external verifier.
           requireState(await guard.verify(input.token,challenge),422)
           return json(await update(sid,channel,'verified',{challenge,device:input.device}))
+        }
+        if(action.startsWith('peel/')&&uuid.test(action.slice(5))){
+          const next=await update(sid,channel,action)
+          return next?json(next):finish(204)
         }
         const text=action==='message'||action==='username'||action==='nearby'
         requireState(text||['start','stop','pause','resume','acknowledge','close'].includes(action)||/^read\/[1-9]\d{0,15}$/.test(action)||
@@ -208,7 +215,7 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
       let key=content.media
       if(action==='help')return json(helpContent(data))
       if(inboxRoute.test(action)){
-        const value=inboxContent(data,content.messageOffset??0,action)
+        const value=inboxContent(data,content.messageOffset??0,action,content.priorityAt??undefined)
         requireState(value)
         return json(value)
       }

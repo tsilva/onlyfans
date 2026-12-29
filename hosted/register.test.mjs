@@ -81,6 +81,17 @@ test('disposable PostgreSQL register across workers',async t=>{
     const sibling=await connect(owner)
     await sibling('read/1')
     assert.equal((await a(owner,session.sid,channel,'pulse')).events.mailbox.messageOffset,1)
+    const send=action=>a(owner,session.sid,channel,action)
+    await send('resume')
+    await send('shown/'+session.bannerId)
+    await sibling('resume')
+    await sibling('start')
+    const hit='peel/'+session.bannerId
+    assert.equal(await send(hit),undefined)
+    const newBanner=await sibling(hit)
+    assert.notEqual(newBanner.phrase,session.phrase)
+    assert.deepEqual((await send('pulse')).events.phrase,newBanner)
+    assert.equal(await sibling(hit),undefined)
     await sibling('close')
     const media=session.model.src.split('/').at(-1)
     const access=(pool,index=0)=>readContent(pool,owner,session.sid,now+index,{media})
@@ -223,7 +234,8 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal((await a(reloader,awake.sid,awake.channel,'pulse')).visible,true)
     const requests=[]
     const servers=await Promise.all(pools.map(async pool=>{
-      const handle=await createHandler({pool,guard,hostname,catalogue:{...sample,data},clock:()=>now})
+      const screens=data.screens.map(s=>({...s,scene:{src:portrait[0].src,alt:'Dot',action:'Print',area:[0,0,50,50]}}))
+      const handle=await createHandler({pool,guard,hostname,catalogue:{...sample,data:{...data,screens}},clock:()=>now})
       const server=http.createServer((req,res)=>requests.push(handle(req,res)))
       server.listen(0,'127.0.0.1')
       await once(server,'listening')
@@ -245,6 +257,20 @@ test('disposable PostgreSQL register across workers',async t=>{
         }
         return JSON.parse(block.match(/^data: (.+)$/m)[1])
       }
+      const [screen]=data.screens
+      const page=await request(0,screen.path)
+      assert.equal(page.statusCode,200)
+      assert.match(page.headers['cache-control'],/no-store/)
+      assert.equal(page.headers['set-cookie'],undefined)
+      page.resume()
+      const picture=await request(1,screen.path+'?image')
+      assert.equal(picture.headers['content-type'],'image/webp')
+      picture.resume()
+      const active=await request(1,screen.path,{method:'POST',headers:{'X-Interact':'1'}})
+      assert.equal(active.statusCode,200)
+      assert.equal(active.headers['content-type'],'application/json')
+      active.resume()
+      assert.equal((await request(0,screen.path+'-other')).statusCode,404)
       const events=await request(0,'/events')
       const state=await opening(events)
       const cookie=events.headers['set-cookie'][0].split(';')[0]

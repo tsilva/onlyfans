@@ -51,12 +51,14 @@ export function letterBody({lines,emphasis},id){
   return body
 }
 
-export function checkNotices({assignment,registryNotice,inbox=[],notes=[]}){
+export function checkNotices({assignment,registryNotice,inbox=[],priorityLetter,notes=[]}){
   const valid=value=>typeof value==='string'&&value.trim()
   if(assignment!==undefined&&(!Array.isArray(assignment?.lines)||!assignment.lines.length||
     !assignment.lines.every(valid)||![assignment.title,assignment.stamp,assignment.dismiss].every(valid)))throw Error('Invalid assignment letter')
   if(registryNotice!==undefined&&!valid(registryNotice))throw Error('Invalid registry notice')
-  if(!Array.isArray(inbox)||!inbox.every(item=>valid(item?.subject)&&
+  if(!Array.isArray(inbox))throw Error('Invalid inbox message')
+  if(priorityLetter!==undefined)inbox=[priorityLetter,...inbox]
+  if(!inbox.every(item=>valid(item?.subject)&&
     (item.sender===undefined||valid(item.sender))&&Array.isArray(item.lines)&&
     item.lines.length&&item.lines.every(valid)))throw Error('Invalid inbox message')
   if(assignment)letterBody(assignment)
@@ -64,7 +66,8 @@ export function checkNotices({assignment,registryNotice,inbox=[],notes=[]}){
 }
 
 export const inboxRoute=/^inbox(?:\/[1-9]\d{0,15})?$/
-export function inboxContent({inbox=[]},offset,action){
+export function inboxContent({inbox=[],priorityLetter},offset,action,priorityAt=offset){
+  if(priorityLetter)inbox=inbox.toSpliced(priorityAt,0,priorityLetter)
   if(action==='inbox')return inbox.slice(0,offset+1).map(item=>item.subject)
   const index=Number(action.slice(6))-1
   if(index>offset||!inbox[index])return

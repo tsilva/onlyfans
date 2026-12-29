@@ -97,9 +97,11 @@ export function game(data,id,seed,saved={},first,live){
     return saved[key]??(alias&&Object.hasOwn(saved,alias)?saved[alias]:undefined)
   }
   let elapsed=retained('elapsed')??0,cycles=retained('cycles')??0,panelShown=retained('panelShown')??false
-  let {blownMs=0,activeMs=0,intro=rules.opening,lineMs=0,wait=0}=saved
+  let {blownMs=0,activeMs=0,intro=rules.opening,wait=0}=saved
   let {messageOffset=0}=saved
-  const messageCount=data.inbox?.length??0
+  // Insert priority mail at the first unread position, then keep its number stable.
+  const priorityAt=data.priorityLetter?(saved.priorityAt??messageOffset):undefined
+  const messageCount=(data.inbox?.length??0)+(data.priorityLetter?1:0)
   let cueShown=retained('cueShown')??Boolean(wait&&events.some(e=>!e.once&&e.tracks[0].from===cycles&&seen.has(e.id)))
   // During a rolling upgrade the previous reader may still resume a save.
   function compatible(snapshot){
@@ -190,6 +192,7 @@ export function game(data,id,seed,saved={},first,live){
     sid,
     get id(){return id},
     get blownMs(){return blownMs},
+    get priorityAt(){return priorityAt},
     get messageOffset(){return messageOffset},
     // The badge counts the whole queue. Subjects and bodies still unlock in order.
     mailbox(){return {messageCount,messageOffset}},
@@ -211,7 +214,7 @@ export function game(data,id,seed,saved={},first,live){
       return {id,sid,model,...banner(),transition:transition&&notice(),...this.mailbox(),ui:{office,stamp,dismiss,share}}
     },
     snapshot(){
-      return compatible({blownMs,activeMs,elapsed,cycles,intro,lineMs,wait,panelShown,cueShown,messageOffset,
+      return compatible({blownMs,activeMs,elapsed,cycles,intro,wait,panelShown,cueShown,messageOffset,priorityAt,
         positions:Object.fromEntries([...pools].map(([key,pool])=>[key,pool.position()])),
         fans:fans.position(),collection:this.collection,lines:lines.position(),notices:notices?.position(),seen:[...seen]})
     },
@@ -231,19 +234,20 @@ export function game(data,id,seed,saved={},first,live){
       }
       return false
     },
+    // A delayed hit from another tab must never dislodge the replacement.
+    peel(ticket,blowing){
+      if(!blowing||transition||!bannerShown||ticket!==bannerId)return
+      if(intro)intro=false
+      else lines.next()
+      bannerId=randomUUID()
+      bannerShown=false
+      return banner()
+    },
     // The server supplies elapsed time only while a page is visible.
     advance(ms,blowing){
       activeMs+=ms
       if(!id&&blowing&&!transition)blownMs=Math.min(rules.goal,blownMs+Math.min(ms,rules.period-elapsed))
       const changes={}
-      if(bannerShown&&(lineMs+=ms)>=rules.interval){
-        if(intro)intro=false
-        else lines.next()
-        lineMs=0
-        bannerId=randomUUID()
-        bannerShown=false
-        changes.phrase=banner()
-      }
       if(transition){
         // Keep the notice pending if the page went away before rendering it.
         wait=panelShown?Math.max(0,wait-rules.rate*ms):Math.max(route,wait-ms)

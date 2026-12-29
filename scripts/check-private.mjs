@@ -12,7 +12,8 @@ export function privateText(data,files){
     if(typeof value==='string')values.add(value)
     else if(value&&typeof value==='object')Object.values(value).forEach(collect)
   }
-  for(const field of ['phrases','assignment','registryNotice','inbox','notes','help','ui','panel'])collect(data[field])
+  for(const field of ['phrases','assignment','registryNotice','inbox','priorityLetter','notes','help','ui','panel'])collect(data[field])
+  collect(data.screens)
   collect(data.registryNotice?.split('\n'))
   for(const p of data.portraits)collect([p.profile,p.key])
   for(const m of data.models)collect(m.displayName)

@@ -38,14 +38,34 @@ function validEvent(e){
       (f.motion===undefined||[0,1,2,3,4].includes(f.motion))))
 }
 
+function validScene(scene){
+  if(scene===undefined)return true
+  const {src,area,alt,action}=scene??{}
+  if(!validPath(src)||!text(alt)||!text(action)||!Array.isArray(area)||area.length!==4||!area.every(Number.isFinite))
+    return false
+  const [x,y,w,h]=area
+  return x>=0&&y>=0&&w>0&&h>0&&x+w<=100&&y+h<=100
+}
+
+function checkScreens({screens=[]}){
+  if(!Array.isArray(screens)||new Set(screens.map(s=>s?.path)).size!==screens.length||
+    !screens.every(s=>validScene(s?.scene)&&text(s?.path)&&/^\/[a-z][a-z0-9-]{0,62}$/.test(s.path)&&
+      !['/game','/events'].includes(s.path)&&[s.title,s.banner,s.label,s.prompt,s.unknown].every(text)&&
+      Array.isArray(s.boot)&&s.boot.every(line=>typeof line==='string')&&
+      s.replies&&typeof s.replies==='object'&&!Array.isArray(s.replies)&&
+      Object.entries(s.replies).every(([key,value])=>/^[a-z][a-z0-9-]*$/.test(key)&&typeof value==='string')))
+    throw Error('Invalid screen')
+}
+
 export function validate(data){
+  checkScreens(data)
   const {portraits,models,notes,phrases,rules,help,events,panel,ui,archive=[]}=data
   if(data.version!==1||!validOverlay(data.overlay)||!lines(phrases)||!portraits.length||!models.length||
     !validLayout(panel?.layout)||!lines(panel?.steps)||panel.steps.length<2||!text(panel.label)||!validPath(panel.sprite)||
     ![ui?.office,ui?.share,ui?.stamp,ui?.dismiss].every(text)||
     !['input','active'].includes(rules.clock)||typeof rules.opening!=='boolean'||typeof rules.rotate!=='boolean'||
     (rules.effect!==undefined&&typeof rules.effect!=='boolean')||
-    ![rules.goal,rules.rate,rules.period,rules.wait,rules.interval].every(positive)||!Number.isSafeInteger(rules.delay)||
+    ![rules.goal,rules.rate,rules.period,rules.wait].every(positive)||!Number.isSafeInteger(rules.delay)||
     rules.delay<0||rules.delay>=rules.wait||
     !lines(help.lines)||![help.office,help.title,help.reference,help.label,help.figure,help.stamp,help.dismiss].every(text)||
     !Array.isArray(notes)||!notes.length||!notes.every(n=>lines(n.lines)&&[n.heading,n.due,n.stamp].every(text))||
@@ -60,8 +80,10 @@ export function validate(data){
       m.profile.length===6&&m.profile[1].length===6&&m.profile.slice(1).flat().every(Number.isFinite)))
     throw Error('Invalid catalogue')
   const images=events.flatMap(e=>e.tracks.flatMap(t=>t.frames.map(f=>f.image)))
+  const scenes=(data.screens??[]).flatMap(s=>s.scene?[s.scene.src]:[])
+  if(scenes.some(src=>archive.includes(src)))throw Error('Archived scene')
   return new Set([...portraits,...models,...models.map(m=>m.rotor),...images]
-    .flatMap(a=>[a.src,a.detail]).concat(panel.sprite,archive))
+    .flatMap(a=>[a.src,a.detail]).concat(panel.sprite,scenes,archive))
 }
 
 export function portraitFor(portraits,id){

@@ -7,6 +7,7 @@ import {openCrowd} from './crowd.mjs'
 import {characterProfile,checkNotices,decorationContent,helpContent,assignmentContent,inboxRoute,inboxContent,
   collectionRoute,collectionArt,collectionCards,discoveryOrder} from './roster.mjs'
 import {localCatalogue} from './catalogue.mjs'
+import {screenReader} from './screens.mjs'
 import {game} from './game.mjs'
 import {debugPath,debugReader} from './debug.mjs'
 import {protection} from './turnstile.mjs'
@@ -35,6 +36,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
   if(debug&&process.env.NODE_ENV==='production')throw Error('Debug mode requires local development')
   const {data}=catalogue
   checkNotices(data)
+  const screen=screenReader(data,key=>catalogue.read(key))
   const crowd=debug?null:openCrowd(dir,data.portraits,data.roster)
   const faces=debug?data.portraits:discoveryOrder(data.portraits,data.roster)
   const inspect=debugReader(data,faces,key=>catalogue.read(key),clock)
@@ -152,6 +154,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
     const address=req.socket.remoteAddress
     const cookie=req.headers.cookie?.match(cookiePattern)?.[1]
     try{
+      if(await screen(req,res))return
       if(path.startsWith(debugPath))return await inspect(req,res,address)
       if(debug)return finish(404)
       if(get&&path==='/events'){
@@ -294,7 +297,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
         }
         return finish(204)
       }
-      if(req.method==='POST'&&(/^(start|stop|pause|resume|shown\/[0-9a-f-]{36})$/.test(action))){
+      if(req.method==='POST'&&(/^(start|stop|pause|resume|(?:shown|peel)\/[0-9a-f-]{36})$/.test(action))){
         const peer=s.peers.get(req.headers['x-play'])
         if(!peer)return finish(403)
         advance(s,now)
@@ -305,7 +308,15 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
           peer.visible=true
           send(peer,'sync',state(s))
         }else if(!peer.visible)return finish(409)
-        else if(action.startsWith('shown/')){
+        else if(action.startsWith('peel/')){
+          const next=s.play.peel(action.slice(5),peer.blowing)
+          if(next){
+            s.dirty=true
+            checkpoint(s)
+            for(const other of s.peers.values())if(other!==peer&&other.visible)send(other,'phrase',next)
+            return json(next)
+          }
+        }else if(action.startsWith('shown/')){
           if(s.play.shown(action.slice(6))){
             s.dirty=true
             checkpoint(s)
@@ -325,7 +336,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
       }
       if(action==='help')return json(helpContent(data))
       if(inboxRoute.test(action)){
-        const content=inboxContent(data,s.play.messageOffset,action)
+        const content=inboxContent(data,s.play.messageOffset,action,s.play.priorityAt)
         return content?json(content):finish(404)
       }
       const match=/^portrait\/([1-9]\d{0,15})(\/detail|\/profile)?$/.exec(action)

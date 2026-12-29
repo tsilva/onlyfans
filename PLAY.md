@@ -6,6 +6,8 @@ With Node.js 24.2 or newer, run `npm ci`, then `npm run dev -- --port auto`. Ope
 
 Hold and drag to aim, or press Space. The camera stays still when the whole crowd fits on screen. For larger crowds, scroll, drag with two fingers or use the arrow keys to move. Press Home to return. Hover over the fan or focus it with Tab to inspect it. Press Escape to dismiss the tooltip. Use the speaker button to mute or unmute sound.
 
+Aim at the tagline below the title and hold until the paper peels away. Release early and it sticks back down. Once a new strip lands, release or aim away before blowing it off again. Reduced motion skips the animation.
+
 Aim toward the clouds or hills to move the scenery. The backdrop settles when the wind stops and stays still with reduced motion enabled.
 
 Select the fan count to open the four-column registry. Scroll through the cards and select any unlocked entry to inspect it. Keep the same browser cookie to retain your personal discoveries.
@@ -72,6 +74,12 @@ Only sample mode supports numeric `?preview=` links. The [temporary debug mode](
 Use the [fictional sample](sample/catalogue.json) and [validator](catalogue.mjs) for the data format. Keep real text, artwork, audio, rules, ordering and authoring notes private. The server interprets the catalogue. Browser responses must explicitly select currently authorized fields. Never serialize whole catalogue records or prefetch future content.
 
 Keep letter paragraphs as plain text in `lines`. Assignment letters, inbox messages and notes can include an optional `emphasis` object with `bold`, `italic` and `underline` arrays. Each entry must match an exact phrase once within the letter, without overlapping another phrase. Include the whole `{id}` placeholder when styling a number. The sample inbox shows all three styles.
+
+An optional `priorityLetter` uses the same format as an inbox entry. It occupies the first unread position when a visitor encounters it. Keep it in place once published. Append subsequent letters to `inbox`.
+
+Use `/typesetter` in the sample to try a standalone text screen. Type `proof` and press Enter. Up and Down recall input, Ctrl+C cancels a line, and `exit` returns to the game. Input stays in the page and has no access to the operating system. Each `screens` entry defines one immediately available page at a unique lowercase path. Include only presentable text in its banner, boot lines and replies. The server serves each page on demand, outside the shared HTML cache.
+
+To require an interaction before displaying the text, add a `scene` with a private WebP `src`, descriptive `alt`, an accessible `action` label and an `area` of `[left, top, width, height]` in percentages of the artwork. Clicking or activating that area loads the screen. Back, Escape or `exit` returns to the image and keeps the session until you leave the page.
 
 Keep IDs, numeric indices, existing order and saved positions stable. Append new entries to ordered lists. Use paired WebPs for images with multiple resolutions. List storage-only WebPs in `archive`. They have no HTTP route. Keep drafts and source material outside the catalogue.
 

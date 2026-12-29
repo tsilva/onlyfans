@@ -1,5 +1,10 @@
 {
   "version": 1,
+  "screens": [{
+    "path": "/typesetter", "title": "Print preview", "label": "Press B",
+    "banner": "ABC", "prompt": "test>", "boot": ["Check the type before printing."],
+    "unknown": "unknown operation", "replies": {"proof": "The quick brown fox."}
+  }],
   "assignment": {"title": "Sample card", "stamp": "Approved", "dismiss": "View", "lines": ["Welcome to the workshop, #{id}."], "emphasis": {"bold": ["#{id}"]}},
   "inbox": [
     {"subject": "Missing teaspoon", "sender": "Workshop Kitchen", "lines": ["A teaspoon has gone missing from the workshop.", "Please check your saucer."],
@@ -200,7 +205,6 @@
     "rate": 1,
     "period": 13500,
     "wait": 6000,
-    "interval": 4000,
     "delay": 250
   },
   "ui": {"office": "Colour Lab", "share": "Copy link", "stamp": "Sample grid", "dismiss": "Close grid"},

@@ -1,7 +1,7 @@
 import {applicationState,applying,progress,present,roster,presenterFile,mailbox,modelSpecs,styleModel} from './allocation.mjs'
 import {world,edgeDrive,edgeArrow,edgePosition} from './world.mjs'
 import {appliance,overFan,noise,clamp,magnify} from './layout.mjs'
-import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion,backdropMotion} from './motion.mjs'
+import {move,widgetFlutter,phrasePeel,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion,backdropMotion} from './motion.mjs'
 import {pixelRatio,portraitCache,retainPortraits,portraitRequests,portraitFrames,viewConnection,streamView} from './resolution.mjs'
 import {facePop,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {defaultUsername,numberedUsername,usernameLimit,usernameText,messageLimit,messageText,bubblePosition,chatter,autosave,letterParagraphs} from './speech.mjs'
@@ -78,27 +78,70 @@ function flutterControls(wind,now){
   }
 }
 
-// Keep the paper and its collision box in the same pose without measuring every frame.
-const phrase={}
+const tilt=-2.3*Math.PI/180
+const phrase={cos:Math.cos(tilt),sin:Math.sin(tilt)}
 function measurePhrase(){
   phrase.halfW=banner.offsetWidth/2
   phrase.halfH=banner.offsetHeight/2
   phrase.x=banner.offsetLeft+phrase.halfW
-  phrase.restY=$('header').getBoundingClientRect().top+banner.offsetTop+phrase.halfH
+  phrase.y=$('header').getBoundingClientRect().top+banner.offsetTop+phrase.halfH
 }
-function posePhrase(lift,sway){
-  const angle=-2.3+sway
-  phrase.cos=Math.cos(angle*Math.PI/180)
-  phrase.sin=Math.sin(angle*Math.PI/180)
-  phrase.y=phrase.restY-lift
-  banner.style.transform='translateY('+(-lift)+'px) rotate('+angle+'deg)'
+
+// Bend contiguous slices of the printed strip, leaving the glued end flat.
+// The original text stays in flow to size the paper, even when it wraps.
+function bendPhrase(progress,side,now){
+  if(!progress){
+    while(banner.lastElementChild)banner.lastElementChild.remove()
+    banner.classList.remove('bending')
+    return
+  }
+  const count=16
+  if(!banner.childElementCount){
+    banner.classList.add('bending')
+    for(let i=0;i<count;i++){
+      const slice=document.createElement('span')
+      slice.setAttribute('aria-hidden','true')
+      slice.dataset.line=banner.textContent
+      slice.style.clipPath='inset(0 calc('+((count-i-1)*100/count)+'% - .5px) 0 '+i*100/count+'%)'
+      banner.append(slice)
+    }
+  }
+  const width=phrase.halfW*2/count
+  const lift=Math.min(phrase.halfH*2.6,phrase.halfW*.32)
+  function height(i){
+    const free=Math.max(0,progress-(side<0?i:count-i)/count)
+    return -lift*free*free*(1+.14*Math.sin(now*.023-free*6))
+  }
+  let y=height(0)
+  for(let i=0;i<count;i++){
+    const next=height(i+1),slope=(next-y)/width
+    banner.children[i].style.transform='matrix(1,'+slope+',0,1,0,'+(y-i*(next-y))+')'
+    y=next
+  }
+}
+const peel=phrasePeel()
+let bannerId,peeling=false,flight,landing
+function blowPhrase(wind,dt,now){
+  if(!bannerId||!channel)return
+  const pose=peel(wind,phrase,dt,peeling||flight||landing)
+  if(!pose)return
+  const {progress,side}=pose
+  bendPhrase(quietMotion.matches?0:progress,side,now)
+  if(progress<1)return
+  const ticket=bannerId
+  peeling=true
+  command('peel/'+ticket).then(next=>{
+    if(ticket!==bannerId)return
+    peeling=false
+    if(next)replacePhrase(next,side,wind.dx)
+    else bendPhrase(0)
+  })
 }
 let titleBox,fluttering=false
 function flutter(wind,now){
   if(!wind||wind.dy>=-.26||quietMotion.matches){
     if(fluttering){
       title.classList.remove('flutter')
-      posePhrase(0,0)
       fluttering=false
     }
     return
@@ -114,8 +157,6 @@ function flutter(wind,now){
     const turn=force*(Math.sin(t*15+i*2.7)*10+wind.dx*12)
     el.style.transform='translateY('+(-lift)+'px) rotate('+turn+'deg)'
   }
-  const sway=peak*(Math.sin(t*12)*3+wind.dx*6)
-  posePhrase(height*.08*peak,sway)
   fluttering=peak>0
   title.classList.toggle('flutter',fluttering)
 }
@@ -388,7 +429,6 @@ function layout(){
   if(resize){sizeCanvas();measureSky()}
   titleBox=title.getBoundingClientRect()
   measurePhrase()
-  posePhrase(0,0)
   widgets=[...document.querySelectorAll('.controls :is(button,a):not([hidden])')]
     .map(el=>({el,paper:el.firstElementChild,box:el.getBoundingClientRect()}))
   const blocks=[titleBox,$('.fan-tools').getBoundingClientRect(),$('nav').getBoundingClientRect()]
@@ -424,10 +464,7 @@ window.addEventListener('hashchange',()=>{
   focusId=sharedNumber()
   returnTo(focusId&&focusId<=total?focusId:myId)
 })
-new ResizeObserver(()=>{
-  measurePhrase()
-  if(!fluttering)posePhrase(0,0)
-}).observe(banner)
+new ResizeObserver(measurePhrase).observe(banner)
 const resizeObserver=new ResizeObserver(layout)
 resizeObserver.observe(scene)
 for(const group of document.querySelectorAll('.controls'))resizeObserver.observe(group)
@@ -894,7 +931,7 @@ function command(action){
       method:'POST',headers:{'X-Play':current},keepalive:true,signal:AbortSignal.timeout(5000)
     })
     if(!response.ok)throw Error()
-    return true
+    if(response.status===200&&channel===current)return response.json()
   }).catch(()=>{
     if(channel===current){
       stop()
@@ -915,10 +952,38 @@ function shown(ticket){
     if(visible()&&current===channel&&frame===view)command('shown/'+ticket)
   }))
 }
-function showPhrase({phrase,bannerId}){
-  if(!visible())return
-  banner.textContent=phrase
+function showPhrase(state){
+  flight?.cancel()
+  landing?.cancel()
+  flight=landing=null
+  peeling=false
+  bannerId=state.bannerId
+  banner.classList.remove('bending')
+  banner.textContent=state.phrase
+  measurePhrase()
   shown(bannerId)
+}
+function replacePhrase(next,side=1,dx=0){
+  if(!visible())return
+  if(quietMotion.matches||flight||landing)return showPhrase(next)
+  // Keep the old printing until the entire tilted strip has left the stage.
+  const drift=dx*W*.42+side*phrase.halfW*.35
+  const rise=phrase.y+phrase.halfW+phrase.halfH*2
+  flight=banner.animate([
+    {transform:'rotate(-2.3deg)'},
+    {transform:'translate('+drift*.22+'px,'+(-rise*.24)+'px) rotate('+(-side*13)+'deg) rotateX(42deg)',offset:.45},
+    {transform:'translate('+drift+'px,'+(-rise)+'px) rotate('+(-side*34)+'deg) rotateX(-54deg)'}
+  ],{duration:420,easing:'ease-in',fill:'forwards'})
+  flight.onfinish=()=>{
+    showPhrase(next)
+    landing=banner.animate([
+      {transform:'translateY(-1.6em) rotate(5deg) scale(1.23)',opacity:0},
+      {transform:'translateY(.12em) rotate(-3.4deg) scale(.98)',opacity:1,offset:.60},
+      {transform:'translateY(-.05em) rotate(-1.9deg) scale(1.01)',offset:.82},
+      {transform:'rotate(-2.3deg)'}
+    ],{duration:310,easing:'ease-out'})
+    landing.onfinish=()=>{landing=null}
+  }
 }
 function pauseTransition(){
   // Keep the marker in place until the server sends the remaining time on resume.
@@ -1352,16 +1417,17 @@ function animate(now){
   const wind=!fan.busy&&gust>.03?fanWind(fan,heading,gust,swept,quietMotion.matches):null
   blowBackdrop(wind,dt,now)
   flutter(wind,now)
+  blowPhrase(blowing?wind:null,dt,now)
   flutterControls(quietMotion.matches?null:wind,now)
   if(wind)draught(wind,now/1000)
   if(heads.length<=2)scenery(wind,dt,now)
   for(const a of heads)a.d+=(a.targetD-a.d)*Math.min(1,dt*9)
   if(!quietMotion.matches||wind){
     const steps=Math.ceil(dt*90)
-    for(let i=0;i<steps;i++)move(heads,W,H,wind,dt/steps,now/1000,phrase)
+    for(let i=0;i<steps;i++)move(heads,W,H,wind,dt/steps,now/1000,flight?null:phrase)
   }else for(const a of heads){
     a.x=a.homeX;a.y=a.homeY
-    pushFromPhrase(a,phrase,false)
+    if(!flight)pushFromPhrase(a,phrase,false)
   }
   for(const a of heads)a.room=clearance(a)
   if(tapped&&now>tapped){tapped=0;hover=0}
@@ -1633,7 +1699,7 @@ function join(url,ready){
   stream.addEventListener('ready',event=>{
     if(visible())replaceFan(JSON.parse(event.data))
   })
-  stream.addEventListener('phrase',event=>showPhrase(JSON.parse(event.data)))
+  stream.addEventListener('phrase',event=>replacePhrase(JSON.parse(event.data)))
   stream.onmessage=event=>population(Number(event.data))
   return stream
 }

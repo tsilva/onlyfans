@@ -66,6 +66,7 @@ test('the local content check rejects copied catalogue text without quoting it',
   const inspect=privateText(data,files)
   inspect('const placeholder = "Loading…"')
   for(const value of [data.registryNotice,...data.registryNotice.split('\n'),data.assignment.lines[0],data.phrases[0],
+    data.screens[0].path,data.screens[0].title,data.screens[0].boot[0],
     data.inbox[0].subject,data.inbox[0].sender,data.inbox[0].lines[0],data.portraits[0].profile.name,data.models[0].displayName,data.events[0].tracks[0].frames[0].caption,
     data.panel.label,data.ui.office,data.events[0].tracks[0].frames[0].alt,
     data.portraits[0].src]){
@@ -211,7 +212,7 @@ test('fixture files are valid and catalogue paths cannot escape the content root
   assert.throws(()=>r2({}))
 })
 
-const {period,wait,interval,delay,rate,goal:unlockMs}=sample.data.rules
+const {period,wait,delay,rate,goal:unlockMs}=sample.data.rules
 const travel=(wait-delay)/rate
 function finishTransition(play){
   play.advance(delay,false)
@@ -386,24 +387,39 @@ test('a pending pre-shuffle transition keeps its model note until the replacemen
   assert.equal(play.snapshot().notices.offset,0)
 })
 
+test('only a hit on the displayed strip from a running fan advances the banner',()=>{
+  const play=game(sample.data,1,1,{lineMs:90000})
+  const {bannerId}=play.state()
+  assert.equal(play.peel(bannerId,true),undefined)
+  play.shown(bannerId)
+  play.advance(90000,false)
+  play.advance(period-1,true)
+  assert.equal(play.state().bannerId,bannerId)
+  assert.equal(play.peel(bannerId,false),undefined)
+  const next=play.peel(bannerId,true)
+  assert.notEqual(next.bannerId,bannerId)
+  play.shown(next.bannerId)
+  assert.equal(play.peel(bannerId,true),undefined)
+  play.advance(1,true)
+  assert.equal(play.peel(next.bannerId,true),undefined)
+  assert.equal(play.state().bannerId,next.bannerId)
+})
+
 test('shuffled banners wait for display and resume across round boundaries independently of motors',()=>{
   const {data}=sample
   const continuous=game(data,1,0)
   let reloaded=game(data,1,0)
   assert.equal(reloaded.state().phrase,data.phrases[0])
-  assert.deepEqual(reloaded.advance(10*interval,false),{})
   const jokes=data.phrases.slice(1)
   let last
   for(let round=0;round<6;round++){
     const seen=new Set()
     for(let i=0;i<jokes.length;i++){
       continuous.shown(continuous.state().bannerId)
-      reloaded.shown(reloaded.state().bannerId)
-      assert.equal(reloaded.advance(interval-1,false).phrase,undefined)
       reloaded=game(data,1,0,reloaded.snapshot())
       reloaded.shown(reloaded.state().bannerId)
-      const line=reloaded.advance(1,false).phrase.phrase
-      assert.equal(line,continuous.advance(interval,false).phrase.phrase)
+      const line=reloaded.peel(reloaded.state().bannerId,true).phrase
+      assert.equal(line,continuous.peel(continuous.state().bannerId,true).phrase)
       assert.notEqual(last,line)
       last=line
       seen.add(line)
@@ -419,7 +435,7 @@ test('appending phrases preserves the current round and includes new material in
   const play=game(data,1,77)
   function next(g){
     g.shown(g.state().bannerId)
-    return g.advance(interval,false).phrase.phrase
+    return g.peel(g.state().bannerId,true).phrase
   }
   const first=next(play)
   const saved=play.snapshot()
@@ -614,6 +630,7 @@ async function serve(t,preview=false,catalogue=sample,guard=pass,{debug=false}={
       const headers={'X-Play':state.channel}
       if(cookie)headers.cookie=cookie
       const result=await get(base+action,{method:'POST',headers})
+      if(action.startsWith('peel/')&&result.status===200)return result.json()
       assert.equal(result.status,204,action)
     }
     function claim(device,token='valid'){
@@ -628,6 +645,87 @@ async function serve(t,preview=false,catalogue=sample,guard=pass,{debug=false}={
   }
   return {get,connect,dir,progress,restart,advance:ms=>{now+=ms}}
 }
+
+test('priority mail follows existing receipts and retains its position on reload',async t=>{
+  const data=structuredClone(sample.data)
+  const {connect,get,restart}=await serve(t,false,{...sample,data})
+  const previous=await connect('',{},true)
+  await previous.post('read/1')
+  await previous.reader.cancel()
+  const letter={subject:'New type',lines:['Check the proof.']}
+  data.priorityLetter=letter
+  await restart()
+  const fresh=await connect('',{},true)
+  const read=async(tab,path='')=>(await get(tab.base+'inbox'+path,{headers:{cookie:tab.cookie}})).json()
+  assert.equal(fresh.state.messageCount,3)
+  assert.deepEqual(await read(fresh),[letter.subject])
+  assert.deepEqual(await read(fresh,'/1'),letter)
+  await fresh.post('read/1')
+  const back=await connect('',{cookie:previous.cookie},true)
+  assert.equal(back.state.messageOffset,1)
+  assert.deepEqual(await read(back),[data.inbox[0].subject,letter.subject])
+  await back.post('read/2')
+  await Promise.all([back.reader.cancel(),fresh.reader.cancel()])
+  await restart()
+  const resumed=await connect('',{cookie:back.cookie})
+  assert.equal(resumed.state.messageOffset,2)
+  assert.deepEqual(await read(resumed,'/2'),letter)
+  assert.deepEqual(await read(resumed,'/3'),data.inbox[1])
+  assert.deepEqual(await read(await connect('',{cookie:fresh.cookie}),'/2'),data.inbox[0])
+  assert.throws(()=>checkNotices({priorityLetter:{}}),/inbox message/)
+})
+
+test('standalone screens expose only the requested text and never open a session',async t=>{
+  const [entry]=sample.data.screens
+  const draft='Unpublished press notes'
+  const other={...entry,path:'/other',label:draft}
+  const special='</script><img src=x>'
+  const screens=[{...entry,title:special,boot:[special],draft},other]
+  for(const path of ['/events','/game','/../file','//press','/press.html',entry.path])
+    assert.throws(()=>validate({...sample.data,screens:[entry,{...other,path}]}),/Invalid screen/)
+  const {get,connect,progress}=await serve(t,false,{...sample,data:{...sample.data,screens}})
+  const page=await get(entry.path)
+  assert.equal(page.status,200)
+  assert.equal(page.headers.get('set-cookie'),null)
+  assert.match(page.headers.get('cache-control'),/no-store/)
+  const html=await page.text()
+  const nonce=html.match(/<script nonce="([^"]+)">/)[1]
+  assert.ok(page.headers.get('content-security-policy').includes("script-src 'nonce-"+nonce+"'"))
+  assert.ok(html.includes(entry.banner))
+  assert.ok(!html.includes(special)&&!html.includes(draft))
+  assert.ok(!(await (await get(entry.path+'/?q=1')).text()).includes(nonce))
+  assert.equal((await get(entry.path,{method:'POST'})).status,404)
+  assert.equal((await get(entry.path+'-extra')).status,404)
+  assert.equal((await get('/screen.html')).status,404)
+  assert.deepEqual(progress(),[])
+  assert.ok(!JSON.stringify((await connect()).state).includes(entry.path))
+})
+
+test('a scene loads its image before interaction and releases screen text only on activation',async t=>{
+  const [entry]=sample.data.screens
+  const scene={src:sample.data.portraits[0].src,alt:'Dot on a page',action:'Print',area:[10,20,50,45]}
+  const config=scene=>({...sample.data,screens:[{...entry,scene}]})
+  const data=config(scene)
+  assert.ok(validate(config({...scene,src:'art/proof.webp'})).has('art/proof.webp'))
+  for(const change of [{area:[10,20,95,20]},{area:[0,0,10,-10]},{area:null},{src:'../proof.webp'},{action:''}])
+    assert.throws(()=>validate(config({...scene,...change})),/Invalid screen/)
+  assert.throws(()=>validate({...data,archive:[scene.src]}),/Archived scene/)
+  const {get,progress}=await serve(t,false,{...sample,data})
+  const html=await (await get(entry.path)).text()
+  assert.ok(html.includes(scene.alt)&&html.includes(scene.action))
+  for(const field of [scene.src,entry.boot[0],entry.label,entry.replies.proof])assert.ok(!html.includes(field))
+  const image=await get(entry.path+'?image')
+  assert.equal(image.headers.get('content-type'),'image/webp')
+  assert.match(image.headers.get('cache-control'),/no-store/)
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()),await sample.read(scene.src))
+  assert.equal((await get(entry.path,{method:'POST'})).status,404)
+  const activate={method:'POST',headers:{'X-Interact':'1'}}
+  const active=await get(entry.path,activate)
+  const {title,path,...text}=entry
+  assert.deepEqual(await active.json(),text)
+  assert.equal(active.headers.get('set-cookie'),null)
+  assert.deepEqual(progress(),[])
+})
 
 test('a session cannot retrieve a pending item early or replay a receipt',async t=>{
   const {connect,advance,restart,get}=await serve(t)
@@ -895,8 +993,14 @@ test('tabs share one active clock and motor, pause offscreen and resume from dis
   await a.post('shown/'+a.state.bannerId)
   await b.post('resume')
   await a.post('start')
+  const hit='peel/'+a.state.bannerId
+  assert.equal(await b.post(hit),undefined)
   await b.post('start')
+  const interval=4000
   advance(interval)
+  const next=await a.post(hit)
+  assert.notEqual(next.phrase,a.state.phrase)
+  assert.equal(await b.post(hit),undefined)
   await a.post('pause')
   await b.post('pause')
   advance(90000)
@@ -909,7 +1013,7 @@ test('tabs share one active clock and motor, pause offscreen and resume from dis
   await restart()
   const back=await connect('',headers,true)
   assert.notEqual(back.state.sid,a.state.sid)
-  assert.notEqual(back.state.phrase,a.state.phrase)
+  assert.equal(back.state.phrase,next.phrase)
   await back.post('resume')
   await back.post('start')
   advance(period-interval)

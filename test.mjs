@@ -13,7 +13,7 @@ import {openCrowd} from './crowd.mjs'
 import {discoveryOrder,interleave} from './roster.mjs'
 import {arrange,appliance,overFan,magnify} from './public/layout.mjs'
 import {defaultUsername,usernameText,chatter,messageText,bubblePosition,autosave} from './public/speech.mjs'
-import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion,backdropMotion} from './public/motion.mjs'
+import {move,widgetFlutter,phrasePeel,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion,backdropMotion} from './public/motion.mjs'
 
 import {world,seat,fanAt,edgeDrive,edgeArrow,edgePosition} from './public/world.mjs'
 import {fanSequence} from './game.mjs'
@@ -275,6 +275,24 @@ test('hover zoom caps at 320px, scales down for mobile and never shrinks large h
   assert.ok(magnify(head(200,300,120),390,844,1).d<=180)
   assert.equal(magnify(head(500,400,360),1920,1080,1).d,360)
 })
+test('the strip peels only in the stream, settles on a miss and releases once per gust',()=>{
+  const peel=phrasePeel()
+  const box={x:300,y:150,halfW:180,halfH:16,cos:1,sin:0}
+  const up={x:125,y:400,dx:0,dy:-1,core:20,spread:.1,power:1}
+  const miss={...up,x:20}
+  assert.equal(peel(miss,box,1),undefined)
+  assert.equal(peel({...up,dy:1},box,1),undefined)
+  const lift=peel(up,box,.15)
+  assert.ok(lift.progress>0&&lift.progress<1)
+  assert.equal(lift.side,-1)
+  assert.equal(peel(miss,box,.2).progress,0)
+  assert.deepEqual(peel({...up,x:475},box,1),{progress:1,side:1})
+  assert.equal(peel(up,box,5),undefined)
+  assert.equal(peel(null,box,.05,true),undefined)
+  assert.equal(peel(up,box,1,true),undefined)
+  assert.equal(peel(up,box,1).progress,1)
+})
+
 test('a widening phrase pushes both ends out and the crowd returns when it shrinks',()=>{
   const box={x:300,y:150,halfW:180,halfH:16,cos:1,sin:0}
   const a=head(125,150,40),b=head(475,150,40,2)

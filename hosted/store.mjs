@@ -21,10 +21,11 @@ export async function readContent(pool,owner,sid,now,{media,portrait,roster,port
       jsonb_build_object('credits',v.balance-$8::int,'updated',v.stamp)
     FROM visitor v WHERE p.owner=v.owner AND v.balance>=$8::int
     RETURNING p.session#>'{live,assets}' AS assets, p.progress->'messageOffset' AS offset_read,
+      p.progress->'priorityAt' AS priority_at,
       CASE WHEN $10::boolean THEN p.session#>'{live,collection}' END AS collection
   )
   SELECT c.assets IS NOT NULL AS allowed,
-    c.offset_read AS "messageOffset", c.collection,
+    c.offset_read AS "messageOffset", c.priority_at AS "priorityAt", c.collection,
     CASE WHEN $5::text IS NOT NULL THEN
       (SELECT entry->>1 FROM jsonb_array_elements(c.assets) entry WHERE entry->>0=$5) END AS media,
     CASE WHEN $6::int IS NOT NULL AND c.assets IS NOT NULL THEN

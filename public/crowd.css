@@ -20,7 +20,11 @@ img,svg{display:block;width:100%;pointer-events:none;-webkit-user-drag:none}
 header{position:absolute;inset:calc(3.2 * var(--h)) 0 auto;text-align:center;z-index:3;pointer-events:none}
 .tag{position:relative;display:inline-block;font-size:clamp(14px,min(2.35vw,2.35 * var(--h)),30px);letter-spacing:-.04em;margin:calc(-1.6 * var(--h)) auto 0;vertical-align:top;transform:rotate(-2.3deg);filter:var(--shadow);padding:.28em .92em .23em}
 .tag:empty{visibility:hidden}
-.tag::before,#fan-tip::before{
+.tag.bending{color:transparent;filter:drop-shadow(3px 7px 3px #32221560)}
+.tag.bending::before{display:none}
+.tag span{position:absolute;inset:0;padding:inherit;color:var(--ink);transform-origin:left center}
+.tag span::after{content:attr(data-line)}
+.tag::before,.tag span::before,#fan-tip::before{
   position:absolute;content:'';z-index:-1;inset:0;
   background:linear-gradient(95deg,#efdaaf,#fff3d4 26%,#ffedcd 70%,#efdbb2);
   clip-path:polygon(0 3%,16% 1%,51% 3%,77% 0,100% 4%,99% 28%,99.7% 50%,99% 65%,100% 100%,69% 97%,32% 100%,.4% 98%,1% 77%,.2% 55%,.8% 30%)
