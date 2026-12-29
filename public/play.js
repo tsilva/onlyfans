@@ -4,7 +4,7 @@ import {appliance,overFan,noise,clamp,magnify} from './layout.mjs'
 import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion} from './motion.mjs'
 import {pixelRatio,portraitCache,retainPortraits,portraitRequests,portraitFrames,viewConnection} from './resolution.mjs'
 import {facePop,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,airflowFor} from './fans.mjs'
-import {messageLimit,messageText,bubblePosition,chatter,autosave} from './speech.mjs'
+import {defaultUsername,usernameLimit,usernameText,messageLimit,messageText,bubblePosition,chatter,autosave} from './speech.mjs'
 
 const $=s=>document.querySelector(s)
 // Keep withdrawal available to visitors who opted in before the prompt was retired.
@@ -313,7 +313,8 @@ function refreshHeads(reset=false){
     // impulses when a seat wraps around or we jump to a distant neighbourhood.
     if(!a||reset||Math.abs(x-a.homeX)>W/2||Math.abs(y-a.homeY)>H/2){
       a={id,x,y,d,angle:0,spin:0,vx:0,vy:0,skew:noise(id+91)-.5}
-      if(reset&&!quietMotion.matches&&(id===myId||id===focusId))a.arrival=performance.now()
+      // Start the pop on the first frame with a decoded portrait.
+      if(reset&&!quietMotion.matches&&(id===myId||id===focusId))a.arrival=null
     }else{
       a.x+=x-a.homeX;a.y+=y-a.homeY
     }
@@ -393,11 +394,10 @@ function population(count){
   $('#count').disabled=false
   $('#count').setAttribute('aria-label',formatted+' · Open fan registry')
   $('#count').title='Open fan registry'
-  home.textContent='↩ Fan #'+myId
   layout()
 }
 window.addEventListener('hashchange',()=>{
-  input.blur()
+  closeEditor()
   focusId=sharedNumber()
   returnTo(focusId&&focusId<=total?focusId:myId)
 })
@@ -411,9 +411,9 @@ for(const group of document.querySelectorAll('.controls'))resizeObserver.observe
 function badge(el,id){
   const head=byId.get(id)
   const a=head?.view??head
-  if(!a||head.room<.4||a.x<0||a.x>W||a.y<0||a.y>H){el.hidden=true;return}
+  if(!head?.painted||head.room<.4||a.x<0||a.x>W||a.y<0||a.y>H){el.hidden=true;return}
   el.hidden=false
-  const label='FAN #'+id
+  const label=handle(id)
   if(el.firstElementChild.textContent!==label)el.firstElementChild.textContent=label
   const x=clamp(a.x,el.offsetWidth*.55,W-el.offsetWidth*.55)
   const inset=el.offsetHeight/2+el.offsetWidth*.05+3
@@ -423,6 +423,7 @@ function badge(el,id){
 function pick(x,y){
   let best=0,dist=Infinity
   for(const h of heads){
+    if(!h.painted)continue
     const d=Math.hypot(x-h.x,y-h.y)
     if(h.room>=.4&&d<h.d*.49&&d<dist){best=h.id;dist=d}
   }
@@ -442,7 +443,7 @@ function blow(){
   soundLevel()
 }
 canvas.onpointerdown=e=>{
-  input.blur()
+  closeEditor()
   if(e.button!==0)return
   canvas.setPointerCapture(e.pointerId)
   if(e.pointerType==='touch')touches.set(e.pointerId,{x:e.clientX,y:e.clientY})
@@ -502,7 +503,7 @@ canvas.onpointerup=canvas.onlostpointercapture=canvas.onpointercancel=e=>{
 }
 canvas.addEventListener('wheel',e=>{
   if(e.ctrlKey||e.metaKey)return
-  input.blur()
+  closeEditor()
   e.preventDefault()
   const scale=e.deltaMode===1?16:e.deltaMode===2?H:1
   drive.reset()
@@ -519,7 +520,7 @@ $('#you').onclick=editMessage
 window.addEventListener('blur',stop)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
 window.addEventListener('keydown',e=>{
-  if(e.target===input||!visible()||e.altKey||e.ctrlKey||e.metaKey||!map)return
+  if(editor.contains(e.target)||!visible()||e.altKey||e.ctrlKey||e.metaKey||!map)return
   if(e.code==='Home'){e.preventDefault();goHome();return}
   if(e.code.startsWith('Arrow')){
     e.preventDefault()
@@ -660,6 +661,7 @@ function clearance(a){
   return clamp((gap/a.d+.09)*2.1,0,1)
 }
 function drawHead(h,now,pen=ink){
+  h.painted=false
   const {x,y,d}=h.view??h
   if(x<-d*.6||y<-d*.6||x>W+d*.6||y>H+d*.6)return
   if(pen===ink&&!h.room)return
@@ -667,16 +669,8 @@ function drawHead(h,now,pen=ink){
   const face=portraits.get(h.id)
   if(!face)drawn.add(h.id)
   const sprite=now<movingUntil&&pen===ink?face?.image:large.pick(h.id,face?.image,pixels,now)
-  if(!sprite){
-    pen.save()
-    pen.fillStyle='#ffefca'
-    pen.beginPath();pen.arc(x,y,d*.32,0,Math.PI*2);pen.fill()
-    pen.font='bold '+Math.max(8,d*.16)+'px Georgia'
-    pen.textAlign='center';pen.textBaseline='middle'
-    pen.fillStyle='#342719';pen.fillText('#'+h.id,x,y)
-    pen.restore()
-    return
-  }
+  if(!sprite)return
+  if(h.arrival===null)h.arrival=now
   const arrival=clamp((now-(h.arrival??-2000))/680,0,1)
   const scale=(pen===detail?1:h.room)*(arrival<1?1-Math.pow(1-arrival,3)*Math.cos(arrival*9):1)
   if(!scale)return
@@ -687,6 +681,7 @@ function drawHead(h,now,pen=ink){
   pen.translate(x,y)
   pen.rotate(turn);pen.scale(side*scale,scale)
   paintPortrait(pen,sprite,d,face.flip)
+  h.painted=true
   pen.restore()
   if(face.decoration&&scale>0){
     drawOverlay(pen,h.id,x,y,d*scale,face.decoration)
@@ -785,9 +780,13 @@ const register=$('#roster'),assignment=$('#assignment')
 const profile=$('#profile')
 const inbox=$('#inbox'),mail=mailbox(visibility,command)
 const visible=()=>!document.hidden&&!dialog.open&&!register.open&&!assignment.open&&!profile.open&&!inbox.open
-let registry
+let registry,registerNames
+function handle(id){
+  return '@'+(usernames.get(id)||defaultUsername(id))
+}
 function refreshRoster(){
-  roster(base,myId,registry,id=>{
+  roster(base,myId,registry,id=>id===myId||!registerNames?handle(id):
+    '@'+(registerNames[id]||defaultUsername(id)),id=>{
     if(id===myId){
       // Opening the editor goes home and clears any previous pointer.
       editMessage()
@@ -798,12 +797,24 @@ function refreshRoster(){
     }
   })
 }
-$('#count').onclick=()=>{
+$('#count').onclick=async()=>{
   refreshRoster()
   register.showModal()
   visibility()
+  if(preview)return
+  // Only the open registry needs usernames beyond the visible neighbourhood.
+  const path=base
+  try{
+    const response=await fetch(path+'roster')
+    if(!response.ok)return
+    const {usernames:names}=await response.json()
+    if(register.open&&base===path){
+      registerNames=names
+      refreshRoster()
+    }
+  }catch{/* The streamed slots are still usable offline. */}
 }
-register.addEventListener('close',visibility)
+register.addEventListener('close',()=>{registerNames=null;visibility()})
 assignment.addEventListener('close',()=>{
   command('acknowledge')
   goHome()
@@ -811,6 +822,7 @@ assignment.addEventListener('close',()=>{
 })
 function updateOwner(state){
   myId=state.id||0
+  if(myId)home.textContent='↩ '+handle(myId)
   $('.share').setAttribute('aria-description',myId?'Share your face':'Share the game')
   applicationState(base,channel,state.allocation)
   if(myId)present(myId,state.allocation?.letter,visible,()=>{
@@ -1058,9 +1070,17 @@ function visibility(){
 document.addEventListener('visibilitychange',visibility)
 dialog.addEventListener('close',visibility)
 
-const messages=new Map(),idleSpeaker=chatter()
+const messages=new Map(),usernames=new Map(),idleSpeaker=chatter()
 const bubble=$('#bubble'),input=$('#message'),feedback=$('#save-state')
-let writer
+const username=$('#username'),nameState=$('#name-state'),signature=$('#signature')
+let writer,nameWriter
+function setUsername(id,name){
+  if(name)usernames.set(id,name)
+  else usernames.delete(id)
+  if(id===myId)home.textContent='↩ '+handle(id)
+  if(registerNames)registerNames[id]=name
+  if(register.open)refreshRoster()
+}
 let listening='',listenTimer,listenPending=false,echoUntil=0
 // Subscribe once the visible seats settle, never once per frame or per face.
 function listenNearby(){
@@ -1096,11 +1116,13 @@ function showSpeech(indicated,now){
   const id=direct||random,a=byId.get(id)
   const text=(id===myId?writer?.pendingText:null)??messages.get(id)
   const face=a?.view??a
-  if(busy||!text||!face||a.room<.4||face.x<0||face.x>W||face.y<0||face.y>H){
+  if(busy||!text||!a?.painted||a.room<.4||face.x<0||face.x>W||face.y<0||face.y>H){
     bubble.hidden=true
     return
   }
   if(bubble.firstElementChild.textContent!==text)bubble.firstElementChild.textContent=text
+  const byline=handle(id)
+  if(signature.textContent!==byline)signature.textContent=byline
   bubble.hidden=false
   placeBubble(face)
 }
@@ -1121,14 +1143,15 @@ function showFeedback(status=''){
   feedback.textContent=status||(preview?'Preview only':'')
   if(status==='Saved'||status==='Removed')feedbackTimer=setTimeout(()=>showFeedback(),1600)
 }
+async function saveField(field,text){
+  if(preview)return 204
+  const response=await fetch(base+field,{
+    method:'POST',headers:{'X-Play':channel},body:text,keepalive:true,signal:AbortSignal.timeout(5000)
+  })
+  return response.status
+}
 function messageWriter(id){
-  return autosave(async text=>{
-    if(preview)return 204
-    const response=await fetch(base+'message',{
-      method:'POST',headers:{'X-Play':channel},body:text,keepalive:true,signal:AbortSignal.timeout(5000)
-    })
-    return response.status
-  },(status,text)=>{
+  return autosave(text=>saveField('message',text),(status,text)=>{
     if(text!==undefined){
       messages.set(id,text)
       if(writer.draft!==text)return
@@ -1147,14 +1170,47 @@ function updateDraft(composing=false){
 }
 input.oninput=e=>updateDraft(e.isComposing)
 input.oncompositionend=()=>updateDraft()
-input.onkeydown=e=>{
+function usernameWriter(id){
+  return autosave(name=>saveField('username',name),(status,name)=>{
+    if(name!==undefined){
+      setUsername(id,name)
+      if(nameWriter.draft!==name)return
+    }
+    const error=status==='Not saved'||status==='Name taken'
+    if(status==='Name taken')username.setAttribute('aria-invalid','true')
+    if(error&&editor.hidden)notice(status==='Name taken'?'Username taken. Try another.':'Username not saved. Reopen the bubble to retry.')
+    else if(!editor.hidden)nameState.textContent=error||status==='Saving…'?status:''
+  })
+}
+function updateUsername(composing=false){
+  if(!composing&&username.value.startsWith('@'))username.setRangeText('',0,1,'preserve')
+  const name=usernameText(username.value,myId)
+  username.setAttribute('aria-invalid',String(name===null))
+  nameState.textContent=name!==null?'':username.value.trim().length>usernameLimit?
+    'Max '+usernameLimit+' characters':/^@?fan\d+$/i.test(username.value.trim())?'Reserved fan number':'Use letters, numbers or _'
+  nameWriter.edit(composing?null:name)
+}
+username.oninput=e=>updateUsername(e.isComposing)
+username.oncompositionend=()=>updateUsername()
+username.onfocus=()=>username.select()
+function closeEditor(){
+  if(editor.contains(document.activeElement))document.activeElement.blur()
+}
+editor.onkeydown=e=>{
   if(!e.isComposing&&(e.key==='Enter'||e.key==='Escape')){
     e.preventDefault()
-    input.blur()
+    if(e.key==='Enter'&&username.getAttribute('aria-invalid')==='true'){
+      username.focus({preventScroll:true})
+      return
+    }
+    closeEditor()
   }
 }
 editor.onpointerdown=e=>{
-  if(e.target!==input)e.preventDefault()
+  if(e.target.closest('.byline')&&e.target!==username){
+    e.preventDefault()
+    username.focus({preventScroll:true})
+  }else if(e.target!==input&&e.target!==username)e.preventDefault()
 }
 function editMessage(){
   if(!myId||!map)return
@@ -1170,6 +1226,12 @@ function editMessage(){
     if(dx||dy)homePan={dx:dx/scale,dy:dy/scale,start:performance.now()}
   }
   writer??=messageWriter(myId)
+  nameWriter??=usernameWriter(myId)
+  if(nameWriter.draft!==null)$('#receipt').hidden=true
+  username.placeholder=defaultUsername(myId)
+  username.value=nameWriter.draft??(usernames.get(myId)||username.placeholder)
+  username.removeAttribute('aria-invalid')
+  nameState.textContent=''
   input.value=writer.draft??messages.get(myId)??''
   $('#length').textContent=[...input.value].length+'/'+messageLimit
   showFeedback()
@@ -1182,19 +1244,21 @@ function editMessage(){
   input.focus({preventScroll:true})
   input.setSelectionRange(input.value.length,input.value.length)
 }
-input.onblur=()=>{
+editor.addEventListener('focusout',e=>{
+  if(editor.contains(e.relatedTarget))return
   editor.hidden=true
   bubble.classList.remove('editing')
   bubble.firstElementChild.hidden=false
   $('#you').setAttribute('aria-expanded','false')
   if(homePan)returnTo(myId)
-  writer?.flush()
+  flushEdits()
   const now=performance.now()
   echoUntil=now+2600
   showSpeech(myId,now)
-}
-window.addEventListener('pagehide',()=>writer?.flush())
-document.addEventListener('visibilitychange',()=>{if(document.hidden)writer?.flush()})
+})
+function flushEdits(){writer?.flush();nameWriter?.flush()}
+window.addEventListener('pagehide',flushEdits)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flushEdits()})
 
 function replaceFan(model){
   stop()
@@ -1289,7 +1353,7 @@ function animate(now){
   }
   large.trim(now)
   const focus=byId.get(focusId)
-  if(focus&&now<pointingUntil&&!held){
+  if(focus?.painted&&now<pointingUntil&&!held){
     const a=focus.view??focus
     const width=clamp(a.d*.72,48,W*.18)
     const nudge=quietMotion.matches?0:Math.sin(Math.floor(now/85)*.65)*width*.08
@@ -1345,14 +1409,17 @@ function join(url,ready){
     $('#receipt').hidden=true
     if(state.id!==myId){
       writer?.dispose()
-      writer=null
-      input.blur()
+      nameWriter?.dispose()
+      writer=nameWriter=null
+      closeEditor()
     }
     channel=state.channel
     batchEnabled=state.portraitBatch===4
     if(!preview){
       messages.clear()
       messages.set(state.id,state.message)
+      usernames.clear()
+      if(state.username)usernames.set(state.id,state.username)
       listening=''
       listenNearby()
     }
@@ -1393,14 +1460,21 @@ function join(url,ready){
     if(myId)goHome()
   })
   stream.addEventListener('nearby',event=>{
-    const own=messages.get(myId)
+    const own=messages.get(myId),name=usernames.get(myId)
     messages.clear()
+    usernames.clear()
     messages.set(myId,own)
-    for(const {id,text} of JSON.parse(event.data))messages.set(id,text)
+    if(name)usernames.set(myId,name)
+    for(const {id,text,username} of JSON.parse(event.data)){
+      if(id===myId)continue
+      messages.set(id,text)
+      if(username)usernames.set(id,username)
+    }
   })
   stream.addEventListener('speech',event=>{
-    const {id,text}=JSON.parse(event.data)
+    const {id,text,username}=JSON.parse(event.data)
     messages.set(id,text)
+    setUsername(id,username)
   })
   stream.addEventListener('sync',event=>{
     if(!visible())return

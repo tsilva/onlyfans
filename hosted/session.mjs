@@ -1,7 +1,7 @@
 import {assignmentContent} from '../roster.mjs'
 import {randomUUID} from 'node:crypto'
 import {game} from '../game.mjs'
-import {messageText} from '../public/speech.mjs'
+import {messageText,usernameText} from '../public/speech.mjs'
 import {admit,allocate,player,sessionLifetime,transaction} from './store.mjs'
 
 const lease=6000,maxTabs=8
@@ -50,7 +50,7 @@ export function sessions(pool,data,store,guard,clock){
       if(opening){
         requireState(Object.keys(s.tabs).length<maxTabs,429)
         s.tabs[channel]={visible:false,blowing:false,until:now+lease,events:{}}
-        result={...state(),channel,message:row.message,total:row.total,roster,registryNotice:data.registryNotice}
+        result={...state(),channel,message:row.message,username:row.username,total:row.total,roster,registryNotice:data.registryNotice}
       }else{
         const tab=s.tabs[channel]
         requireState(tab,403)
@@ -58,7 +58,7 @@ export function sessions(pool,data,store,guard,clock){
         else if(pulse){
           tab.until=now+lease
           if(roster)tab.events.roster=roster
-          result={total:row.total,nearby:row.nearby,events:tab.events,blown:play.blownMs,message:row.message,
+          result={total:row.total,nearby:row.nearby,events:tab.events,blown:play.blownMs,message:row.message,username:row.username,
             id:row.id,visible:tab.visible,fast:tab.visible&&(tab.blowing||play.busy)}
           tab.events={}
         }else if(action==='pause')tab.visible=tab.blowing=false
@@ -78,6 +78,20 @@ export function sessions(pool,data,store,guard,clock){
           requireState(!(tab.readAt>now),429)
           tab.readAt=now+100
           tab.nearby=ids
+        }else if(action==='username'){
+          requireState(row.id,403)
+          const name=usernameText(input,row.id)
+          requireState(name!==null,400)
+          requireState(!(s.renameAt>now),429)
+          s.renameAt=now+1000
+          if(!name)await db.query('DELETE FROM fan_game.usernames WHERE id=$1',[row.id])
+          else try{
+            await db.query(`INSERT INTO fan_game.usernames(id,username) VALUES ($1,$2)
+              ON CONFLICT(id) DO UPDATE SET username=excluded.username`,[row.id,name])
+          }catch(error){
+            if(error.code==='23505')requireState(false,409)
+            throw error
+          }
         }else if(action==='message'){
           requireState(row.id,403)
           const text=messageText(input)

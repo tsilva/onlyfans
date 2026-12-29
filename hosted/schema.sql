@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS fan_game.claims (
   message text NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS claimed_portrait ON fan_game.claims(portrait) WHERE slot IS NOT NULL;
+CREATE TABLE IF NOT EXISTS fan_game.usernames (
+  id integer PRIMARY KEY REFERENCES fan_game.claims(id),
+  username text NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS unique_username ON fan_game.usernames(lower(username));
 CREATE TABLE IF NOT EXISTS fan_game.limits (
   bucket text PRIMARY KEY,
   expires timestamptz NOT NULL,

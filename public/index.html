@@ -38,14 +38,14 @@
   <svg viewBox="0 0 20 22" fill="currentColor" aria-hidden="true"><circle cx="10" cy="5.5" r="5"/><path d="M.5 21c0-6 4-9 9.5-9s9.5 3 9.5 9Z"/></svg>
   <span class="fan-count"></span>
 </span></button>
+</div>
+<nav class="controls" aria-label="Fan controls">
 <button id="mail" aria-label="Messages" title="Messages" aria-haspopup="dialog" disabled><span>
   <svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linejoin="round" aria-hidden="true">
     <rect x="2" y="2" width="28" height="20" rx="2"/><path d="m3 4 13 10L29 4M3 21l9-10m17 10-9-10"/>
   </svg>
   <small hidden></small>
 </span></button>
-</div>
-<nav class="controls" aria-label="Fan controls">
 <button type="button" class="sound" aria-label="Fan sound" aria-pressed="true" title="Mute sound"><span>
 <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M1 11h6L16 4v24l-9-7H1z"/><g stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"><path class="mute" d="m21 12 8 8m-8 0 8-8"/><path class="waves" d="M21 10q5 6 0 12M25 5q10 11 0 22"/></g></svg>
 </span></button>
@@ -62,17 +62,27 @@
 </aside>
 <div id="receipt" role="status" hidden></div>
 <header><h1><img src="/art/title.webp" srcset="/art/title-750.webp 750w, /art/title-1125.webp 1125w, /art/title.webp 1500w" sizes="(max-width:600px) and (orientation:landscape) min(38vw,50dvh), (max-height:500px) and (orientation:landscape) min(48vw,57dvh), (max-aspect-ratio:1/1) min(82vw,55dvh), (max-width:850px) and (min-height:500px) min(82vw,55dvh), min(51vw,65dvh)" width="1500" height="352" crossorigin fetchpriority="high" style="height:auto" alt="Only Fans"></h1><p class="tag"></p></header>
-<canvas id="stage" aria-label="Hold and drag to blow. Aim at an edge to travel, or use arrow keys. Press Home to return. Select a face to inspect it or your own to edit your message."></canvas>
+<canvas id="stage" aria-label="Hold and drag to blow. Aim at an edge to travel, or use arrow keys. Press Home to return. Select a face to inspect it or your own to edit your username and message."></canvas>
 <canvas id="portrait" hidden aria-hidden="true"></canvas>
 
-<button class="badge" id="you" hidden title="Edit your public message" aria-controls="message" aria-expanded="false"><span></span><small>(you)</small></button>
+<button class="badge" id="you" hidden title="Edit your public username and message" aria-controls="editor" aria-expanded="false"><span></span><small>(you)</small></button>
 <button id="home" hidden title="Return to your face (Home)"></button>
 <div class="badge" id="other" hidden><span></span></div>
 <div id="bubble" hidden>
-  <span dir="auto"></span>
+  <span dir="auto"></span><small id="signature"></small>
   <div id="editor" hidden>
     <textarea id="message" rows="1" dir="auto" enterkeyhint="done" autocomplete="off" placeholder="Say something…" aria-label="Your fan’s message" aria-describedby="save-state length"></textarea>
-    <div class="feedback"><span id="save-state" role="status"></span><span id="length"></span></div>
+    <div class="feedback">
+      <label class="byline">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 18l1-4L15 2l3 3L6 17z M12 5l3 3M3 14l3 3"/>
+        </svg>
+        @<input id="username" aria-label="Public username" aria-describedby="name-state" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+      </label>
+      <span id="length"></span>
+    </div>
+    <div id="name-state" role="status"></div>
+    <div id="save-state" role="status"></div>
   </div>
 </div>
 <aside id="presenter" hidden>
@@ -118,6 +128,14 @@
   <div class="office"></div>
   <div class="mail-sender" hidden></div>
   <h2 id="mail-title" tabindex="-1">Inbox</h2>
+  <template id="mail-row">
+    <button>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" role="img">
+        <path class="sealed" d="M2 5h20v14H2z M2 5l10 8L22 5M2 19l7-8m13 8-7-8"/>
+        <path class="opened" d="M2 9l10-7 10 7v12H2z M2 9l10 7 10-7M2 21l7-7m13 7-7-7"/>
+      </svg>
+    </button>
+  </template>
   <div class="mail-body" aria-live="polite"></div>
   <div class="mail-error" role="alert"></div>
   <footer>

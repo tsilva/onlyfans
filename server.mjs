@@ -8,7 +8,7 @@ import {characterProfile,checkNotices,decorationContent,helpContent,assignmentCo
 import {localCatalogue} from './catalogue.mjs'
 import {game} from './game.mjs'
 import {protection} from './turnstile.mjs'
-import {messageText} from './public/speech.mjs'
+import {messageText,usernameText} from './public/speech.mjs'
 
 const root=fileURLToPath(new URL('.',import.meta.url))
 const mime={html:'text/html; charset=utf-8',js:'text/javascript',mjs:'text/javascript',css:'text/css',webp:'image/webp',png:'image/png'}
@@ -180,7 +180,8 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
         })
         res.writeHead(200,{'Content-Type':'text/event-stream','Connection':'keep-alive'})
         res.write('retry: 1800\nid: '+s.play.sid+'\n')
-        send(peer,'session',{...state(s),channel,message:preview?'':crowd.message(s.play.id),roster:registry(preview),registryNotice:data.registryNotice})
+        send(peer,'session',{...state(s),channel,message:preview?'':crowd.message(s.play.id),
+          username:preview?'':crowd.username(s.play.id),roster:registry(preview),registryNotice:data.registryNotice})
         res.write('data: '+peer.count+'\n\n')
         tick()
         return
@@ -232,13 +233,13 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
         crowd.acknowledge(s.play.id)
         return finish(204)
       }
-      if(req.method==='POST'&&(action==='message'||action==='nearby')){
+      if(req.method==='POST'&&(action==='message'||action==='username'||action==='nearby')){
         const channel=req.headers['x-play']
         const peer=s.peers.get(channel)
-        if(!peer||s.preview||(action==='message'&&!s.play.id))return finish(403)
+        if(!peer||s.preview||(action!=='nearby'&&!s.play.id))return finish(403)
         // Bound the body before buffering. Browser string uploads have a known length.
         const size=Number(req.headers['content-length'])
-        if(!Number.isInteger(size)||size>(action==='message'?320:3000))return finish(413)
+        if(!Number.isInteger(size)||size>(action==='nearby'?3000:320))return finish(413)
         const chunks=[]
         for await(const chunk of req)chunks.push(chunk)
         if(!s.peers.has(channel))return finish(403)
@@ -254,14 +255,18 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
           peer.nearby=new Set(ids)
           send(peer,'nearby',crowd.messages(ids))
         }else{
-          const text=messageText(body)
-          if(text===null)return finish(400)
-          if(clock()<s.nextEdit)return finish(429)
-          s.nextEdit=clock()+1000
-          const id=s.play.id
-          crowd.setMessage(id,text)
+          const id=s.play.id,rename=action==='username'
+          const value=rename?usernameText(body,id):messageText(body)
+          if(value===null)return finish(400)
+          const limit=rename?'nextRename':'nextEdit'
+          if(clock()<s[limit])return finish(429)
+          s[limit]=clock()+1000
+          if(rename){
+            if(!crowd.setUsername(id,value))return finish(409)
+          }else crowd.setMessage(id,value)
+          const speech={id,text:crowd.message(id),username:crowd.username(id)}
           for(const listener of streams){
-            if(listener.s===s||listener.nearby?.has(id))send(listener,'speech',{id,text})
+            if(listener.s===s||listener.nearby?.has(id))send(listener,'speech',speech)
           }
         }
         return finish(204)
@@ -289,7 +294,11 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
         return finish(204)
       }
       if(!get)return finish(405)
-      if(action==='roster')return json(registry(s.preview))
+      if(action==='roster'){
+        const roster=registry(s.preview)
+        if(!s.preview)roster.usernames=crowd.usernames(roster.ids)
+        return json(roster)
+      }
       if(action==='help')return json(helpContent(data))
       if(inboxRoute.test(action)){
         const content=inboxContent(data,s.play.messageOffset,action)

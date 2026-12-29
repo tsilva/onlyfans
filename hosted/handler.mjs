@@ -50,24 +50,26 @@ async function stream(res,update,address,cookie){
     send('session',{...state,portraitBatch:4})
     send('',initial)
     if(!state.id)send('blown',state.allocation.blown)
-    let lastCount=initial,lastMessages='[]',lastBlown=state.allocation?.blown,lastOwn=state.message
+    let lastCount=initial,lastMessages='[]',lastBlown=state.allocation?.blown,lastOwn=state.message,lastName=state.username
     // The opening snapshot already contains the first heartbeat.
     await delay(700,null,{signal:stop.signal})
     while(!res.destroyed&&Date.now()<deadline){
       const pulse=await update(sid,channel,'pulse',lastCount)
-      const {events,total,nearby,blown,id,message}=pulse
+      const {events,total,nearby,blown,id,message,username}=pulse
       for(const [name,value] of Object.entries(events))send(name,value)
       if(!id&&blown!==lastBlown)send('blown',blown)
       if(lastCount!==total)send('',total)
-      if(lastOwn!==message)send('speech',{id,text:message})
+      const changed=lastOwn!==message||lastName!==username
+      if(changed)send('speech',{id,text:message,username})
       const messages=JSON.stringify(nearby)
       const wait=nextDelay(pulse,Object.keys(events).length>0||lastCount!==total||
-        (!id&&blown!==lastBlown)||lastOwn!==message||messages!==lastMessages)
+        (!id&&blown!==lastBlown)||changed||messages!==lastMessages)
       if(messages!==lastMessages)send('nearby',nearby)
       lastMessages=messages
       lastCount=total
       lastBlown=blown
       lastOwn=message
+      lastName=username
       res.write(': heartbeat\n\n')
       await delay(wait,null,{signal:stop.signal})
     }
@@ -155,10 +157,10 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
           requireState(await guard.verify(input.token,challenge),422)
           return json(await update(sid,channel,'verified',{challenge,device:input.device}))
         }
-        const text=action==='message'||action==='nearby'
+        const text=action==='message'||action==='username'||action==='nearby'
         requireState(text||['start','stop','pause','resume','acknowledge','close'].includes(action)||/^read\/[1-9]\d{0,15}$/.test(action)||
           action.startsWith('shown/')&&uuid.test(action.slice(6)))
-        await update(sid,channel,action,text?await body(req,action==='message'?320:3000):undefined)
+        await update(sid,channel,action,text?await body(req,action==='nearby'?3000:320):undefined)
         return finish(204)
       }
       requireState(get,405)
@@ -203,7 +205,7 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
         requireState(value)
         return json(value)
       }
-      if(action==='roster')return json({size:store.order.length,ids:content.ids})
+      if(action==='roster')return json({size:store.order.length,ids:content.ids,usernames:content.usernames??{}})
       if(portrait){
         const row=content.face
         const face=store.byKey.get(row?.portrait)

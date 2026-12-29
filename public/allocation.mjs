@@ -1,3 +1,5 @@
+import {defaultUsername} from './speech.mjs'
+
 const $=selector=>document.querySelector(selector)
 const register=$('#roster'),sheets=$('.sheets'),notice=$('#assignment')
 const file=$('#profile'),back=$('#profile .back'),find=$('#profile .dismiss')
@@ -32,17 +34,17 @@ export function presenterFile(profile,src){
   fillFile(profile)
   openFile(src,profile.label??'')
 }
-async function fanFile(src,id,mine,go){
+async function fanFile(src,id,label,mine,go){
   reading?.abort()
   find.hidden=false
-  find.textContent=mine?'Edit my message':'Find in crowd'
+  find.textContent=mine?'Edit name & message':'Find in crowd'
   find.onclick=()=>{
     file.close()
     register.close()
     go(id)
   }
-  fillFile({name:'Fan #'+id,identity:'Retrieving file…',bio:''})
-  openFile(src,'FAN #'+id,mine)
+  fillFile({name:label,identity:'Retrieving file…',bio:''})
+  openFile(src,label,mine)
   reading=new AbortController()
   const {signal}=reading
   try{
@@ -65,7 +67,7 @@ const lazy=new IntersectionObserver(entries=>{
   }
 },{root:sheets})
 // The stream supplies the slot order before the count becomes clickable.
-export function roster(base,mine,{size,ids},go){
+export function roster(base,mine,{size,ids},handle,go){
   const message=$('.recruit>span')
   message.hidden=!message.textContent||ids.length===size
   if(sheets.dataset.base!==base){
@@ -78,7 +80,14 @@ export function roster(base,mine,{size,ids},go){
     const id=ids[i]
     const existing=sheets.children[i]
     if(!id&&existing?.disabled)return existing
-    if(id&&existing?.dataset.fan===String(id)&&existing.classList.contains('mine')===(mine===id))return existing
+    const name=id&&handle(id)
+    const caption=name+(mine===id?' · You':'')
+    const description='View profile of '+name+(mine===id?', you':'')
+    if(id&&existing?.dataset.fan===String(id)&&existing.classList.contains('mine')===(mine===id)){
+      existing.lastElementChild.textContent=caption
+      existing.setAttribute('aria-label',description)
+      return existing
+    }
     const button=document.createElement('button'),label=document.createElement('small')
     if(id){
       button.dataset.fan=id
@@ -91,10 +100,10 @@ export function roster(base,mine,{size,ids},go){
       button.append(img)
       lazy.observe(img)
       button.classList.toggle('mine',mine===id)
-      button.onclick=()=>fanFile(img.dataset.src,id,button.classList.contains('mine'),go)
+      button.onclick=()=>fanFile(img.dataset.src,id,handle(id),button.classList.contains('mine'),go)
       button.setAttribute('aria-haspopup','dialog')
-      button.setAttribute('aria-label','View profile of fan '+id+(mine===id?', you':''))
-      label.textContent='#'+id+(mine===id?' · You':'')
+      button.setAttribute('aria-label',description)
+      label.textContent=caption
     }else{
       button.disabled=true
       button.append($('#silhouette').content.cloneNode(true))
@@ -168,10 +177,10 @@ export function mailbox(visibility,command){
     stamp.textContent=count>offset?'1 unread':'Up to date'
     if(!subjects.length)body.textContent='No messages yet.'
     for(let i=subjects.length-1;i>=0;i--){
-      const row=document.createElement('button'),label=document.createElement('small')
-      if(i===offset)row.className='unread'
-      label.textContent=i===offset?'NEW':'#'+(i+1)
-      row.append(label,subjects[i])
+      const row=$('#mail-row').content.firstElementChild.cloneNode(true),unread=i===offset
+      if(unread)row.className='unread'
+      row.querySelector('svg').setAttribute('aria-label',unread?'Unread':'Read')
+      row.append(subjects[i])
       row.onclick=()=>load(i+1)
       body.append(row)
     }
@@ -347,11 +356,11 @@ export async function present(id,letter,visible,onShow){
   const {base,channel}=session
   const img=$('#assignment .mug img')
   img.src=base+'portrait/'+id
-  img.alt='Fan #'+id
+  img.alt='@'+defaultUsername(id)
   try{await img.decode()}catch{/* The number still identifies this assignment. */}
   presenting=false
   if(channel!==session.channel||!visible())return
-  $('#assignment .mug strong').textContent='FAN #'+id
+  $('#assignment .mug strong').textContent=img.alt
   $('#assignedTitle').textContent=letter.title??''
   $('#assignment .stamp').textContent=letter.stamp??''
   $('#assignment .dismiss').textContent=letter.dismiss??'Close'

@@ -32,7 +32,10 @@ export async function readContent(pool,owner,sid,now,{media,portrait,roster,port
       (SELECT json_agg(json_build_object('id',id,'portrait',portrait,'slot',slot))
         FROM fan_game.claims WHERE id=ANY($9::int[])) END AS faces,
     CASE WHEN $7::boolean AND c.assets IS NOT NULL THEN
-      ARRAY(SELECT id FROM fan_game.claims WHERE slot IS NOT NULL ORDER BY slot) END AS ids
+      ARRAY(SELECT id FROM fan_game.claims WHERE slot IS NOT NULL ORDER BY slot) END AS ids,
+    CASE WHEN $7::boolean AND c.assets IS NOT NULL THEN
+      (SELECT json_object_agg(id,username) FROM fan_game.usernames JOIN fan_game.claims USING(id)
+        WHERE slot IS NOT NULL) END AS usernames
   FROM visitor LEFT JOIN charged c ON true`,[owner,sid,now,sessionLifetime,media,portrait,roster,portraits?.length??1,portraits])
   return rows[0]
 }
@@ -51,20 +54,23 @@ export async function transaction(pool,work){
 }
 
 export async function prepare(pool,data){
-  // One snapshot of the immutable salt and allocated slots. Only an empty
-  // database needs the bootstrap lock shared with first-time allocation.
-  const snapshot=()=>pool.query(`SELECT salt,slot,portrait FROM fan_game.registry
+  // Bootstrap new and pre-username registers under the allocation lock.
+  const snapshot=()=>pool.query(`SELECT salt,slot,portrait,to_regclass('fan_game.usernames') AS installed
+    FROM fan_game.registry
     LEFT JOIN fan_game.claims ON slot IS NOT NULL ORDER BY slot`)
-  const {rows}=await snapshot().catch(async error=>{
+  let result=await snapshot().catch(error=>{
     if(error.code!=='42P01')throw error
+  })
+  if(!result?.rows[0]?.installed){
     const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8')
     await transaction(pool,async db=>{
       await db.query('SELECT pg_advisory_xact_lock(86421893)')
-      if(!(await db.query("SELECT to_regclass('fan_game.registry') AS installed")).rows[0].installed)
+      if(!(await db.query("SELECT to_regclass('fan_game.usernames') AS installed")).rows[0].installed)
         await db.query(schema)
     })
-    return snapshot()
-  })
+    result=await snapshot()
+  }
+  const {rows}=result
   const {salt}=rows[0]
   const digest=(kind,value)=>createHmac('sha256',salt).update(kind+'|'+value).digest('hex')
   const byKey=new Map(data.portraits.map(p=>[p.key,p]))
@@ -109,12 +115,14 @@ export async function player(db,owner,create,pulseChannel,lastCount){
     const {rows:[current]}=await db.query(`SELECT total,
       CASE WHEN total IS DISTINCT FROM $3::int THEN
         ARRAY(SELECT id FROM fan_game.claims WHERE slot IS NOT NULL ORDER BY slot) END AS roster,
-      (SELECT json_agg(json_build_object('id',id,'text',message) ORDER BY id)
-        FROM fan_game.claims WHERE id=ANY($2::int[]) AND message<>'') AS nearby,
-      (SELECT row_to_json(c) FROM (SELECT id,unread,message FROM fan_game.claims WHERE owner=$1) c) AS claim
+      (SELECT json_agg(json_build_object('id',id,'text',message,'username',coalesce(username,'')) ORDER BY id)
+        FROM fan_game.claims LEFT JOIN fan_game.usernames USING(id)
+        WHERE id=ANY($2::int[]) AND (message<>'' OR username IS NOT NULL)) AS nearby,
+      (SELECT row_to_json(c) FROM (SELECT id,unread,message,coalesce(username,'') AS username
+        FROM fan_game.claims LEFT JOIN fan_game.usernames USING(id) WHERE owner=$1) c) AS claim
       FROM (SELECT coalesce(max(id),0) AS total FROM fan_game.claims) population`,
       [owner,ids,lastCount])
-    return {id:0,message:'',...row,...current.claim,total:current.total,roster:current.roster,nearby:current.nearby??[]}
+    return {id:0,message:'',username:'',...row,...current.claim,total:current.total,roster:current.roster,nearby:current.nearby??[]}
   }
   const claim=(await db.query('SELECT id,unread,message FROM fan_game.claims WHERE owner=$1',[owner])).rows[0]
   return {id:0,message:'',...row,...claim}

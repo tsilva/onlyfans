@@ -6,13 +6,17 @@ With Node.js 24.2 or newer, run `npm ci`, then `npm run dev -- --port auto`. Ope
 
 Hold and drag to aim, or press Space. Scroll, drag with two fingers or use the arrow keys to move. Press Home to return. Hover over the fan or focus it with Tab to inspect it. Press Escape to dismiss the tooltip. Use the speaker button to mute or unmute sound.
 
+Your face and its label appear together once the portrait loads. With reduced motion enabled, the face appears immediately without the pop animation.
+
 Local sample previews such as `?preview=16`, `?preview=64` or `?preview=16&model=wide` use temporary state. They leave the visitor register untouched.
 
 ## Session and privacy
 
 Keep the original browser cookie to return to the same session and edit your public message. Switching networks preserves ownership. The server stores a salted cookie digest. Neither IP addresses nor shared links grant ownership. Deleting the cookie loses access. Older registrations remain visible.
 
-Public messages are plain text and appear without moderation. Edits save automatically. Press Enter or tap outside the bubble to finish. Clear the text to remove it. Only the owner can edit a message. The server stores messages separately from progress.
+Select your portrait or badge to edit your public message. Tap the pencil or username in the lower left of the bubble to change your handle. Edits save automatically. Press Enter or tap outside the bubble to finish. Clearing the message removes it. Clearing the username restores your numbered handle, such as `@fan001`. Your fan number and shared links stay the same.
+
+Custom usernames accept 1 to 16 letters (A-Z, a-z), digits or underscores. They are unique regardless of case. The game reserves `fan` followed by digits for numbered handles. Usernames and messages are public and appear without moderation. Only the owner can edit them. The server stores both separately from progress.
 
 The server shares one clock across visible tabs. It pauses when all tabs are hidden, disconnected or showing a dialog. Progress and read positions persist across reconnects. A preview starts over on reload.
 

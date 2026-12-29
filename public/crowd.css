@@ -264,12 +264,24 @@ dialog .stamp{white-space:pre-line}
   padding:0;background:transparent;border:0;outline:none;color:var(--ink);caret-color:#ac2812;
   user-select:text;-webkit-user-select:text
 }
-#message::selection{background:#ffce48;color:var(--ink)}
-.feedback{
-  display:flex;justify-content:flex-end;align-items:center;gap:.65em;margin-top:.4em;
+:is(#message,#username)::selection{background:#ffce48;color:var(--ink)}
+.feedback,#signature,#editor [role=status]{
   color:#74523b;font:bold max(11px,.64em)/1.2 'Courier New',monospace
 }
-#save-state{color:#98270f}
+#signature{display:block;text-align:left;margin-top:.4em}
+#bubble.editing #signature{display:none}
+.feedback,.byline{display:flex;align-items:center}
+.feedback{justify-content:space-between;gap:.65em;margin-top:.25em}
+.byline{min-width:0;cursor:text;min-height:2em}
+.byline svg{width:1.15em;margin-right:.37em;flex:none}
+#username{
+  width:16ch;min-width:0;background:transparent;border:0;padding:0;outline:none;
+  color:inherit;font:inherit;caret-color:#ac2812;user-select:text;-webkit-user-select:text
+}
+.byline:focus-within{box-shadow:0 1px currentColor;color:#98270f}
+#username::placeholder{color:#74523b;opacity:.65}
+#editor [role=status]{color:#98270f}
+#length{white-space:nowrap}
 @media(min-width:851px) and (max-width:1050px) and (min-aspect-ratio:1/1){
   .controls{gap:4px}
   .controls :is(button,a){width:min(3.9vw,38px)}
@@ -280,6 +292,9 @@ dialog .stamp{white-space:pre-line}
   .controls :is(button,a){width:clamp(31px,9.3vw,39px)}
   #count{font-size:clamp(11px,3.55vw,15px)}
   #count>span{padding-inline:.5em}
+}
+@media(max-width:440px) and (orientation:landscape){
+  header{top:calc(max(10px,env(safe-area-inset-top)) + 48px)}
 }
 
 /* The count doubles as the register's paper tab. */
@@ -295,10 +310,12 @@ dialog .stamp{white-space:pre-line}
 #mail-title{outline:none;text-wrap:balance;font-size:1.7em}
 #inbox .mail-body{margin:1em 0}
 #inbox p{line-height:1.4;white-space:pre-line;user-select:text;-webkit-user-select:text}
-#inbox .mail-body button{display:flex;align-items:baseline;gap:.8em;width:100%;text-align:left;padding:.8em .25em;
+#inbox .mail-body button{display:flex;align-items:center;gap:.55em;width:100%;text-align:left;padding:.8em .25em;
   font:1.08em/1.2 Georgia,serif}
 #inbox .mail-body button+button{border-top:1px dashed #6e512f}
-#inbox .mail-body small{font:bold .72em 'Courier New',monospace;color:var(--wax)}
+#inbox .mail-body svg{flex:none;width:1.15em;color:#74523b}
+#inbox .unread svg{color:var(--wax)}
+#inbox .unread .opened,#inbox button:not(.unread) .sealed{display:none}
 #inbox .mail-body .unread{font-weight:bold;background:#e1b15040}
 #inbox .mail-body button:hover,#inbox .back:hover,.mail-error{color:var(--wax)}
 #inbox .back{text-decoration:underline;text-underline-offset:.2em;padding:.6em 0}
@@ -367,7 +384,10 @@ dialog .stamp{white-space:pre-line}
 .sheets button:enabled:hover{rotate:-3deg;background:white}
 .sheets :is(img,svg){aspect-ratio:1;object-fit:contain}
 .sheets svg{opacity:.7}
-.sheets small{display:block;font:inherit;font-size:.81em}
+.sheets small{display:block;font:inherit;font-size:.81em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sheets button{min-width:0}
+.file-body figcaption{overflow-wrap:anywhere}
+#profile .mug{max-width:100%}
 #assignment{width:min(86vw,24em)}
 .mug{background:var(--ivory);border:1px solid #7d44225c;box-shadow:2px 3px 1px #68472850;width:fit-content;margin:1em auto;rotate:4deg;padding:.3em .6em}
 .mug img{width:min(9em,25dvh);aspect-ratio:1;object-fit:contain;filter:var(--shadow)}

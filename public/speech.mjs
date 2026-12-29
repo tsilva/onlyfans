@@ -1,6 +1,16 @@
 import {clamp} from './layout.mjs'
 
 export const messageLimit=40
+export const usernameLimit=16
+export const defaultUsername=id=>'fan'+String(id).padStart(3,'0')
+
+// Empty restores the generated handle. Reserve numbered names for their owners.
+export function usernameText(raw,id){
+  const trimmed=raw.trim(),name=trimmed.replace(/^@/,'')
+  if(!trimmed||name.toLowerCase()===defaultUsername(id))return ''
+  if(!name||name.length>usernameLimit||/[^a-zA-Z0-9_]/.test(name)||/^fan\d+$/i.test(name))return null
+  return name
+}
 
 // Count Unicode code points so a supplementary character uses one slot.
 export function messageText(raw){
@@ -40,7 +50,7 @@ export function autosave(write,report){
       clearTimeout(timer)
     }else if((status===429||status===0||status>=500)&&retries++<3){
       schedule(1100*retries)
-    }else report('Not saved')
+    }else report(status===409?'Name taken':'Not saved')
   }
   return {
     get draft(){return draft},

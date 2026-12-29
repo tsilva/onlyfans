@@ -12,7 +12,7 @@ import {join} from 'node:path'
 import {openCrowd} from './crowd.mjs'
 import {discoveryOrder,interleave} from './roster.mjs'
 import {arrange,appliance,overFan,magnify} from './public/layout.mjs'
-import {chatter,messageText,bubblePosition,autosave} from './public/speech.mjs'
+import {defaultUsername,usernameText,chatter,messageText,bubblePosition,autosave} from './public/speech.mjs'
 import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion} from './public/motion.mjs'
 
 import {world,seat,fanAt,edgeDrive} from './public/world.mjs'
@@ -120,6 +120,28 @@ test('a fan gets one short, printable line, counted after Unicode normalization'
   assert.equal(messageText('e\u0301'.repeat(40)),'é'.repeat(40))
   assert.equal(messageText('🌬'.repeat(41)),null)
   for(const text of ['a\nb','a\u2028b','\u200b','a\u202eb','\0'])assert.equal(messageText(text),null)
+})
+test('custom handles stay unique even without a message and can be released',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'fan-test-'))
+  const crowd=openCrowd(dir,[{index:0,key:'a'},{index:1,key:'b'}])
+  t.after(()=>{crowd.close();rmSync(dir,{recursive:true})})
+  const first=register(crowd),second=register(crowd)
+  assert(crowd.setUsername(first.id,'Breeze'))
+  assert(crowd.setUsername(second.id,'Gust'))
+  assert.equal(crowd.setUsername(second.id,'breeze'),false)
+  assert.equal(crowd.username(second.id),'Gust')
+  assert.deepEqual(crowd.usernames([first.id]),{1:'Breeze'})
+  assert.deepEqual(crowd.messages([first.id]).map(row=>({...row})),[{id:1,text:'',username:'Breeze'}])
+  assert(crowd.setUsername(first.id,''))
+  assert.deepEqual(crowd.messages([first.id]),[])
+  assert(crowd.setUsername(second.id,'Breeze'))
+})
+test('fan handles retain every digit and numbered names belong to their original fan',()=>{
+  assert.deepEqual([1,42,999,1000].map(defaultUsername),['fan001','fan042','fan999','fan1000'])
+  assert.equal(usernameText(' @A_name9 ',1),'A_name9')
+  assert.equal(usernameText('a'.repeat(16),1),'a'.repeat(16))
+  for(const name of ['','   ','@fan001','FAN001'])assert.equal(usernameText(name,1),'')
+  for(const name of ['@','@@test','two words','<b>','FaN002','fan1000','a'.repeat(17)])assert.equal(usernameText(name,1),null)
 })
 test('speech saves the latest draft after a pause and clearing it removes the message',async t=>{
   t.mock.timers.enable({apis:['setTimeout']})

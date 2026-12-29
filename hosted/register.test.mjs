@@ -138,12 +138,19 @@ test('disposable PostgreSQL register across workers',async t=>{
     const {ownership:assigned}=(await winner('pulse')).events
     assert.equal(assigned.id,1)
     assert.deepEqual(assigned.allocation.letter,data.assignment)
+    await assert.rejects(other('username','test'),{status:403})
+    // Reopen a register from before usernames, with a claim already present.
+    await pools[0].query('DROP TABLE fan_game.usernames')
+    await Promise.all(pools.map(p=>prepare(p,data)))
+    await assert.rejects(winner('username','fan002'),{status:400})
+    await winner('username','North')
+    await assert.rejects(winner('username','spam'),{status:429})
     await winner('message','Hello')
     await other('nearby','1,2')
     const pulse=await other('pulse',1,a)
     assert.equal(pulse.events.roster,undefined)
     assert.equal(pulse.total,1)
-    assert.deepEqual(pulse.nearby,[{id:1,text:'Hello'}])
+    assert.deepEqual(pulse.nearby,[{id:1,text:'Hello',username:'North'}])
     now+=5000
     const {events:{transition}}=await winner('pulse',null,a)
     assert.ok(transition.ticket)
@@ -216,7 +223,7 @@ test('disposable PostgreSQL register across workers',async t=>{
       assert.equal((await request(1,'/events/'+randomUUID()+'/roster',{headers})).statusCode,404)
       // Register reads use the session cookie and ID, even on another worker.
       for(const roster of await Promise.all([register(0),register(1)]))
-        assert.deepEqual(roster,{size:3,ids:[1]})
+        assert.deepEqual(roster,{size:3,ids:[1],usernames:{1:'North'}})
       assert.equal((await get('portrait/2')).statusCode,404)
       assert.equal((await get('portrait/2/profile')).statusCode,404)
       const profile=await get('portrait/1/profile')
@@ -250,7 +257,15 @@ test('disposable PostgreSQL register across workers',async t=>{
       now+=2000
       assert.deepEqual(JSON.parse(await read(await claim('ok'))),{id:2})
       for(const roster of await Promise.all([register(0),register(1)]))
-        assert.deepEqual(roster,{size:3,ids:[1,2]})
+        assert.deepEqual(roster,{size:3,ids:[1,2],usernames:{1:'North'}})
+      assert.equal((await post('username','north')).statusCode,409)
+      assert.equal((await post('username','West')).statusCode,204)
+      assert.deepEqual((await register(0)).usernames,{1:'North',2:'West'})
+      now+=1000
+      assert.equal((await post('username','')).statusCode,204)
+      assert.deepEqual((await register(1)).usernames,{1:'North'})
+      now+=1000
+      assert.equal((await post('username','West')).statusCode,204)
       assert.equal(state.portraitBatch,4)
       for(const path of ['1','1,1','2,3','1,02','1,2147483648','1,2,3,4,5','1,2/detail'])
         assert.equal((await get('portraits/'+path)).statusCode,404)
@@ -278,6 +293,7 @@ test('disposable PostgreSQL register across workers',async t=>{
         const reload=await request(i%2,'/events',{headers:{cookie}})
         const back=await opening(reload)
         assert.equal(back.id,2)
+        assert.equal(back.username,'West')
         assert.equal(back.messageOffset,1)
         assert.equal(back.sid,state.sid)
         assert.notEqual(back.channel,state.channel)

@@ -66,6 +66,10 @@ export function openCrowd(dir,portraits,schedule){
         id INTEGER PRIMARY KEY REFERENCES claims(id),
         text TEXT NOT NULL CHECK(length(text) BETWEEN 1 AND ${messageLimit})
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS usernames (
+        id INTEGER PRIMARY KEY REFERENCES claims(id),
+        username TEXT NOT NULL UNIQUE COLLATE NOCASE
+      ) STRICT;
       CREATE TRIGGER IF NOT EXISTS seed_new_fan AFTER INSERT ON claims
       BEGIN
         INSERT INTO fan_seeds (id,seed) VALUES (NEW.id,random() & 4294967295);
@@ -114,7 +118,14 @@ export function openCrowd(dir,portraits,schedule){
   const seed=db.prepare('SELECT seed FROM fan_seeds WHERE id=?')
   const progress=db.prepare('SELECT state FROM progress WHERE id=?')
   const message=db.prepare('SELECT text FROM messages WHERE id=?')
-  const nearby=db.prepare('SELECT id,text FROM messages WHERE id IN (SELECT value FROM json_each(?))')
+  const username=db.prepare('SELECT username FROM usernames WHERE id=?')
+  const rename=db.prepare(`INSERT INTO usernames VALUES (?,?)
+    ON CONFLICT(id) DO UPDATE SET username=excluded.username`)
+  const reset=db.prepare('DELETE FROM usernames WHERE id=?')
+  const names=db.prepare('SELECT id,username FROM usernames WHERE id IN (SELECT value FROM json_each(?))')
+  const nearby=db.prepare(`SELECT id,coalesce(text,'') AS text,coalesce(username,'') AS username
+    FROM claims LEFT JOIN messages USING(id) LEFT JOIN usernames USING(id)
+    WHERE id IN (SELECT value FROM json_each(?)) AND (text IS NOT NULL OR username IS NOT NULL)`)
   const say=db.prepare('INSERT INTO messages VALUES (?,?) ON CONFLICT(id) DO UPDATE SET text=excluded.text')
   const clear=db.prepare('DELETE FROM messages WHERE id=?')
   const save=db.prepare(`INSERT INTO progress VALUES (?,?)
@@ -144,6 +155,18 @@ export function openCrowd(dir,portraits,schedule){
     },
     fanSeed(id){return seed.get(id)?.seed},
     message(id){return message.get(id)?.text??''},
+    username(id){return username.get(id)?.username??''},
+    usernames(ids){return Object.fromEntries(names.all(JSON.stringify(ids)).map(row=>[row.id,row.username]))},
+    setUsername(id,name){
+      try{
+        if(name)rename.run(id,name)
+        else reset.run(id)
+        return true
+      }catch(error){
+        if(error.errcode===2067)return false // SQLITE_CONSTRAINT_UNIQUE
+        throw error
+      }
+    },
     messages(ids){return nearby.all(JSON.stringify(ids))},
     setMessage(id,text){
       if(text)say.run(id,text)
