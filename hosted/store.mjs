@@ -56,8 +56,9 @@ export async function transaction(pool,work){
 }
 
 export async function prepare(pool,data){
-  // Bootstrap new and pre-username registers under the allocation lock.
-  const snapshot=()=>pool.query(`SELECT salt,slot,portrait,to_regclass('fan_game.usernames') AS installed
+  // Bootstrap missing tables under the allocation lock.
+  const installed="to_regclass('fan_game.usernames') IS NOT NULL AND to_regclass('fan_game.interactions') IS NOT NULL"
+  const snapshot=()=>pool.query(`SELECT salt,slot,portrait,${installed} AS installed
     FROM fan_game.registry
     LEFT JOIN fan_game.claims ON slot IS NOT NULL ORDER BY slot`)
   let result=await snapshot().catch(error=>{
@@ -67,7 +68,7 @@ export async function prepare(pool,data){
     const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8')
     await transaction(pool,async db=>{
       await db.query('SELECT pg_advisory_xact_lock(86421893)')
-      if(!(await db.query("SELECT to_regclass('fan_game.usernames') AS installed")).rows[0].installed)
+      if(!(await db.query('SELECT '+installed+' AS installed')).rows[0].installed)
         await db.query(schema)
     })
     result=await snapshot()

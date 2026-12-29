@@ -726,7 +726,9 @@ test('a scene loads its image before interaction and releases screen text only o
   const activate={method:'POST',headers:{'X-Interact':'1'}}
   const active=await get(entry.path,activate)
   const {title,path,...text}=entry
-  assert.deepEqual(await active.json(),text)
+  const keys=readFileSync(new URL('./keys.wav',import.meta.url)).toString('base64')
+  assert.ok(!html.includes(keys))
+  assert.deepEqual(await active.json(),{...text,keys})
   assert.equal(active.headers.get('set-cookie'),null)
   const framed=await serve(t,false,{...sample,data:config({...scene,frame})})
   const bytes=await sample.read(frame)
@@ -734,7 +736,7 @@ test('a scene loads its image before interaction and releases screen text only o
   assert.ok(!initial.includes(frame)&&!initial.includes(bytes.toString('base64')))
   const response=await framed.get(entry.path,activate)
   assert.match(response.headers.get('cache-control'),/no-store/)
-  assert.deepEqual(await response.json(),{...text,frame:bytes.toString('base64')})
+  assert.deepEqual(await response.json(),{...text,keys,frame:bytes.toString('base64')})
   assert.deepEqual(progress(),[])
 })
 
@@ -777,6 +779,50 @@ test('personal scenes require an assignment and return one selected response at 
     assert.equal(reply.portrait,Buffer.from(portrait).toString('base64'))
     assert.equal(reply.replies,undefined)
   }
+})
+
+test('conversation progress belongs to the player and only one exchange is served',async t=>{
+  const [entry]=sample.data.screens
+  const outline=[[1,1],[9,1],[1,8]]
+  const exchanges=[{question:'Which ink?',reply:'Violet.'},{reply:'Proof approved.'}]
+  const conversation={id:'proof',speaker:'Printer',outline,exchanges}
+  const action={area:[0,50,100,50],action:'Proof',lines:['Check ink.'],conversation}
+  const scene={area:[0,0,100,50],action:'Print',src:sample.data.portraits[0].src,
+    alt:'Plate',requiresFace:true,dialogues:[action]}
+  const data={...sample.data,screens:[{...entry,scene}]}
+  for(const changes of [{exchanges:[]},{exchanges:[{reply:''}]},{outline:[[0,1]]},{speaker:null}]){
+    action.conversation={...conversation,...changes}
+    assert.throws(()=>validate(data),/Invalid screen/)
+  }
+  action.conversation=conversation
+  scene.dialogues.push(action)
+  assert.throws(()=>validate(data),/Duplicate conversation/)
+  scene.dialogues.pop()
+  validate(data)
+  const {connect,get,restart,advance}=await serve(t,false,{...sample,data})
+  async function join(device){
+    const player=await connect('',{},true)
+    await player.post('resume')
+    await player.post('start')
+    advance(unlockMs)
+    await player.post('stop')
+    assert.ok((await (await player.claim(device.repeat(32))).json()).id)
+    await player.reader.cancel()
+    return player.cookie
+  }
+  const ask=async cookie=>(await get(entry.path,{method:'POST',headers:{cookie,'X-Interact':'2'}})).json()
+  const first=await join('a')
+  const html=await (await get(entry.path,{headers:{cookie:first}})).text()
+  assert.ok(!html.includes(exchanges[0].question)&&!html.includes(exchanges[0].reply))
+  const initial=await ask(first)
+  assert.deepEqual(initial.lines,['Which ink?'])
+  assert.deepEqual(initial.response,{speaker:'Printer',outline,reply:'Violet.'})
+  assert.ok(initial.portrait&&!JSON.stringify(initial).includes(exchanges[1].reply))
+  await restart()
+  const end={lines:[],response:{speaker:'Printer',outline,reply:'Proof approved.'}}
+  assert.deepEqual(await ask(first),end)
+  assert.deepEqual(await ask(first),end)
+  assert.deepEqual((await ask(await join('b'))).lines,initial.lines)
 })
 
 test('a session cannot retrieve a pending item early or replay a receipt',async t=>{

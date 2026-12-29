@@ -121,6 +121,11 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
   const screen=screenReader(data,artwork,async cookie=>{
     const {rows}=await pool.query('SELECT portrait FROM fan_game.claims WHERE owner=$1',[store.digest('owner',cookie)])
     return store.byKey.get(rows[0]?.portrait)
+  },async(cookie,item,last)=>{
+    const {rows}=await pool.query(`INSERT INTO fan_game.interactions AS i(owner,item,step) VALUES($1,$2,0)
+      ON CONFLICT(owner,item) DO UPDATE SET step=least(i.step+1,$3) RETURNING step`,
+      [store.digest('owner',cookie),item,last])
+    return rows[0].step
   })
   const inspect=debugReader(data,store.order,artwork,clock)
   const transition=sessions(pool,data,store,guard,clock)

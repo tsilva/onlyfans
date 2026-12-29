@@ -74,7 +74,7 @@ dialog::backdrop{background:#160c031f}
   background:repeating-linear-gradient(115deg,#613d110b 0 1px,transparent 1px 4px),var(--paper)}
 #cameo{grid-row:1/4;aspect-ratio:1;display:grid;place-items:center;background:radial-gradient(#ffe49c,#d9964d);
   border:4px double var(--ink);border-radius:50%;box-shadow:0 0 0 2px #b2793a}
-#cameo img{width:94%;height:94%;object-fit:contain;filter:drop-shadow(0 2px 1px #331e12aa)}
+#cameo :is(img,canvas){width:94%;height:94%;object-fit:contain;filter:drop-shadow(0 2px 1px #331e12aa)}
 #next b,#advance{font:900 clamp(12px,1.8vmin,16px)/1.2 'Courier New',monospace;text-transform:uppercase;letter-spacing:.13em}
 #next b{color:#8e2918}
 #line{font:600 clamp(17px,2.7vmin,25px)/1.3 Georgia,serif}
@@ -100,9 +100,9 @@ dialog::backdrop{background:#160c031f}
 <body>
 <div id="scene" hidden>
   <div id="picture"><img alt=""></div>
-  <dialog aria-labelledby="line">
+  <dialog aria-labelledby="speaker line">
     <button id="next" autofocus>
-      <span id="cameo"><img alt=""></span><b>You</b>
+      <span id="cameo"><img alt=""><canvas hidden aria-hidden="true"></canvas></span><b id="speaker">You</b>
       <span id="line" aria-live="polite"></span><span id="advance"></span>
     </button>
   </dialog>
@@ -177,10 +177,15 @@ function submit(){
   else if(Object.hasOwn(replies,name))print(replies[name])
   else print(name+': '+unknown)
 }
-// A short switch click followed by the hollow impact of the key on the case.
 const sound=document.querySelector('#sound')
-let audio
-let stroke
+let audio,strokes,lastStroke=-1,lastTime=-1
+async function loadKeys(encoded){
+  try{
+    audio??=new AudioContext()
+    const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))
+    strokes=await audio.decodeAudioData(bytes.buffer)
+  }catch{sound.hidden=true}
+}
 function keyboard(){
   if(!window.AudioContext||sound.ariaPressed==='false')return
   try{
@@ -198,30 +203,19 @@ sound.onclick=()=>{
 }
 function clack(key){
   const ctx=keyboard()
-  if(!ctx)return
-  const heavy=key==='Enter'||key===' '
-  const pitch=key==='Enter'?0.68:heavy?0.79:key==='Backspace'?0.9:1
-  if(!stroke){
-    const buffer=ctx.createBuffer(1,Math.ceil(ctx.sampleRate*.095),ctx.sampleRate)
-    const samples=buffer.getChannelData(0)
-    let low=0
-    for(let i=0;i<samples.length;i++){
-      const t=i/ctx.sampleRate,u=t-.007,noise=Math.random()*2-1
-      low+=.35*(noise-low)
-      samples[i]=(.32*noise+.23*Math.sin(t*19800))*Math.exp(-t*630)
-      if(u>0)samples[i]+=(low*.63+Math.sin(6100*u)*.17)*Math.exp(-u*155)
-        +(.17*Math.sin(1460*u)+.1*Math.sin(2780*u))*Math.exp(-u*62)
-    }
-    stroke=buffer
-  }
+  if(!ctx||!strokes||ctx.currentTime-lastTime<.055)return
+  lastTime=ctx.currentTime
+  // Six recorded presses in equal slots. Reserve two for larger keys.
+  const slot=strokes.duration/6
+  const index=key==='Enter'?5:key===' '?4:(lastStroke+1+Math.floor(Math.random()*3))%4
+  if(index<4)lastStroke=index
   const source=ctx.createBufferSource()
-  source.buffer=stroke
-  source.playbackRate.value=pitch*(.95+Math.random()*.1)
+  source.buffer=strokes
   source.connect(ctx.destination)
-  source.start()
+  source.start(0,index*slot,slot)
 }
 input.addEventListener('input',event=>{
-  if(!event.isComposing)clack(event.inputType?.startsWith('delete')?'Backspace':event.data)
+  if(!event.isComposing&&event.inputType!=='insertFromPaste')clack(event.data)
 })
 input.addEventListener('keydown',event=>{
   if(event.isComposing)return
@@ -256,6 +250,7 @@ function showScreen(content){
   scene.hidden=true
   main.hidden=false
   if(content){
+    loadKeys(content.keys)
     if(content.frame)main.style.setProperty('--art','url("data:image/webp;base64,'+content.frame+'")')
     prompt=content.prompt
     unknown=content.unknown
@@ -270,15 +265,35 @@ function showScreen(content){
   bottom()
 }
 const dialog=document.querySelector('dialog'),next=document.querySelector('#next')
-function speak({portrait,flip,lines}){
-  const face=dialog.querySelector('img')
-  face.src='data:image/webp;base64,'+portrait
-  face.style.transform=flip?'scaleX(-1)':''
+function drawPortrait(canvas,outline){
+  const xs=outline.map(p=>p[0]),ys=outline.map(p=>p[1])
+  const x=Math.min(...xs),y=Math.min(...ys)
+  canvas.width=Math.max(...xs)-x
+  canvas.height=Math.max(...ys)-y
+  const ctx=canvas.getContext('2d')
+  ctx.translate(-x,-y)
+  ctx.beginPath()
+  for(const [px,py] of outline)ctx.lineTo(px,py)
+  ctx.clip()
+  ctx.drawImage(image,0,0)
+}
+function speak({portrait,flip,lines,response}){
+  const face=dialog.querySelector('img'),other=dialog.querySelector('canvas')
+  if(portrait){
+    face.src='data:image/webp;base64,'+portrait
+    face.style.transform=flip?'scaleX(-1)':''
+  }
+  if(response)drawPortrait(other,response.outline)
   let i=0
+  const count=lines.length+(response?1:0)
   next.onclick=()=>{
-    if(i===lines.length)return dialog.close()
-    document.querySelector('#line').textContent=lines[i++]
-    document.querySelector('#advance').textContent=i===lines.length?'Close ◆':'Next ▸'
+    if(i===count)return dialog.close()
+    const answering=i===lines.length
+    face.hidden=answering
+    other.hidden=!answering
+    document.querySelector('#speaker').textContent=answering?response.speaker:'You'
+    document.querySelector('#line').textContent=answering?response.reply:lines[i]
+    document.querySelector('#advance').textContent=++i===count?'Close ◆':'Next ▸'
   }
   next.onclick()
   dialog.showModal()

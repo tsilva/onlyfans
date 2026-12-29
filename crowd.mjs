@@ -62,6 +62,10 @@ export function openCrowd(dir,portraits,schedule){
         id INTEGER PRIMARY KEY REFERENCES claims(id),
         state TEXT NOT NULL CHECK(json_valid(state))
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS interactions (
+        id INTEGER REFERENCES claims(id), item TEXT, step INTEGER NOT NULL,
+        PRIMARY KEY(id,item)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS messages (
         id INTEGER PRIMARY KEY REFERENCES claims(id),
         text TEXT NOT NULL CHECK(length(text) BETWEEN 1 AND ${messageLimit})
@@ -114,6 +118,8 @@ export function openCrowd(dir,portraits,schedule){
     })
   }catch(error){db.close();throw error}
   const lookup=db.prepare('SELECT id FROM claims WHERE fingerprint=?')
+  const advance=db.prepare(`INSERT INTO interactions(id,item,step) VALUES (?,?,0)
+    ON CONFLICT(id,item) DO UPDATE SET step=min(step+1,?) RETURNING step`)
   const face=db.prepare('SELECT portrait FROM claims WHERE id=?')
   const seed=db.prepare('SELECT seed FROM fan_seeds WHERE id=?')
   const progress=db.prepare('SELECT state FROM progress WHERE id=?')
@@ -152,6 +158,10 @@ export function openCrowd(dir,portraits,schedule){
     assigned(cookie){
       const owner=lookup.get(fingerprint('browser:'+cookie))
       return owner&&this.portrait(owner.id)
+    },
+    interact(cookie,item,last){
+      const owner=lookup.get(fingerprint('browser:'+cookie))
+      return advance.get(owner.id,item,last).step
     },
     portrait(id){
       const row=face.get(id)

@@ -83,6 +83,10 @@ To require an interaction before displaying the text, add a `scene` with a priva
 
 Set `scene.requiresFace` to true for an assigned player view. Direct links use the existing browser cookie, even without an open game tab. Visitors without an assignment return home. The server checks artwork and actions separately. Personal scenes can define `dialogues`, each with an `area`, an `action` and nonempty `lines`. Targets brighten on hover, keyboard focus or touch. Activating one requests the selected response and player portrait. Use Tab and Enter to select a target, advance with a click or Enter, and dismiss with Escape. The speaker button on text screens toggles keyboard sounds.
 
+For a changing reply, add a `conversation` with a stable unique `id`, a `speaker`, an `outline` polygon of pixel coordinates in the original scene, and `exchanges`. Each exchange contains an optional player `question` followed by a `reply`. Each activation selects one exchange for the current player. The last repeats. Keep `lines` for compatibility with earlier readers.
+
+Keyboard feedback uses six trimmed, filtered recordings from [StavSounds’ Mechanical Keyboards](https://freesound.org/people/StavSounds/packs/42151/) (CC0, sounds 766632, 766633, 766634, 766637, 766638 and 766635 in playback order). The mono WAV contains equal 240 ms slots.
+
 Keep IDs, numeric indices, existing order and saved positions stable. Append new entries to ordered lists. Use paired WebPs for images with multiple resolutions. List storage-only WebPs in `archive`. They have no HTTP route. Keep drafts and source material outside the catalogue.
 
 For private editing, keep `catalogue.json` and its images under `.local/catalogue/`. Run `npm run catalogue:check` to verify the files, then `CATALOGUE_MODE=local npm run dev -- --port auto`. Keep source material, authoring scripts, catalogue files, secrets and registers out of Git, CI artifacts and public build directories.

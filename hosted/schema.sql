@@ -29,6 +29,12 @@ CREATE TABLE IF NOT EXISTS fan_game.usernames (
   username text NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS unique_username ON fan_game.usernames(lower(username));
+CREATE TABLE IF NOT EXISTS fan_game.interactions (
+  owner text REFERENCES fan_game.claims(owner),
+  item text,
+  step integer NOT NULL,
+  PRIMARY KEY(owner,item)
+);
 CREATE TABLE IF NOT EXISTS fan_game.limits (
   bucket text PRIMARY KEY,
   expires timestamptz NOT NULL,

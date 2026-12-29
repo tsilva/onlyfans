@@ -37,7 +37,8 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
   const {data}=catalogue
   checkNotices(data)
   const crowd=debug?null:openCrowd(dir,data.portraits,data.roster)
-  const screen=screenReader(data,key=>catalogue.read(key),cookie=>crowd?.assigned(cookie))
+  const screen=screenReader(data,key=>catalogue.read(key),cookie=>crowd?.assigned(cookie),
+    (cookie,item,last)=>crowd.interact(cookie,item,last))
   const faces=debug?data.portraits:discoveryOrder(data.portraits,data.roster)
   const inspect=debugReader(data,faces,key=>catalogue.read(key),clock)
   const sessions=new Map(),visitors=new Map(),limits=new Map()

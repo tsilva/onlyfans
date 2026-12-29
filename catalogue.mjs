@@ -46,12 +46,20 @@ function validTarget(target){
   return x>=0&&y>=0&&w>0&&h>0&&x+w<=100&&y+h<=100
 }
 
+function validConversation(c){
+  if(c===undefined)return true
+  return text(c?.id)&&text(c.speaker)&&Array.isArray(c.outline)&&c.outline.length>=3&&
+    c.outline.every(p=>Array.isArray(p)&&p.length===2&&p.every(n=>Number.isSafeInteger(n)&&n>=0))&&
+    Array.isArray(c.exchanges)&&c.exchanges.length>0&&c.exchanges.every(e=>
+      text(e?.reply)&&(e.question===undefined||text(e.question)))
+}
+
 function validScene(scene){
   if(scene===undefined)return true
   const {src,alt,frame,dialogues=[],requiresFace=false}=scene??{}
   return validTarget(scene)&&validPath(src)&&text(alt)&&(frame===undefined||validPath(frame))&&
     typeof requiresFace==='boolean'&&Array.isArray(dialogues)&&(!dialogues.length||requiresFace)&&
-    dialogues.every(d=>validTarget(d)&&lines(d.lines))
+    dialogues.every(d=>validTarget(d)&&lines(d.lines)&&validConversation(d.conversation))
 }
 
 function checkScreens({screens=[]}){
@@ -62,6 +70,8 @@ function checkScreens({screens=[]}){
       s.replies&&typeof s.replies==='object'&&!Array.isArray(s.replies)&&
       Object.entries(s.replies).every(([key,value])=>/^[a-z][a-z0-9-]*$/.test(key)&&typeof value==='string')))
     throw Error('Invalid screen')
+  const ids=screens.flatMap(s=>s.scene?.dialogues??[]).map(d=>d.conversation?.id).filter(Boolean)
+  if(new Set(ids).size!==ids.length)throw Error('Duplicate conversation')
 }
 
 export function validate(data){

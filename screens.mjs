@@ -2,13 +2,14 @@ import {randomBytes} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 
 const template=readFileSync(new URL('./screen.html',import.meta.url),'utf8')
+const keys=readFileSync(new URL('./keys.wav',import.meta.url),'base64')
 const escape=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 
-// Serving a screen never opens a play session or advances the game.
-export function screenReader(data,artwork,assigned){
+// A page view never opens a play session or advances an interaction.
+export function screenReader(data,artwork,assigned,advance){
   const pages=new Map()
   for(const {path,title,banner,label,prompt,boot,unknown,replies,scene} of data.screens??[]){
-    const display={banner,label,prompt,boot,unknown,replies}
+    const display={banner,label,prompt,boot,unknown,replies,keys}
     const targets=scene&&[scene,...scene.dialogues??[]].map(({area,action})=>({area,action}))
     const initial=scene?{targets,alt:scene.alt}:{display}
     const config=JSON.stringify(initial).replaceAll('<','\\u003c')
@@ -41,9 +42,17 @@ export function screenReader(data,artwork,assigned){
       if(!/^[1-9]\d*$/.test(id)||Number(id)>dialogues.length+1)return false
       const dialogue=dialogues[Number(id)-2]
       const encode=async key=>(await artwork(key)).toString('base64')
-      const payload=dialogue
-        ?{lines:dialogue.lines,portrait:await encode(face.src),flip:!!face.flip}
-        :{...display,frame:frame?await encode(frame):undefined}
+      let payload
+      if(dialogue){
+        const portrait=await encode(face.src)
+        const c=dialogue.conversation
+        if(c){
+          const step=await advance(cookie,c.id,c.exchanges.length-1)
+          const {question,reply}=c.exchanges[step]
+          payload={lines:question?[question]:[],response:{speaker:c.speaker,outline:c.outline,reply}}
+        }else payload={lines:dialogue.lines}
+        if(payload.lines.length)Object.assign(payload,{portrait,flip:!!face.flip})
+      }else payload={...display,frame:frame?await encode(frame):undefined}
       res.writeHead(200,{'Content-Type':'application/json'})
       res.end(JSON.stringify(payload))
       return true

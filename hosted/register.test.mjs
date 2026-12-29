@@ -151,7 +151,7 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.deepEqual(assigned.allocation.letter,data.assignment)
     await assert.rejects(other('username','test'),{status:403})
     // Reopen a register from before usernames, with a claim already present.
-    await pools[0].query('DROP TABLE fan_game.usernames')
+    await pools[0].query('DROP TABLE fan_game.usernames,fan_game.interactions')
     await Promise.all(pools.map(p=>prepare(p,data)))
     await assert.rejects(winner('username','fan002'),{status:400})
     await winner('username','North')
@@ -235,7 +235,9 @@ test('disposable PostgreSQL register across workers',async t=>{
     const requests=[]
     const servers=await Promise.all(pools.map(async pool=>{
       const screens=data.screens.map(s=>({...s,scene:{src:portrait[0].src,alt:'Dot',action:'Print',area:[0,0,50,50],
-        requiresFace:true,dialogues:[{action:'Proofread',area:[50,0,50,50],lines:['A missing comma.']}]}}))
+        requiresFace:true,dialogues:[{action:'Proofread',area:[50,0,50,50],lines:['A missing comma.']},
+          {action:'Inspect',area:[0,50,50,50],lines:['Proof.'],conversation:{id:'sheet',speaker:'Press',
+            outline:[[0,0],[4,0],[0,4]],exchanges:[{question:'Ink?',reply:'Red.'},{reply:'Blue.'}]}}]}}))
       const handle=await createHandler({pool,guard,hostname,catalogue:{...sample,data:{...data,screens}},clock:()=>now})
       const server=http.createServer((req,res)=>requests.push(handle(req,res)))
       server.listen(0,'127.0.0.1')
@@ -355,6 +357,11 @@ test('disposable PostgreSQL register across workers',async t=>{
       const reply=JSON.parse(await read(await activate('2')))
       assert.deepEqual(reply.lines,['A missing comma.'])
       assert.deepEqual(Buffer.from(reply.portrait,'base64'),await read(await get('portrait/2')))
+      const ask=async worker=>JSON.parse(await read(await request(worker,screen.path,
+        {method:'POST',headers:{cookie,'X-Interact':'3'}})))
+      const answers=await Promise.all([ask(0),ask(1)])
+      assert.deepEqual(answers.map(a=>a.response.reply).sort(),['Blue.','Red.'])
+      assert.equal((await ask(0)).response.reply,'Blue.')
       for(const roster of await Promise.all([register(0),register(1)]))
         assert.deepEqual(roster,{size:3,ids:[1,2],usernames:{1:'North'}})
       assert.equal((await post('username','north')).statusCode,409)
