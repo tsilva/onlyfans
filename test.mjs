@@ -1296,6 +1296,47 @@ test('only local activity extends a visible stream and resume opens one fresh ch
   assert.deepEqual([streams.length,drops,pauses],[3,3,2])
 })
 
+test('a paused dialog closes before stream renewal even with pointer drift and reconnects',t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout']})
+  const streams=[],sent=[]
+  let drops=0,pauses=0
+  const view=viewConnection(ready=>{
+    const stream=Object.assign(new EventTarget(),{ready,close(){this.closed=true}})
+    streams.push(stream)
+    return stream
+  },()=>drops++,{now:Date.now,idle:{busy:()=>false,pause:()=>pauses++},
+    command:action=>sent.push(action),nearby:()=>sent.push('nearby')})
+  const tick=ms=>t.mock.timers.tick(ms)
+  view.visibility(false)
+  view.playback(true,true)
+  view.playback(false)
+  assert.deepEqual(sent,['resume','nearby','pause'])
+  tick(45000)
+  view.activity({type:'pointermove'})
+  streams[0].ready()
+  view.playback(false,true)
+  tick(14999)
+  assert.equal(drops,0)
+  tick(1)
+  assert.equal(streams[0].closed,true)
+  streams[0].dispatchEvent(new Event('error'))
+  tick(2*243000)
+  assert.deepEqual([streams.length,drops,pauses],[1,1,1])
+  view.resume()
+  view.playback(false,true)
+  assert.deepEqual(sent,['resume','nearby','pause'])
+  tick(50000)
+  view.activity({type:'wheel'})
+  tick(50000)
+  assert.equal(drops,1)
+  view.playback(true)
+  assert.deepEqual(sent.slice(3),['resume','nearby'])
+  tick(179999)
+  assert.equal(drops,1)
+  tick(1)
+  assert.deepEqual([streams.length,drops,pauses],[2,2,2])
+})
+
 test('portrait frames preserve metadata and reject incomplete or surplus bytes',async()=>{
   const packet=Uint8Array.of(1,0,0,0,0,0,1,7,0,0,2,0,0,0,2,123,125,8,9)
   const [a,b]=portraitFrames(packet.buffer,2)

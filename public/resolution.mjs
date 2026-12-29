@@ -105,15 +105,18 @@ export function streamView(reload,storage){
 // A paused tab still holds a server instance while its event stream is open.
 // Keep short switches cheap, but release the stream on a prolonged absence.
 export function viewConnection(connect,drop,{
-  schedule=setTimeout,cancel=clearTimeout,now=()=>performance.now(),exhausted=()=>{},idle
+  schedule=setTimeout,cancel=clearTimeout,now=()=>performance.now(),exhausted=()=>{},idle,
+  command,nearby
 }={}){
   let active,hidden=true,sleep,retry,paused=false,check,deadline
-  const idleMs=180000
+  let playing=true
   // Only local input moves the deadline. Server events and automatic
   // reconnects must not keep an unattended tab alive. Use one timer even
   // when the pointer sends many events per frame.
-  function activity(){
+  function activity(event){
     if(!idle||hidden||paused)return
+    if(!playing&&event?.type==='pointermove')return
+    const idleMs=playing?180000:60000
     deadline=now()+idleMs
     if(check===undefined)check=schedule(checkIdle,idleMs)
   }
@@ -162,6 +165,19 @@ export function viewConnection(connect,drop,{
   }
   return {
     activity,
+    playback(visible,opening=false){
+      if(playing!==visible){
+        playing=visible
+        stopChecking()
+        activity()
+      }
+      if(!active)return
+      // Both servers start each new channel paused, including native retries.
+      if(visible){
+        command('resume')
+        nearby()
+      }else if(!opening)command('pause')
+    },
     resume(){
       if(hidden||retry!==undefined||active)return
       paused=false
