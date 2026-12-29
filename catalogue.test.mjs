@@ -705,6 +705,10 @@ test('a scene loads its image before interaction and releases screen text only o
   const [entry]=sample.data.screens
   const scene={src:sample.data.portraits[0].src,alt:'Dot on a page',action:'Print',area:[10,20,50,45]}
   const config=scene=>({...sample.data,screens:[{...entry,scene}]})
+  const frame=sample.data.portraits[1].src
+  assert.ok(validate(config({...scene,frame:'art/border.webp'})).has('art/border.webp'))
+  assert.throws(()=>validate(config({...scene,frame:'../border.webp'})),/Invalid screen/)
+  assert.throws(()=>validate({...config({...scene,frame}),archive:[frame]}),/Archived scene/)
   const data=config(scene)
   assert.ok(validate(config({...scene,src:'art/proof.webp'})).has('art/proof.webp'))
   for(const change of [{area:[10,20,95,20]},{area:[0,0,10,-10]},{area:null},{src:'../proof.webp'},{action:''}])
@@ -724,6 +728,13 @@ test('a scene loads its image before interaction and releases screen text only o
   const {title,path,...text}=entry
   assert.deepEqual(await active.json(),text)
   assert.equal(active.headers.get('set-cookie'),null)
+  const framed=await serve(t,false,{...sample,data:config({...scene,frame})})
+  const bytes=await sample.read(frame)
+  const initial=await (await framed.get(entry.path)).text()
+  assert.ok(!initial.includes(frame)&&!initial.includes(bytes.toString('base64')))
+  const response=await framed.get(entry.path,activate)
+  assert.match(response.headers.get('cache-control'),/no-store/)
+  assert.deepEqual(await response.json(),{...text,frame:bytes.toString('base64')})
   assert.deepEqual(progress(),[])
 })
 

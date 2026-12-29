@@ -6,29 +6,25 @@
 <title>{{title}}</title>
 <style nonce="{{nonce}}">
 *{box-sizing:border-box}
-:root{color-scheme:dark;--edge:clamp(9px,2.1vmin,30px);--phosphor:#8dff9f}
-body{margin:0;height:100vh;height:100dvh;background:#10110f;padding:clamp(2px,1vmin,14px);
-  display:flex;justify-content:center;overflow:hidden}
-main{width:100%;display:grid;grid-template-rows:minmax(0,1fr) auto;padding:var(--edge) var(--edge) 0;
-  background:linear-gradient(112deg,#484941,#33342f 46%,#282925);
-  border-radius:calc(var(--edge)*1.5);box-shadow:inset 0 2px 2px #929184,inset 2px 0 2px #747469,
-    inset -3px -4px 4px #121310,0 2px 10px #000;min-width:0}
-.frame{min-width:0;background:linear-gradient(170deg,#12130f 18%,#252621 60%,#58594e);
-  padding:clamp(6px,1.5vmin,19px);border-radius:4% / 6%;box-shadow:0 1px 1px #767669,inset 0 2px 4px #000b}
-.glass{position:relative;isolation:isolate;overflow:hidden;cursor:text;height:100%;border-radius:4% / 6%;
-  box-shadow:0 0 0 3px #0e100e,0 0 9px 3px #000b,inset 0 0 4vmin #000;
-  background:radial-gradient(ellipse at 42% 42%,#0d2819,#08190f 63%,#030c08 94%)}
-.glass:after,.glass:before{content:"";position:absolute;inset:0;pointer-events:none}
-.glass:before{background:radial-gradient(ellipse 75% 34% at 27% -10%,#d1ffdf16,transparent),
-  linear-gradient(117deg,#a5f8c806,transparent 36%);box-shadow:inset 0 0 6vmin #0007}
-.glass:after{background:repeating-linear-gradient(0deg,#00150642 0 1px,transparent 1px 3px);
-  box-shadow:inset 0 1px 2px #cdffdf40,inset 0 -2px 3px #bbffde15;border-radius:inherit}
+:root{color-scheme:dark;--phosphor:#a1ff76}
+body{margin:0;height:100vh;height:100dvh;background:#17170f;overflow:hidden}
+main{position:relative;height:100%;isolation:isolate;background:#062415;
+  --unit:clamp(.3px,min(.074vw,.106dvh),1.7px);--rail:max(42px,calc(92 * var(--unit)));
+  padding:calc(92 * var(--unit)) calc(193 * var(--unit)) calc(var(--rail) + 48 * var(--unit)) calc(100 * var(--unit))}
+/* Scale the four corners without stretching the controls on wide or narrow displays. */
+main::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;
+  border-image:var(--art,none) 349 292 479 209 fill / calc(349 * var(--unit)) calc(292 * var(--unit))
+    calc(var(--rail) + 387 * var(--unit)) calc(209 * var(--unit)) stretch round}
+.glass{position:relative;overflow:hidden;cursor:text;height:100%;border-radius:8% / 12%;
+  padding:clamp(10px,2.7vmin,44px) clamp(4px,1.8vmin,32px)}
+.glass:after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:repeating-linear-gradient(0deg,#00150642 0 1px,transparent 1px 3px)}
 #display{position:relative;height:100%;overflow:auto;overscroll-behavior:contain;
-  padding:clamp(18px,5vmin,64px) clamp(18px,5.4vmin,86px);
-  color:var(--phosphor);font:500 clamp(16px,2.55vmin,29px)/1.4 Menlo,Consolas,"Liberation Mono",monospace;
-  text-shadow:0 0 3px #66ff8999,0 0 12px #00ff5759;scrollbar-width:thin;scrollbar-color:#418755 transparent}
+  padding:clamp(4px,1.3vmin,20px) clamp(10px,2.8vmin,54px);
+  color:var(--phosphor);font:500 clamp(16px,2.4vmin,29px)/1.35 Menlo,Consolas,"Liberation Mono",monospace;
+  text-shadow:0 0 3px #8aff6a77,0 0 12px #85ff4159;scrollbar-width:thin;scrollbar-color:#578d48 transparent}
 #log{white-space:pre-wrap;overflow-wrap:anywhere}
-#banner{font-weight:bold;line-height:1.04;margin-bottom:1.25em;color:#a6ffb1}
+#banner{font-weight:bold;line-height:1.04;margin-bottom:1.25em;color:#b4ff83}
 #entry{display:flex;align-items:center;gap:1ch;white-space:pre}
 [hidden]{display:none!important}
 .field{position:relative;display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0;overflow:hidden}
@@ -37,19 +33,22 @@ input{display:block;width:100%;min-width:0;outline:0;border:0;padding:0;backgrou
 #measure{pointer-events:none;visibility:hidden;width:max-content}
 #measure:after{content:"";display:inline-block;width:.92ch;height:1.04em;vertical-align:-.15em}
 .field.end:focus-within input{caret-color:transparent}
-.field.end:focus-within #measure:after{visibility:visible;background:currentColor;box-shadow:0 0 8px #5eff8399;
+.field.end:focus-within #measure:after{visibility:visible;background:currentColor;box-shadow:0 0 8px #99ff6299;
   animation:blink 1.1s step-end infinite}
 @keyframes blink{60%{opacity:0}}
 ::selection{background:#87fc96;color:#0b2112;text-shadow:none}
-footer{display:flex;align-items:center;gap:clamp(12px,3vw,54px);height:clamp(40px,7.5vmin,82px);
-  padding:0 1.4vw;color:#b1b1a2;letter-spacing:.13em;font:bold clamp(10px,1.55vmin,18px)/1 monospace;
-  text-shadow:0 1px 1px #000}
-.vents{flex:1;max-width:22vw;height:34%;margin-left:auto;
-  background:repeating-linear-gradient(90deg,#181914 0 2px,#11120f 2px 4px,#56574d 4px 5px,transparent 5px 9px)}
-.light{height:9px;width:9px;border-radius:50%;background:#a2ff8f;
-  box-shadow:0 0 0 2px #151811,0 1px 1px 3px #525348,0 0 11px 1px #79ff67a6}
-@media(max-width:540px){#display{padding:24px 16px}#banner{font-size:clamp(10px,3.35vw,16px)}}
-@media(max-height:440px){footer{height:28px}#display{padding-block:14px}}
+footer{position:absolute;inset:auto calc(191 * var(--unit)) calc(7 * var(--unit)) calc(107 * var(--unit));
+  height:var(--rail);display:flex;align-items:center;justify-content:space-between;gap:6px;
+  font:900 clamp(10px,1.65vmin,20px)/1 "Courier New",monospace;letter-spacing:.1em}
+#model{padding:.35em .8em;color:#ffdd98;background:#382d1e;border:1px solid #21180d;
+  border-radius:2px;box-shadow:inset 0 0 0 1px #e4b46a,0 1px 1px #311b0d;transform:rotate(-.7deg)}
+@media(max-width:540px){
+  .glass{padding:15px 4px}
+  #display{padding:9px clamp(5px,calc(3vw - 4px),12px)}
+  #log{font-size:clamp(12px,3.65vw,16px);letter-spacing:-.04em;line-height:1.5}
+  #banner{letter-spacing:normal}
+}
+@media(max-height:440px){.glass{padding-block:9px}#display{padding-block:5px}}
 @media(prefers-reduced-motion:reduce){.field.end:focus-within #measure:after{animation:none}}
 #scene{position:fixed;inset:0;overflow:auto;scrollbar-width:none;background:#090e0a;overscroll-behavior:none}
 #picture{position:relative;min-width:100%;min-height:100%}
@@ -60,10 +59,13 @@ button{color:inherit;border:0;background:none;cursor:pointer}
   transition:opacity .2s;opacity:0}
 #open:is(:hover,:focus-visible):after{opacity:1}
 #open:focus-visible{outline:2px solid #afff9f}
-#leave{height:70%;padding:0 12px;border-radius:5px;background:#30312c;
-  box-shadow:inset 0 1px 1px #636359,0 2px 3px #10110e;color:#dbdacb;font:inherit;letter-spacing:inherit}
-#leave:active{box-shadow:inset 0 2px 3px #10110e}
-#leave:hover{color:white}
+#leave{height:100%;min-height:44px;padding:0;position:relative;font:inherit;letter-spacing:inherit}
+#leave span{display:block;color:#ffefd2;padding:.42em 1em;text-shadow:0 1px 1px #36150a;
+  border:2px solid #2b190e;border-radius:5px;background:repeating-linear-gradient(113deg,#46110016 0 1px,transparent 1px 3px),#a42e19;
+  box-shadow:inset 0 2px #ee9d63,inset 0 -2px #721f13,0 3px #3e2512,0 4px 1px #25180777}
+#leave:hover span{filter:brightness(1.15)}
+#leave:active span{transform:translateY(2px);box-shadow:inset 0 2px #641a0c,0 1px #3e2512}
+#leave:focus-visible{outline:2px solid #fef9d4;outline-offset:-2px}
 #status{position:fixed;left:50%;bottom:4%;transform:translateX(-50%);color:white;background:#10110fee;padding:.6em 1em}
 #status:empty{display:none}
 @media(prefers-reduced-motion:no-preference){
@@ -78,7 +80,7 @@ button{color:inherit;border:0;background:none;cursor:pointer}
   <div role="status" id="status"></div>
 </div>
 <main hidden>
-  <div class="frame"><div class="glass">
+  <div class="glass">
     <div id="display">
       <div id="log" role="log" aria-live="polite"><div id="banner"></div></div>
       <label id="entry"><span id="prompt"></span><span class="field">
@@ -87,8 +89,8 @@ button{color:inherit;border:0;background:none;cursor:pointer}
         <span id="measure" aria-hidden="true"></span>
       </span></label>
     </div>
-  </div></div>
-  <footer><span id="model"></span><span class="vents"></span><span class="light"></span><button id="leave" hidden>BACK</button></footer>
+  </div>
+  <footer><span id="model"></span><button id="leave" hidden><span><b aria-hidden="true">← </b>BACK</span></button></footer>
 </main>
 <script nonce="{{nonce}}">
 'use strict'
@@ -171,6 +173,7 @@ function showScreen(content){
   scene.hidden=true
   main.hidden=false
   if(content){
+    if(content.frame)main.style.setProperty('--art','url("data:image/webp;base64,'+content.frame+'")')
     prompt=content.prompt
     unknown=content.unknown
     replies=content.replies
@@ -217,13 +220,15 @@ if(initial.area){
   openButton.onclick=async()=>{
     if(replies)return showScreen()
     openButton.disabled=true
-    statusLine.textContent=''
+    const waiting=setTimeout(()=>{statusLine.textContent='Connecting…'},350)
     try{
       const response=await fetch(location.pathname,{method:'POST',headers:{'X-Interact':'1'}})
       if(!response.ok)throw Error()
-      showScreen(await response.json())
+      const content=await response.json()
+      statusLine.textContent=''
+      showScreen(content)
     }catch{statusLine.textContent='Could not connect. Try again.'}
-    finally{openButton.disabled=false}
+    finally{clearTimeout(waiting);openButton.disabled=false}
   }
 }else showScreen(initial.display)
 </script>

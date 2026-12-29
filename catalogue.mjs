@@ -40,7 +40,8 @@ function validEvent(e){
 
 function validScene(scene){
   if(scene===undefined)return true
-  const {src,area,alt,action}=scene??{}
+  const {src,area,alt,action,frame}=scene??{}
+  if(frame!==undefined&&!validPath(frame))return false
   if(!validPath(src)||!text(alt)||!text(action)||!Array.isArray(area)||area.length!==4||!area.every(Number.isFinite))
     return false
   const [x,y,w,h]=area
@@ -80,7 +81,7 @@ export function validate(data){
       m.profile.length===6&&m.profile[1].length===6&&m.profile.slice(1).flat().every(Number.isFinite)))
     throw Error('Invalid catalogue')
   const images=events.flatMap(e=>e.tracks.flatMap(t=>t.frames.map(f=>f.image)))
-  const scenes=(data.screens??[]).flatMap(s=>s.scene?[s.scene.src]:[])
+  const scenes=(data.screens??[]).flatMap(({scene})=>scene?[scene.src,...(scene.frame?[scene.frame]:[])]:[])
   if(scenes.some(src=>archive.includes(src)))throw Error('Archived scene')
   return new Set([...portraits,...models,...models.map(m=>m.rotor),...images]
     .flatMap(a=>[a.src,a.detail]).concat(panel.sprite,scenes,archive))

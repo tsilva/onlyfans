@@ -11,17 +11,18 @@ export function screenReader(data,artwork){
     const display={banner,label,prompt,boot,unknown,replies}
     const initial=scene?{area:scene.area,alt:scene.alt,action:scene.action}:{display}
     const config=JSON.stringify(initial).replaceAll('<','\\u003c')
-    pages.set(path,{title:escape(title),config,display,src:scene?.src})
+    pages.set(path,{title:escape(title),config,display,src:scene?.src,frame:scene?.frame})
   }
   return async(req,res)=>{
     const [path,query]=req.url.split('?')
     const page=pages.get(path.replace(/\/$/,''))
     if(!page)return false
-    const {title,config,display,src}=page
+    const {title,config,display,src,frame}=page
     res.setHeader('X-Robots-Tag','noindex, nofollow')
     if(src&&req.method==='POST'&&req.headers['x-interact']==='1'){
+      const image=frame?(await artwork(frame)).toString('base64'):undefined
       res.writeHead(200,{'Content-Type':'application/json'})
-      res.end(JSON.stringify(display))
+      res.end(JSON.stringify({...display,frame:image}))
       return true
     }
     if(!['GET','HEAD'].includes(req.method))return false
@@ -37,7 +38,7 @@ export function screenReader(data,artwork){
       'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store',
       'Referrer-Policy':'no-referrer',
       'Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; "+
-        "img-src 'self'; connect-src 'self'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'"
+        "img-src 'self' data:; connect-src 'self'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'"
     })
     res.end(req.method==='HEAD'?undefined:template.replace(/\{\{(\w+)\}\}/g,(_,name)=>fields[name]))
     return true
