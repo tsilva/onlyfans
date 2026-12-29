@@ -40,6 +40,15 @@ export async function stream(res,update,address,cookie,viewId,lastEventId,sleep=
   const channel=randomUUID()
   const send=(event,value)=>res.write((event?'event: '+event+'\n':'')+'data: '+JSON.stringify(value)+'\n\n')
   const {total:initial,...state}=await update(null,channel,'open',address,viewId,lastEventId)
+  const headers={'Content-Type':'text/event-stream','X-Accel-Buffering':'no'}
+  if(state.overlap){
+    // No new channel or cookie. Allow a normal retry if the first socket died.
+    if(!res.destroyed){
+      res.writeHead(200,headers)
+      res.end('retry: 1500\n: reconnect pending\n\n')
+    }
+    return
+  }
   const {sid}=state
   const stop=new AbortController()
   res.once('close',()=>stop.abort())
@@ -48,9 +57,9 @@ export async function stream(res,update,address,cookie,viewId,lastEventId,sleep=
   try{
     // The page can disappear while the opening transaction waits for the lock.
     if(res.destroyed)return
-    res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no',
+    res.writeHead(200,{...headers,
       'Set-Cookie':'__Host-fan='+cookie+'; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax'})
-    res.write('retry: 1500\nid: '+sid+'\n')
+    res.write('retry: 1500\nid: '+sid+'.'+state.viewId+'.'+randomUUID()+'\n')
     send('session',{...state,portraitBatch:4})
     send('',initial)
     if(!state.id)send('blown',state.allocation.blown)
@@ -63,7 +72,7 @@ export async function stream(res,update,address,cookie,viewId,lastEventId,sleep=
         retired=true
         // Keep the retry inside the two-minute session lifetime. A new
         // EventSource (including a reload) connects immediately.
-        res.write('retry: 90000\n\n')
+        res.write('retry: 100000\n\n')
         return
       }
       if(pulse.renewed){

@@ -28,6 +28,21 @@ export function sessions(pool,data,store,guard,clock){
       if(opening&&(!s||now-s.last>sessionLifetime))
         s={last:now,tabs:{},challenge:randomUUID(),credits:120,updated:now}
       requireState(s&&(opening||s.live.sid===sid&&now-s.last<=sessionLifetime))
+      // EventSource echoes the previous stream's label. Scope it to the
+      // cookie owner's live session. A bare legacy ID cannot identify a tab.
+      let nativeRetry=false
+      if(opening&&lastEventId&&s.live){
+        const label=/^([a-f0-9-]{36})\.([a-f0-9-]{36})\.[a-f0-9-]{36}$/.exec(lastEventId)
+        if(label&&label[1]===s.live.sid){
+          viewId??=label[2]
+          nativeRetry=viewId===label[2]
+        }else nativeRetry=lastEventId===s.live.sid
+        // Decide under the player lock before replacing the first channel.
+        // A new document has no label and can always reload immediately.
+        if(nativeRetry&&viewId&&Object.values(s.tabs).some(tab=>
+          tab.viewId===viewId&&tab.reconnect?.label===lastEventId&&now-tab.reconnect.at<1000))
+          return {overlap:true}
+      }
       const play=game(data,row.id,Number(row.seed),row.progress,undefined,s.live)
       const tabs=Object.values(s.tabs)
       if(s.live?.version!==2)for(const t of tabs)t.events={}
@@ -58,9 +73,11 @@ export function sessions(pool,data,store,guard,clock){
         for(const [key,tab] of Object.entries(s.tabs))if(tab.viewId===viewId)delete s.tabs[key]
         requireState(Object.keys(s.tabs).length<maxTabs,429)
         s.tabs[channel]={viewId,visible:false,blowing:false,until:now+lease,events:{}}
-        // Last-Event-ID is only a retry hint, never a credential. Older
-        // clients pause and subscribe again on every unattended retry.
-        if(lastEventId&&lastEventId===s.live?.sid)s.tabs[channel].retry={opened:now}
+        if(nativeRetry){
+          s.tabs[channel].reconnect={label:lastEventId,at:now}
+          // Interaction cancels idle retirement but cannot erase the label.
+          s.tabs[channel].retry={opened:now}
+        }
         result={...state(),channel,viewId,message:row.message,username:row.username,total:row.total,roster,registryNotice:data.registryNotice}
       }else{
         const tab=s.tabs[channel]
@@ -71,7 +88,7 @@ export function sessions(pool,data,store,guard,clock){
           else if(action!=='nearby'||tab.nearby)delete tab.retry
         }
         if(action==='close')delete s.tabs[channel]
-        else if(pulse&&tab.retry?.paused&&tab.nearby&&!tab.visible&&now-tab.retry.opened>=150000){
+        else if(pulse&&tab.retry?.paused&&tab.nearby&&!tab.visible&&now-tab.retry.opened>=95000){
           // Retire under the same lock as resume, never on a stale snapshot.
           delete s.tabs[channel]
           result={retired:true}

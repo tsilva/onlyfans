@@ -123,6 +123,40 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal(active.fast,true)
     assert.equal(active.blown,700)
     await paused('close')
+    // Two workers can receive the same native retry before its first
+    // controls arrive. Exactly one must own the replacement channel.
+    const browser=randomUUID()
+    const previous=await a(browser,null,randomUUID(),'open','race')
+    const otherView=await b(browser,null,randomUUID(),'open','race')
+    const native=worker=>worker(browser,null,randomUUID(),'open','race',previous.viewId,previous.sid)
+    const firstRetry=await native(a)
+    const delayedCopy=await native(b)
+    await b(browser,firstRetry.sid,firstRetry.channel,'pause')
+    assert.deepEqual(delayedCopy,{overlap:true})
+    const marker=previous.sid+'.'+previous.viewId+'.'+randomUUID()
+    const reopen=(worker,last=marker,view)=>worker(browser,null,randomUUID(),'open','race',view,last)
+    const race=await Promise.all([reopen(a),reopen(b)])
+    assert.equal(race.filter(t=>t.overlap).length,1)
+    const accepted=race.find(t=>!t.overlap)
+    assert.equal(accepted.viewId,previous.viewId)
+    await b(browser,accepted.sid,accepted.channel,'pause')
+    await a(browser,accepted.sid,accepted.channel,'nearby','1')
+    await b(browser,accepted.sid,accepted.channel,'resume')
+    assert.deepEqual(await reopen(a),{overlap:true})
+    for(const tab of [accepted,otherView])await a(browser,tab.sid,tab.channel,'pulse')
+    await assert.rejects(b(browser,previous.sid,previous.channel,'resume'),{status:403})
+    now+=1500
+    const recovered=await reopen(b)
+    assert.equal(recovered.viewId,previous.viewId)
+    const distinct=await reopen(a,previous.sid+'.'+previous.viewId+'.'+randomUUID())
+    assert.equal(distinct.viewId,previous.viewId)
+    const alternate=randomUUID()
+    assert.equal((await reopen(b,marker,alternate)).viewId,alternate)
+    assert.notEqual((await reopen(a,randomUUID()+'.'+previous.viewId+'.'+randomUUID())).viewId,previous.viewId)
+    // An old, unlabelled session can cover independent tabs.
+    const bare=await reopen(a,previous.sid)
+    assert.notEqual((await reopen(b,previous.sid)).viewId,bare.viewId)
+    await a(browser,distinct.sid,distinct.channel,'pulse')
     // A native retry from an older tab immediately pauses and subscribes.
     // Reproduce several minutes across independent workers without real waits.
     const idleOwner=randomUUID(),originalView=randomUUID()
@@ -158,12 +192,13 @@ test('disposable PostgreSQL register across workers',async t=>{
       now+=ms
       assert.ok(now-began<180000)
     })
-    assert.deepEqual(counts,{open:1,pulse:11,renew:30})
-    assert.deepEqual(sent.slice(-2),['retry: 90000\n\n','end'])
-    assert.equal(now-began,160700)
+    assert.deepEqual(counts,{open:1,pulse:7,renew:18})
+    assert.deepEqual(sent.slice(-2),['retry: 100000\n\n','end'])
+    assert.equal(now-began,96700)
     await assert.rejects(b(idleOwner,originalSid,oldChannel,'resume'),{status:403})
-    now+=90000
-    const returning=await retry()
+    now+=100000
+    const retryLabel=sent[0].match(/^id: (.+)$/m)[1]
+    const returning=await retry(retryLabel)
     await returning('resume')
     assert.ok((await returning('renew',0)).events.sync)
     await returning('pause')
@@ -340,7 +375,13 @@ test('disposable PostgreSQL register across workers',async t=>{
           block+=chunk
           if(block.includes('event: session')&&block.endsWith('\n\n'))break
         }
-        return JSON.parse(block.match(/^data: (.+)$/m)[1])
+        const opened=JSON.parse(block.match(/^data: (.+)$/m)[1])
+        events.retryLabel=block.match(/^id: (.+)$/m)[1]
+        const [session,view,nonce]=events.retryLabel.split('.')
+        assert.equal(session,opened.sid)
+        assert.equal(view,opened.viewId)
+        assert.match(nonce,/^[a-f0-9-]{36}$/)
+        return opened
       }
       const [screen]=data.screens
       const link={'Sec-Fetch-Site':'cross-site','Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document'}
@@ -530,6 +571,24 @@ test('disposable PostgreSQL register across workers',async t=>{
         reload.destroy()
         await requests.at(-1)
       }
+      // Echo the actual wire label without a view query on another worker.
+      const nativeHeaders={cookie,'Last-Event-ID':events.retryLabel}
+      const resumed=await request(0,'/events',{headers:nativeHeaders})
+      const resumedState=await opening(resumed)
+      assert.equal(resumedState.viewId,state.viewId)
+      assert.notEqual(resumed.retryLabel,events.retryLabel)
+      const duplicate=await request(1,'/events',{headers:nativeHeaders})
+      assert.equal(duplicate.statusCode,200)
+      assert.equal(duplicate.headers['content-type'],'text/event-stream')
+      assert.equal(duplicate.headers['set-cookie'],undefined)
+      duplicate.setTimeout(3000,()=>duplicate.destroy())
+      assert.equal(String(await read(duplicate)),'retry: 1500\n: reconnect pending\n\n')
+      const control=await request(1,'/events/'+state.sid+'/pause',{
+        headers:{cookie,'X-Play':resumedState.channel},method:'POST'})
+      assert.equal(control.statusCode,204)
+      control.resume()
+      resumed.destroy()
+      await Promise.all(requests)
       // A hard reload can finish opening before the old response closes.
       const overlapping=[]
       for(let i=0;i<12;i++){
