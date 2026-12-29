@@ -35,14 +35,15 @@ export function pulseDelay(){
   }
 }
 
-async function stream(res,update,address,cookie,viewId){
+export async function stream(res,update,address,cookie,viewId,lastEventId,sleep=delay){
   const nextDelay=pulseDelay()
   const channel=randomUUID()
   const send=(event,value)=>res.write((event?'event: '+event+'\n':'')+'data: '+JSON.stringify(value)+'\n\n')
-  const {total:initial,...state}=await update(null,channel,'open',address,viewId)
+  const {total:initial,...state}=await update(null,channel,'open',address,viewId,lastEventId)
   const {sid}=state
   const stop=new AbortController()
   res.once('close',()=>stop.abort())
+  let retired=false,renewals=0
   const deadline=Date.now()+240000
   try{
     // The page can disappear while the opening transaction waits for the lock.
@@ -55,9 +56,23 @@ async function stream(res,update,address,cookie,viewId){
     if(!state.id)send('blown',state.allocation.blown)
     let lastCount=initial,lastMessages='[]',lastBlown=state.allocation?.blown,lastOwn=state.message,lastName=state.username
     // The opening snapshot already contains the first heartbeat.
-    await delay(700,null,{signal:stop.signal})
+    await sleep(700,null,{signal:stop.signal})
     while(!res.destroyed&&Date.now()<deadline){
-      const pulse=await update(sid,channel,'pulse',lastCount)
+      const pulse=await update(sid,channel,renewals?'renew':'pulse',lastCount)
+      if(pulse.retired){
+        retired=true
+        // Keep the retry inside the two-minute session lifetime. A new
+        // EventSource (including a reload) connects immediately.
+        res.write('retry: 90000\n\n')
+        return
+      }
+      if(pulse.renewed){
+        renewals--
+        res.write(': heartbeat\n\n')
+        await sleep(nextDelay({visible:false}),null,{signal:stop.signal})
+        continue
+      }
+      renewals=pulse.renewable?3:0
       const {events,total,nearby,blown,id,message,username}=pulse
       for(const [name,value] of Object.entries(events))send(name,value)
       if(!id&&blown!==lastBlown)send('blown',blown)
@@ -74,10 +89,10 @@ async function stream(res,update,address,cookie,viewId){
       lastOwn=message
       lastName=username
       res.write(': heartbeat\n\n')
-      await delay(wait,null,{signal:stop.signal})
+      await sleep(wait,null,{signal:stop.signal})
     }
   }finally{
-    await update(sid,channel,'close').catch(()=>{})
+    if(!retired)await update(sid,channel,'close').catch(()=>{})
     res.end()
   }
 }
@@ -154,7 +169,7 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
       const update=(...args)=>transition(owner,...args)
       if(opening){
         if(res.destroyed)return
-        return await stream(res,update,address,value,viewId)
+        return await stream(res,update,address,value,viewId,req.headers['last-event-id'])
       }
       const [,prefix,sid,...rest]=req.url.split('/')
       requireState(prefix==='events'&&uuid.test(sid))

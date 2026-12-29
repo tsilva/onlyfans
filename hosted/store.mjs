@@ -42,6 +42,23 @@ export async function readContent(pool,owner,sid,now,{media,portrait,roster,port
   return rows[0]
 }
 
+// Renew only a solitary, paused, event-free channel. PostgreSQL rechecks
+// the predicates on concurrent updates, so a resume, replacement or queued
+// event sends this pulse through the normal locked transition instead.
+export async function renewPaused(pool,owner,sid,channel,now,lease){
+  const {rowCount}=await pool.query(`UPDATE fan_game.players
+    SET session=jsonb_set(jsonb_set(session,'{last}',to_jsonb($4::bigint)),
+      ARRAY['tabs',$3::text,'until'],to_jsonb($4::bigint+$5::bigint))
+    WHERE owner=$1 AND session#>>'{live,sid}'=$2 AND session#>>'{live,version}'='2'
+      AND (session->>'last')::bigint BETWEEN $4::bigint-$6::bigint AND $4::bigint
+      AND (session->'tabs')-$3::text='{}'::jsonb
+      AND session->'tabs'->$3::text @> '{"visible":false,"blowing":false}'
+      AND session->'tabs'->$3::text->'events'='{}'::jsonb
+      AND (session->'tabs'->$3::text->>'until')::bigint >= $4::bigint`,
+    [owner,sid,channel,now,lease,sessionLifetime])
+  return rowCount===1
+}
+
 export async function transaction(pool,work){
   const db=await pool.connect()
   try{

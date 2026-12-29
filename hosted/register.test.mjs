@@ -4,11 +4,11 @@ import {execFileSync} from 'node:child_process'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
 import {join,resolve} from 'node:path'
-import {once} from 'node:events'
+import {EventEmitter,once} from 'node:events'
 import http from 'node:http'
 import {Pool} from 'pg'
 import {localCatalogue} from '../catalogue.mjs'
-import {artworkReader,createHandler,pulseDelay} from './handler.mjs'
+import {artworkReader,createHandler,pulseDelay,stream} from './handler.mjs'
 import {prepare,readContent} from './store.mjs'
 import {portraitFrames} from '../public/resolution.mjs'
 import {sessions} from './session.mjs'
@@ -123,6 +123,84 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal(active.fast,true)
     assert.equal(active.blown,700)
     await paused('close')
+    // A native retry from an older tab immediately pauses and subscribes.
+    // Reproduce several minutes across independent workers without real waits.
+    const idleOwner=randomUUID(),originalView=randomUUID()
+    const {sid:originalSid}=await a(idleOwner,null,originalView,'open','retry-test')
+    await a(idleOwner,originalSid,originalView,'close')
+    const retry=async(last=originalSid)=>{
+      const key=randomUUID()
+      const state=await a(idleOwner,null,key,'open','retry-test',undefined,last)
+      assert.equal(state.sid,originalSid)
+      const act=(op,arg)=>b(idleOwner,state.sid,key,op,arg)
+      await act('pause')
+      await act('nearby','1')
+      return act
+    }
+    const sent=[],counts={},began=now
+    const response=Object.assign(new EventEmitter(),{
+      writeHead(status){assert.equal(status,200)},
+      write(chunk){sent.push(chunk)},
+      end(){sent.push('end')}
+    })
+    let oldChannel
+    await stream(response,async(sid,key,op,...args)=>{
+      const result=await a(idleOwner,sid,key,op,...args)
+      counts[op]=(counts[op]??0)+1
+      if(op==='open'){
+        oldChannel=key
+        await b(idleOwner,result.sid,key,'pause')
+        await b(idleOwner,result.sid,key,'nearby','1')
+      }
+      if(op==='renew')assert.deepEqual(result,{renewed:true})
+      return result
+    },'retry-test','fixture',undefined,originalSid,async ms=>{
+      now+=ms
+      assert.ok(now-began<180000)
+    })
+    assert.deepEqual(counts,{open:1,pulse:11,renew:30})
+    assert.deepEqual(sent.slice(-2),['retry: 90000\n\n','end'])
+    assert.equal(now-began,160700)
+    await assert.rejects(b(idleOwner,originalSid,oldChannel,'resume'),{status:403})
+    now+=90000
+    const returning=await retry()
+    await returning('resume')
+    assert.ok((await returning('renew',0)).events.sync)
+    await returning('pause')
+    for(let i=0;i<41;i++){
+      now+=4000
+      assert.equal((await returning('pulse',0)).visible,false)
+    }
+    await returning('close')
+    const fresh=await retry(randomUUID())
+    const peer=await connect(idleOwner)
+    await peer('resume')
+    const shared=await fresh('renew',0)
+    assert.equal(shared.visible,false)
+    assert.equal(shared.renewable,false)
+    await peer('close')
+    for(let i=0;i<41;i++){
+      now+=4000
+      assert.equal((await fresh('pulse',0)).visible,false)
+    }
+    await fresh('close')
+    await assert.rejects(fresh('renew',0),{status:403})
+    const delayedChannel=randomUUID()
+    await a(idleOwner,null,delayedChannel,'open','retry-test',undefined,originalSid)
+    const delayed=(op,arg)=>b(idleOwner,originalSid,delayedChannel,op,arg)
+    for(let i=1;i<=41;i++){
+      now+=4000
+      if(i===4){
+        await delayed('pause')
+        await delayed('nearby','1')
+      }
+      assert.equal((await delayed('pulse',0)).visible,false)
+    }
+    await delayed('close')
+    const pending=await retry()
+    await pending('read/1')
+    assert.ok((await pending('renew',0)).events.mailbox)
+    await pending('close')
     const first=await connect(),second=await connect()
     for(const visit of [first,second]){
       await visit('resume')

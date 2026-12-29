@@ -2,7 +2,7 @@ import {assignmentContent} from '../roster.mjs'
 import {randomUUID} from 'node:crypto'
 import {game} from '../game.mjs'
 import {messageText,usernameText} from '../public/speech.mjs'
-import {admit,allocate,player,sessionLifetime,transaction} from './store.mjs'
+import {admit,allocate,player,renewPaused,sessionLifetime,transaction} from './store.mjs'
 
 const lease=6000,maxTabs=8
 export function requireState(ok,status=404){
@@ -12,7 +12,11 @@ export function requireState(ok,status=404){
 // Postgres owns the clock, tab leases and display receipts. No request has
 // to reach the worker holding the event stream. One row lock per browser.
 export function sessions(pool,data,store,guard,clock){
-  return async function transition(owner,sid,channel,action,input,viewId){
+  return async function transition(owner,sid,channel,action,input,viewId,lastEventId){
+    if(action==='renew'){
+      if(await renewPaused(pool,owner,sid,channel,clock(),lease))return {renewed:true}
+      action='pulse'
+    }
     return transaction(pool,async db=>{
       const opening=action==='open'
       if(opening)requireState(await admit(db,store.digest('address',input),owner,clock()),429)
@@ -54,16 +58,29 @@ export function sessions(pool,data,store,guard,clock){
         for(const [key,tab] of Object.entries(s.tabs))if(tab.viewId===viewId)delete s.tabs[key]
         requireState(Object.keys(s.tabs).length<maxTabs,429)
         s.tabs[channel]={viewId,visible:false,blowing:false,until:now+lease,events:{}}
+        // Last-Event-ID is only a retry hint, never a credential. Older
+        // clients pause and subscribe again on every unattended retry.
+        if(lastEventId&&lastEventId===s.live?.sid)s.tabs[channel].retry={opened:now}
         result={...state(),channel,viewId,message:row.message,username:row.username,total:row.total,roster,registryNotice:data.registryNotice}
       }else{
         const tab=s.tabs[channel]
         requireState(tab,403)
+        if(tab.retry&&!pulse){
+          if(now-tab.retry.opened>12000)delete tab.retry
+          else if(action==='pause'&&!tab.retry.paused)tab.retry.paused=true
+          else if(action!=='nearby'||tab.nearby)delete tab.retry
+        }
         if(action==='close')delete s.tabs[channel]
-        else if(pulse){
+        else if(pulse&&tab.retry?.paused&&tab.nearby&&!tab.visible&&now-tab.retry.opened>=150000){
+          // Retire under the same lock as resume, never on a stale snapshot.
+          delete s.tabs[channel]
+          result={retired:true}
+        }else if(pulse){
           tab.until=now+lease
           if(roster)tab.events.roster=roster
           result={total:row.total,nearby:row.nearby,events:tab.events,blown:play.blownMs,message:row.message,username:row.username,
-            id:row.id,visible:tab.visible,fast:tab.visible&&(tab.blowing||play.busy)}
+            id:row.id,visible:tab.visible,renewable:!tab.visible&&Object.keys(s.tabs).length===1,
+            fast:tab.visible&&(tab.blowing||play.busy)}
           tab.events={}
         }else if(action==='pause')tab.visible=tab.blowing=false
         else if(action==='resume'){
