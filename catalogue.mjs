@@ -54,12 +54,27 @@ function validConversation(c){
       text(e?.reply)&&(e.question===undefined||text(e.question)))
 }
 
+function validMotion(motion){
+  if(motion===undefined)return true
+  const tuple=(p,n)=>Array.isArray(p)&&p.length===n&&p.every(Number.isFinite)
+  if(!tuple(motion?.box,4)||!motion.box.slice(2).every(v=>positive(v)&&v<=2048))return false
+  const {layers}=motion
+  return Array.isArray(layers)&&layers.length>0&&layers.every(layer=>
+    text(layer?.path)&&/^[Mm][MmLlHhVvCcQqSsTtAaZz0-9., +\-]+$/.test(layer.path)&&
+    (layer.offset===undefined||tuple(layer.offset,2))&&
+    (layer.fill===undefined||/^#[a-f0-9]{6}([a-f0-9]{2})?$/i.test(layer.fill))&&
+    (layer.pivot===undefined||tuple(layer.pivot,2))&&
+    (layer.frames===undefined||Array.isArray(layer.frames)&&layer.frames.length>=2&&
+      layer.frames.every((f,i)=>tuple(f,6)&&(i?f[0]>layer.frames[i-1][0]:f[0]===0)&&
+        f[0]<=30000&&f[4]>0&&f[5]>=0&&f[5]<=1)))&&layers.some(layer=>layer.frames)
+}
+
 function validScene(scene){
   if(scene===undefined)return true
   const {src,alt,frame,dialogues=[],requiresFace=false}=scene??{}
   return validTarget(scene)&&validPath(src)&&text(alt)&&(frame===undefined||validPath(frame))&&
     typeof requiresFace==='boolean'&&Array.isArray(dialogues)&&(!dialogues.length||requiresFace)&&
-    dialogues.every(d=>validTarget(d)&&lines(d.lines)&&validConversation(d.conversation))
+    dialogues.every(d=>validTarget(d)&&lines(d.lines)&&validConversation(d.conversation)&&validMotion(d.motion))
 }
 
 function checkScreens({screens=[]}){

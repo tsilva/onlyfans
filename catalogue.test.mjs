@@ -742,15 +742,22 @@ test('a scene loads its image before interaction and releases screen text only o
 
 test('personal scenes require an assignment and return one selected response at a time',async t=>{
   const [entry]=sample.data.screens
+  const layer={path:'M1 1L10 2L8 9Z',pivot:[4,4],frames:[[0,0,0,0,1,1],[210,1,2,20,1,0]]}
+  const motion={box:[0,0,12,12],layers:[layer]}
   const scene={src:sample.data.portraits[0].src,alt:'Print layout',action:'Print',area:[0,0,50,50],
     requiresFace:true,dialogues:[
-      {action:'Read',area:[50,0,50,50],lines:['This is a proof.','Check the type.']},
+      {action:'Read',area:[50,0,50,50],motion,lines:['This is a proof.','Check the type.']},
       {action:'Sign',area:[0,50,50,50],lines:['Ready for printing.']}
     ]}
   const config=changes=>({...sample.data,screens:[{...entry,scene:{...scene,...changes}}]})
   for(const changes of [{requiresFace:false},{requiresFace:1},{dialogues:null},
     {dialogues:[{...scene.dialogues[0],lines:[]}]},{dialogues:[{...scene.dialogues[0],area:[90,0,20,20]}]}])
     assert.throws(()=>validate(config(changes)),/Invalid screen/)
+  for(const invalid of [{box:[0,0,0,2]},{layers:[]},{layers:[{path:'bad'}]},
+    {layers:[{...layer,frames:layer.frames.toReversed()}]},{layers:[{...layer,pivot:[0]}]}]){
+    const target={...scene.dialogues[0],motion:{...motion,...invalid}}
+    assert.throws(()=>validate(config({dialogues:[target]})),/Invalid screen/)
+  }
   const data=config({})
   validate(data)
   const {connect,get,restart,advance}=await serve(t,false,{...sample,data})
@@ -768,6 +775,7 @@ test('personal scenes require an assignment and return one selected response at 
   await owner.reader.cancel()
   await restart()
   const html=await (await page()).text()
+  assert.ok(!html.includes(layer.path))
   for(const d of scene.dialogues)assert.ok(html.includes(d.action)&&!html.includes(d.lines[0]))
   const activate=id=>get(entry.path,{method:'POST',headers:{...headers,'X-Interact':id}})
   for(const id of ['0','04','1e0','4'])assert.equal((await activate(id)).status,404)
@@ -775,6 +783,7 @@ test('personal scenes require an assignment and return one selected response at 
     const response=await activate(String(i+2))
     assert.match(response.headers.get('cache-control'),/no-store/)
     const reply=await response.json()
+    assert.deepEqual(reply.motion,d.motion)
     assert.deepEqual(reply.lines,d.lines)
     assert.equal(reply.portrait,Buffer.from(portrait).toString('base64'))
     assert.equal(reply.replies,undefined)
@@ -789,6 +798,9 @@ test('conversation progress belongs to the player and only one exchange is serve
   const action={area:[0,50,100,50],action:'Proof',lines:['Check ink.'],conversation}
   const scene={area:[0,0,100,50],action:'Print',src:sample.data.portraits[0].src,
     alt:'Plate',requiresFace:true,dialogues:[action]}
+  const aside={...action,area:[50,0,50,50],action:'Ask',conversation:{...conversation,
+    id:'margin',exchanges:[{reply:'Check spacing.'}]}}
+  scene.dialogues.push(aside)
   const data={...sample.data,screens:[{...entry,scene}]}
   for(const changes of [{exchanges:[]},{exchanges:[{reply:''}]},{outline:[[0,1]]},{speaker:null}]){
     action.conversation={...conversation,...changes}
@@ -814,6 +826,9 @@ test('conversation progress belongs to the player and only one exchange is serve
   const first=await join('a')
   const html=await (await get(entry.path,{headers:{cookie:first}})).text()
   assert.ok(!html.includes(exchanges[0].question)&&!html.includes(exchanges[0].reply))
+  const interrupt=async()=>get(entry.path,{method:'POST',headers:{cookie:first,'X-Interact':'3'}})
+  for(let n=0;n<2;n++)assert.deepEqual(await (await interrupt()).json(),
+    {lines:[],response:{speaker:'Printer',outline,reply:'Check spacing.'}})
   const initial=await ask(first)
   assert.deepEqual(initial.lines,['Which ink?'])
   assert.deepEqual(initial.response,{speaker:'Printer',outline,reply:'Violet.'})

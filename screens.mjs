@@ -44,14 +44,15 @@ export function screenReader(data,artwork,assigned,advance){
       const encode=async key=>(await artwork(key)).toString('base64')
       let payload
       if(dialogue){
-        const portrait=await encode(face.src)
         const c=dialogue.conversation
+        const portrait=!c||c.exchanges.some(e=>e.question)?await encode(face.src):undefined
         if(c){
-          const step=await advance(cookie,c.id,c.exchanges.length-1)
+          const step=c.exchanges.length===1?0:await advance(cookie,c.id,c.exchanges.length-1)
           const {question,reply}=c.exchanges[step]
           payload={lines:question?[question]:[],response:{speaker:c.speaker,outline:c.outline,reply}}
         }else payload={lines:dialogue.lines}
         if(payload.lines.length)Object.assign(payload,{portrait,flip:!!face.flip})
+        if(dialogue.motion)payload.motion=dialogue.motion
       }else payload={...display,frame:frame?await encode(frame):undefined}
       res.writeHead(200,{'Content-Type':'application/json'})
       res.end(JSON.stringify(payload))

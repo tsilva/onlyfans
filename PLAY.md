@@ -85,6 +85,8 @@ Set `scene.requiresFace` to true for an assigned player view. Direct links use t
 
 For a changing reply, add a `conversation` with a stable unique `id`, a `speaker`, an `outline` polygon of pixel coordinates in the original scene, and `exchanges`. Each exchange contains an optional player `question` followed by a `reply`. Each activation selects one exchange for the current player. The last repeats. Keep `lines` for compatibility with earlier readers.
 
+An interaction can include `motion` with a `box` of pixel coordinates `[x,y,width,height]` and an ordered stack of `layers`. Each layer clips the artwork with an SVG `path` in scene coordinates. Use `offset` to sample another part of the image, or `fill` for a solid color. Animated layers can define a rotation `pivot` and use `frames` of `[milliseconds,dx,dy,degrees,scale,opacity]` starting at zero. Only the selected interaction receives the animation. Reduced motion keeps the dialogue and skips the animation.
+
 Keyboard feedback uses six trimmed, filtered recordings from [StavSounds’ Mechanical Keyboards](https://freesound.org/people/StavSounds/packs/42151/) (CC0, sounds 766632, 766633, 766634, 766637, 766638 and 766635 in playback order). The mono WAV contains equal 240 ms slots.
 
 Keep IDs, numeric indices, existing order and saved positions stable. Append new entries to ordered lists. Use paired WebPs for images with multiple resolutions. List storage-only WebPs in `archive`. They have no HTTP route. Keep drafts and source material outside the catalogue.
