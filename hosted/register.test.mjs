@@ -179,8 +179,31 @@ test('disposable PostgreSQL register across workers',async t=>{
     const original=await openTab()
     for(let i=1;i<8;i++)await openTab()
     await assert.rejects(openTab(),{status:429})
+    const replacement=await b(visitor,null,randomUUID(),'open','tabs',original.viewId)
+    assert.equal(replacement.sid,original.sid)
+    assert.equal(replacement.viewId,original.viewId)
+    assert.notEqual(replacement.channel,original.channel)
+    await assert.rejects(openTab(),{status:429})
     now+=6001
     assert.equal((await openTab()).sid,original.sid)
+    // During fast reloads the old worker can keep pulsing long after its
+    // browser has gone away. No disconnect, lease expiry or clock advance.
+    const reloader=randomUUID(),viewId=randomUUID()
+    const reloadView=worker=>worker(reloader,null,randomUUID(),'open','tabs',viewId)
+    const siblingTab=await a(reloader,null,randomUUID(),'open','tabs')
+    const attempts=[]
+    for(let i=0;i<20;i++)attempts.push(await reloadView(i%2?a:b))
+    const current=attempts.at(-1)
+    assert.equal(current.sid,siblingTab.sid)
+    assert.equal(new Set(attempts.map(t=>t.channel)).size,20)
+    for(const old of attempts.slice(0,-1)){
+      await assert.rejects(a(reloader,old.sid,old.channel,'pulse'),{status:403})
+      await assert.rejects(b(reloader,old.sid,old.channel,'close'),{status:403})
+    }
+    for(const tab of [siblingTab,current]){
+      await a(reloader,tab.sid,tab.channel,'resume')
+      assert.equal((await b(reloader,tab.sid,tab.channel,'pulse')).visible,true)
+    }
     const requests=[]
     const servers=await Promise.all(pools.map(async pool=>{
       const handle=await createHandler({pool,guard,hostname,catalogue:{...sample,data},clock:()=>now})
@@ -300,6 +323,18 @@ test('disposable PostgreSQL register across workers',async t=>{
         reload.destroy()
         await requests.at(-1)
       }
+      // A hard reload can finish opening before the old response closes.
+      const overlapping=[]
+      for(let i=0;i<12;i++){
+        const stream=await request(i%2,'/events?view='+state.viewId,{headers:{cookie}})
+        overlapping.push(stream)
+        const restored=await opening(stream)
+        assert.equal(restored.viewId,state.viewId)
+        assert.equal(restored.sid,state.sid)
+        assert.equal(restored.id,2)
+      }
+      for(const stream of overlapping)stream.destroy()
+      await Promise.all(requests)
       for(let i=0;i<11;i++)await a(randomUUID(),null,randomUUID(),'open','127.0.0.1')
       assert.equal((await request(1,'/events')).statusCode,429)
       const back=await request(0,'/events',{headers:{cookie}})

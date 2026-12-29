@@ -2,7 +2,7 @@ import {applicationState,progress,present,roster,presenterFile,mailbox} from './
 import {world,edgeDrive} from './world.mjs'
 import {appliance,overFan,noise,clamp,magnify} from './layout.mjs'
 import {move,widgetFlutter,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion} from './motion.mjs'
-import {pixelRatio,portraitCache,retainPortraits,portraitRequests,portraitFrames,viewConnection} from './resolution.mjs'
+import {pixelRatio,portraitCache,retainPortraits,portraitRequests,portraitFrames,viewConnection,streamView} from './resolution.mjs'
 import {facePop,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {defaultUsername,usernameLimit,usernameText,messageLimit,messageText,bubblePosition,chatter,autosave} from './speech.mjs'
 
@@ -1379,11 +1379,16 @@ function start(){
     query.set('preview',preview)
     if(params.has('model'))query.set('model',params.get('model'))
   }
-  const url='/events'+(preview?'?'+query:'')
-  const connection=viewConnection(ready=>join(url,ready),()=>{
+  let storage
+  try{storage=window.sessionStorage}catch{/* Disabled by the browser. */}
+  const tab=preview?null:streamView(performance.getEntriesByType('navigation')[0]?.type==='reload',storage)
+  const connection=viewConnection(ready=>join(tab?tab.url():'/events?'+query,state=>{
+    tab?.remember(state.viewId)
+    ready()
+  }),()=>{
     // A proxy can delay socket close. End only this tab's hosted lease so
     // the server also exits its loop at the next pulse in that case.
-    if(channel&&batchEnabled&&document.hidden){
+    if(channel&&batchEnabled){
       fetch(base+'close',{method:'POST',headers:{'X-Play':channel},keepalive:true,
         signal:AbortSignal.timeout(5000)}).catch(()=>{})
     }
@@ -1405,7 +1410,7 @@ function join(url,ready){
   }
   stream.addEventListener('session',event=>{
     const state=JSON.parse(event.data)
-    ready()
+    ready(state)
     $('#receipt').hidden=true
     if(state.id!==myId){
       writer?.dispose()

@@ -81,6 +81,27 @@ export function portraitRequests(drawn,entries,priority,slots){
   return ids
 }
 
+// Only reloads inherit the previous document's public view label. A new
+// tab may receive a copy of sessionStorage, but must get its own label.
+// This is never the owner cookie, session ID or channel used for commands.
+export function streamView(reload,storage){
+  const key='fan-view'
+  let id
+  function remember(viewId){
+    id=viewId
+    try{if(id)storage?.setItem(key,id)}catch{/* Reuse in this document only. */}
+  }
+  try{
+    if(reload){
+      const saved=storage?.getItem(key)
+      // A hard reload can interrupt even the first session response.
+      if(saved&&/^[a-f0-9-]{36}$/.test(saved))id=saved
+      else if(storage&&crypto.randomUUID)remember(crypto.randomUUID())
+    }else storage?.removeItem(key)
+  }catch{/* Storage may be disabled. */}
+  return {url:()=>id?'/events?view='+id:'/events',remember}
+}
+
 // A paused tab still holds a server instance while its event stream is open.
 // Keep short switches cheap, but release the stream on a prolonged absence.
 export function viewConnection(connect,drop,schedule=setTimeout,cancel=clearTimeout,exhausted=()=>{}){

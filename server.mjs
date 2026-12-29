@@ -144,12 +144,17 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
       if(get&&path==='/events'){
         const params=new URLSearchParams(query)
         const preview=Number(params.get('preview'))
-        if(params.size&&(!sample||!Number.isSafeInteger(preview)||preview<1))return finish(404)
-        const active=[...streams].filter(p=>p.address===address).length
-        if(active>=64||visitors.get(cookie)?.peers.size>=8)return finish(429)
+        const viewId=params.get('view')??randomUUID()
+        if(params.has('view')){
+          if(params.size!==1||!/^[a-f0-9-]{36}$/.test(viewId))return finish(404)
+        }else if(params.size&&(!sample||!Number.isSafeInteger(preview)||preview<1))return finish(404)
+        const previous=preview?undefined:visitors.get(cookie)
+        const replaced=previous&&[...previous.peers.values()].find(peer=>peer.viewId===viewId)
+        const active=[...streams].filter(p=>p.address===address&&p!==replaced).length
+        if(active>=64||(!replaced&&previous?.peers.size>=8))return finish(429)
         let s=sessions.get(req.headers['last-event-id'])
         if(!s||s.preview!==preview||s.cookie!==(preview?undefined:cookie))
-          s=!preview&&visitors.get(cookie)
+          s=previous
         if(!s){
           const limit=limits.get(address)
           if(limit&&limit.until>now){
@@ -165,8 +170,13 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
         }
         if(!preview)res.setHeader('Set-Cookie',cookieName+'='+s.cookie+'; Path=/events; Max-Age=34560000; HttpOnly; SameSite=Lax'+(process.env.NODE_ENV==='production'?'; Secure':''))
         advance(s,now)
+        if(replaced){
+          streams.delete(replaced)
+          s.peers.delete(replaced.channel)
+          replaced.res.end()
+        }
         const channel=randomUUID()
-        const peer={res,s,channel,address,count:preview||crowd.total,heartbeat:now+25000,visible:false,blowing:false}
+        const peer={res,s,channel,viewId,address,count:preview||crowd.total,heartbeat:now+25000,visible:false,blowing:false}
         streams.add(peer)
         s.peers.set(channel,peer)
         res.on('close',()=>{
@@ -180,7 +190,7 @@ export function createServer(catalogue,dir,{sample=false,clock=Date.now,guard=pr
         })
         res.writeHead(200,{'Content-Type':'text/event-stream','Connection':'keep-alive'})
         res.write('retry: 1800\nid: '+s.play.sid+'\n')
-        send(peer,'session',{...state(s),channel,message:preview?'':crowd.message(s.play.id),
+        send(peer,'session',{...state(s),channel,viewId,message:preview?'':crowd.message(s.play.id),
           username:preview?'':crowd.username(s.play.id),roster:registry(preview),registryNotice:data.registryNotice})
         res.write('data: '+peer.count+'\n\n')
         tick()

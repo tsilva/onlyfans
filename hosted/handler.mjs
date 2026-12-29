@@ -32,11 +32,11 @@ export function pulseDelay(){
   }
 }
 
-async function stream(res,update,address,cookie){
+async function stream(res,update,address,cookie,viewId){
   const nextDelay=pulseDelay()
   const channel=randomUUID()
   const send=(event,value)=>res.write((event?'event: '+event+'\n':'')+'data: '+JSON.stringify(value)+'\n\n')
-  const {total:initial,...state}=await update(null,channel,'open',address)
+  const {total:initial,...state}=await update(null,channel,'open',address,viewId)
   const {sid}=state
   const stop=new AbortController()
   res.once('close',()=>stop.abort())
@@ -130,14 +130,16 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
       requireState(req.headers.host===hostname&&(!req.headers.origin||req.headers.origin==='https://'+hostname)
         &&req.headers['sec-fetch-site']!=='cross-site',403)
       const cookie=req.headers.cookie?.match(/(?:^|;\s*)__Host-fan=([a-f0-9]{64})(?:;|$)/)?.[1]
-      const opening=get&&req.url==='/events'
+      const viewId=/^\/events\?view=([a-f0-9-]{36})$/.exec(req.url)?.[1]
+      const opening=get&&(req.url==='/events'||viewId!==undefined)
       requireState(cookie||opening)
       const value=cookie||randomBytes(32).toString('hex')
       const owner=store.digest('owner',value)
       const update=(...args)=>transition(owner,...args)
       if(opening){
         const address=req.headers['x-vercel-forwarded-for']?.split(',')[0].trim()||req.socket.remoteAddress
-        return await stream(res,update,address,value)
+        if(res.destroyed)return
+        return await stream(res,update,address,value,viewId)
       }
       const [,prefix,sid,...rest]=req.url.split('/')
       requireState(prefix==='events'&&uuid.test(sid))

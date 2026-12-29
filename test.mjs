@@ -1,4 +1,4 @@
-import {pixelRatio,portraitCache,detailPath,retainPortraits,portraitRequests,portraitFrames,viewConnection} from './public/resolution.mjs'
+import {pixelRatio,portraitCache,detailPath,retainPortraits,portraitRequests,portraitFrames,viewConnection,streamView} from './public/resolution.mjs'
 import {fanLoop,fanSampleRate,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,motorRate,airflowFor} from './public/fans.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import test from 'node:test'
@@ -1089,6 +1089,26 @@ test('old cookie owners retain messages and progress without adopting any device
   assert.equal(crowd.unread(1),false)
   assert.equal(crowd.visit('0'.repeat(64)).id,0)
   crowd.close()
+})
+
+test('only reloads reuse the previous view, even when a new tab copies storage',()=>{
+  let value
+  const storage={getItem:()=>value,setItem:(_,id)=>value=id,removeItem:()=>value=undefined}
+  const first=streamView(false,storage)
+  assert.equal(first.url(),'/events')
+  const label=crypto.randomUUID()
+  first.remember(label)
+  const reload=streamView(true,storage)
+  assert.equal(reload.url(),'/events?view='+label)
+  assert.equal(streamView(false,storage).url(),'/events')
+  assert.equal(value,undefined)
+  assert.equal(reload.url(),'/events?view='+label)
+  assert.equal(streamView(true,undefined).url(),'/events')
+  const interrupted=streamView(true,storage)
+  assert.match(interrupted.url(),/^\/events\?view=[a-f0-9-]{36}$/)
+  assert.equal(streamView(true,storage).url(),interrupted.url())
+  value='unexpected&preview=1'
+  assert.match(streamView(true,storage).url(),/^\/events\?view=[a-f0-9-]{36}$/)
 })
 
 test('hidden views release streams, including during reconnect and page restore',()=>{

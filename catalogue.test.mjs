@@ -660,7 +660,7 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
   }
   const {state,base,cookie}=await connect()
   assert.equal(state.id,0)
-  assert.deepEqual(Object.keys(state).sort(),['allocation','bannerId','channel','id','message','messageCount','messageOffset','model','phrase','registryNotice','roster','sid','ui','username'])
+  assert.deepEqual(Object.keys(state).sort(),['allocation','bannerId','channel','id','message','messageCount','messageOffset','model','phrase','registryNotice','roster','sid','ui','username','viewId'])
   assert.deepEqual(state.roster,{size:sample.data.portraits.length,ids:[]})
   assert.equal(state.message,'')
   assert.equal(state.registryNotice,sample.data.registryNotice)
@@ -856,6 +856,31 @@ test('hard refreshes restore a claimed face without spending new visitor joins',
   for(let i=0;i<11;i++)await connect()
   assert.equal((await get('/events')).status,429)
   assert.equal((await connect('',headers)).state.id,1)
+})
+
+test('a reload replaces only its own stream while other tabs stay connected',async t=>{
+  const {connect,get}=await serve(t)
+  const first=await connect('',{},true),headers={cookie:first.cookie}
+  const path='?view='+first.state.viewId
+  const sibling=await connect('',headers,true)
+  const stranger=await connect(path,{},true)
+  assert.notEqual(stranger.state.sid,first.state.sid)
+  await first.post('resume')
+  let last=first
+  for(let i=0;i<16;i++){
+    const next=await connect(path,headers,true)
+    assert.equal(next.state.sid,first.state.sid)
+    assert.equal(next.state.viewId,first.state.viewId)
+    assert.notEqual(next.state.channel,last.state.channel)
+    await last.reader.cancel()
+    last=next
+  }
+  assert.equal((await get(first.base+'resume',{method:'POST',headers:{...headers,'X-Play':first.state.channel}})).status,403)
+  for(const tab of [last,sibling,stranger]){
+    await tab.post('resume')
+    await tab.reader.cancel()
+  }
+  assert.equal((await get('/events'+path+'&preview=2',{headers})).status,404)
 })
 
 test('rotating cookies cannot generate unlimited new visitor claims',async t=>{

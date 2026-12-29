@@ -22,6 +22,8 @@ The server shares one clock across visible tabs. It pauses when all tabs are hid
 
 Reloading or reconnecting with a live session cookie keeps the same game and does not count toward the limit of 12 new sessions per address per minute. Up to eight tabs can share a game. If the server temporarily refuses a connection, the page retries after 2, 4, 8, 16 and 32 seconds. Keep the cookie when troubleshooting a missing face.
 
+On reload, a tab reuses a random view label from session storage. The server replaces the previous connection for that view within the same owner's session, even if the old connection has not closed yet. Each connection gets a fresh control channel. The view label grants no access on its own. If tab storage is unavailable, the game relies on disconnects and lease expiry.
+
 ### Duplicate and bot checks
 
 During verification the browser loads the locally served Neoprint module. Only its `crossBrowserId` goes to the game server, alongside a Turnstile response. The server stores a domain-separated, salted device digest for each successful new assignment. A matching digest prevents a second unlock indefinitely. The visitor can still play and browse the roster. Older claims have no device record. Fingerprints can change, collide or be spoofed. A matching fingerprint never restores a player.

@@ -281,6 +281,7 @@ dialog .stamp{white-space:pre-line}
 .byline:focus-within{box-shadow:0 1px currentColor;color:#98270f}
 #username::placeholder{color:#74523b;opacity:.65}
 #editor [role=status]{color:#98270f}
+#name-state{text-align:left}
 #length{white-space:nowrap}
 @media(min-width:851px) and (max-width:1050px) and (min-aspect-ratio:1/1){
   .controls{gap:4px}
