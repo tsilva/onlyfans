@@ -55,12 +55,17 @@ test('a fixture build keeps the game, catalogue and artwork off the public CDN',
   assert.equal(route('/typesetter').dest,'/game')
   assert.equal(route('/typesetter/').dest,'/game')
   assert.equal(route('/screen.html').status,404)
-  const {headers}=routes[0]
-  assert.equal(routes[0].src,'^/$')
+  const personal=route('/')
+  assert.equal(personal.dest,'/game')
+  assert.deepEqual(personal.has,[{type:'cookie',key:'__Host-variant'}])
+  assert.equal(personal.headers['Cache-Control'],'private, no-store')
+  assert.equal(personal.headers['Cloudflare-CDN-Cache-Control'],undefined)
+  const {headers}=routes[1]
+  assert.equal(routes[1].src,'^/$')
   assert.equal(headers['Cache-Control'],'public, max-age=0, must-revalidate')
   assert.equal(headers['Cloudflare-CDN-Cache-Control'],'public, max-age=86400')
-  assert.equal(routes[1].headers['Cache-Control'],'private, no-store')
-  assert(!routes.slice(1).some(r=>r.headers?.['Cloudflare-CDN-Cache-Control']))
+  assert.equal(routes[2].headers['Cache-Control'],'private, no-store')
+  assert(!routes.slice(2).some(r=>r.headers?.['Cloudflare-CDN-Cache-Control']))
   assert(!headers.Link.includes('as=image'))
   const sets=[...html.matchAll(/srcset="([^"]+)"/g)].map(m=>m[1])
   assert.equal(sets.length,3)
@@ -101,6 +106,7 @@ test('a fixture build keeps the game, catalogue and artwork off the public CDN',
     }
   }
   const fn=join(output,'functions/game.func')
+  assert.equal(await readFile(join(fn,'home.html'),'utf8'),html)
   const config=JSON.parse(await readFile(join(fn,'.vc-config.json')))
   assert.equal(typeof (await import(pathToFileURL(join(fn,config.handler)))).default,'function')
   assert(!(await readdir(fn,{recursive:true})).some(name=>/\.webp$|catalogue\.json$|\.sqlite$|\.env$/.test(name)))

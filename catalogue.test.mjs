@@ -810,6 +810,58 @@ test('personal scenes require an assignment and return one selected response at 
   }
 })
 
+test('interactive text validates each selection and retains only earned progress',async t=>{
+  const [entry]=sample.data.screens
+  const scene={src:sample.data.portraits[0].src,action:'Mix',area:[0,0,50,50],alt:'Palette',requiresFace:true}
+  const program={id:'pigment',modes:[{from:0,prompt:'Ink?'},{from:1,prompt:'Stamp?',masked:true,failure:'Dry.'}],
+    rules:[{on:['violet'],text:'Wet.',step:1,next:1},{on:['press'],mode:1,text:'Done.',step:2,next:0},
+      {on:['inspect'],from:2,text:'A violet seal.'}],
+    annotation:{from:1,until:2,text:'Fresh print'}}
+  const config=p=>({...sample.data,screens:[{...entry,scene,program:p}]})
+  for(const changes of [{modes:[]},{rules:[{on:['mix'],text:'',next:2}]},
+    {annotation:{...program.annotation,text:'-->'}},{annotation:{...program.annotation,from:0}}])
+    assert.throws(()=>validate(config({...program,...changes})),/Invalid screen/)
+  const data=config(program)
+  validate(data)
+  const {connect,get,restart,advance}=await serve(t,false,{...sample,data})
+  const send=(cookie,line,mode=0)=>get(entry.path,{method:'POST',
+    headers:{cookie,'X-Interact':'input'},body:JSON.stringify({mode,line})})
+  const home=async cookie=>(await get('/',{headers:{cookie}})).text()
+  const owner=await connect('',{},true),{cookie}=owner
+  assert.equal((await send(cookie,'violet')).status,403)
+  await owner.post('resume')
+  await owner.post('start')
+  advance(unlockMs)
+  await owner.post('stop')
+  assert.equal((await owner.claim('e'.repeat(32))).status,200)
+  await owner.reader.cancel()
+  const display=await (await get(entry.path,{method:'POST',headers:{cookie,'X-Interact':'1'}})).json()
+  assert.equal(display.mode,0)
+  assert.deepEqual(display.commands,Object.keys(entry.replies))
+  assert.equal(display.replies,undefined)
+  for(const value of ['violet','press','Fresh print','Stamp?'])assert.ok(!JSON.stringify(display).includes(value))
+  assert.equal((await send(cookie,'press',1)).status,400)
+  assert.equal((await send(cookie,'a'.repeat(513))).status,400)
+  assert.equal((await send(cookie,null)).status,400)
+  assert.ok(!(await home(cookie)).includes('Fresh print'))
+  const print=await send(cookie,'  VIOLET ')
+  assert.match(print.headers.get('cache-control'),/no-store/)
+  assert.match(print.headers.get('set-cookie'),/HttpOnly; Secure/)
+  assert.deepEqual(await print.json(),{text:'Wet.',mode:1,prompt:'Stamp?',masked:true})
+  const failed=await (await send(cookie,'inspect',1)).json()
+  assert.deepEqual(failed,{text:'Dry.',mode:0,prompt:'Ink?',masked:false})
+  await restart()
+  assert.ok((await home(cookie)).includes('<!--\nFresh print\n-->'))
+  assert.ok(!(await home('__Host-variant=1')).includes('Fresh print'))
+  assert.ok(!(await home((await connect()).cookie)).includes('Fresh print'))
+  const complete=await send(cookie+'; __Host-variant=1','press',1)
+  assert.match(complete.headers.get('set-cookie'),/Max-Age=0/)
+  assert.equal((await complete.json()).text,'Done.')
+  await send(cookie,'violet')
+  assert.equal((await (await send(cookie,'inspect')).json()).text,'A violet seal.')
+  assert.ok(!(await home(cookie)).includes('Fresh print'))
+})
+
 test('conversation progress belongs to the player and only one exchange is served',async t=>{
   const [entry]=sample.data.screens
   const outline=[[1,1],[9,1],[1,8]]

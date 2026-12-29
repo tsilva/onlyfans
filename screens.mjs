@@ -5,11 +5,53 @@ const template=readFileSync(new URL('./screen.html',import.meta.url),'utf8')
 const keys=readFileSync(new URL('./keys.wav',import.meta.url),'base64')
 const escape=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 
+const normalize=line=>line.trim().replace(/\s+/g,' ').toLowerCase()
+const visible=(note,step)=>note&&step>=note.from&&step<note.until
+
+async function readInput(req){
+  const size=Number(req.headers['content-length'])
+  if(!Number.isInteger(size)||size<=0||size>4096)return
+  const chunks=[]
+  let length=0
+  for await(const chunk of req){
+    length+=chunk.length
+    if(length>size)return
+    chunks.push(chunk)
+  }
+  try{
+    const input=JSON.parse(Buffer.concat(chunks).toString())
+    if(Number.isSafeInteger(input?.mode)&&typeof input.line==='string'&&input.line.length<=512)return input
+  }catch{}
+}
+
+async function run(program,display,input,progress){
+  let step=await progress(program.id)
+  const {modes,rules}=program
+  const {mode}=input
+  if(!modes[mode]||modes[mode].from>step)return
+  const line=normalize(input.line)
+  const rule=rules.find(r=>(r.mode===mode||r.mode===undefined&&!modes[mode].masked)&&
+    (r.from??0)<=step&&r.on.some(value=>normalize(value)===line))
+  const next=rule?.next??(modes[mode].masked?0:mode)
+  if(modes[next].from>Math.max(step,rule?.step??0))return
+  if(rule?.step>step)step=await progress(program.id,rule.step)
+  const name=line.split(' ',1)[0]
+  const fallback=Object.hasOwn(display.replies,name)?display.replies[name]:name+': '+display.unknown
+  const text=rule?.text??(modes[mode].masked?modes[mode].failure:fallback)
+  return {step,result:{text,mode:next,prompt:modes[next].prompt,masked:!!modes[next].masked,pace:rule?.pace}}
+}
+
 // A page view never opens a play session or advances an interaction.
-export function screenReader(data,artwork,assigned,advance){
+export function screenReader(data,artwork,assigned,advance,progress,home){
   const pages=new Map()
-  for(const {path,title,banner,label,prompt,boot,unknown,replies,scene} of data.screens??[]){
+  const annotations=[]
+  for(const {path,title,banner,label,prompt,boot,unknown,replies,scene,program} of data.screens??[]){
     const display={banner,label,prompt,boot,unknown,replies,keys}
+    if(program){
+      display.mode=0
+      display.prompt=program.modes[0].prompt
+      if(program.annotation)annotations.push(program)
+    }
     const targets=scene&&[scene,...scene.dialogues??[]].map(({area,action})=>({area,action}))
     if(scene?.exit){
       const {area,action,shape}=scene.exit
@@ -17,13 +59,23 @@ export function screenReader(data,artwork,assigned,advance){
     }
     const initial=scene?{targets,alt:scene.alt}:{display}
     const config=JSON.stringify(initial).replaceAll('<','\\u003c')
-    pages.set(path,{title:escape(title),config,display,scene})
+    pages.set(path,{title:escape(title),config,display,scene,program})
   }
   return async(req,res,cookie)=>{
     const [path,query]=req.url.split('?')
+    if(home&&(path==='/'||path==='/index.html')&&['GET','HEAD'].includes(req.method)){
+      let html=home
+      if(cookie)for(const {id,annotation} of annotations){
+        if(visible(annotation,await progress(cookie,id)))
+          html=html.replace('</head>',()=>'<!--\n'+annotation.text+'\n-->\n</head>')
+      }
+      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store'})
+      res.end(req.method==='HEAD'?undefined:html)
+      return true
+    }
     const page=pages.get(path.replace(/\/$/,''))
     if(!page)return false
-    const {title,config,display,scene}=page
+    const {title,config,display,scene,program}=page
     const {src,frame,requiresFace,dialogues=[]}=scene??{}
     const read=req.method==='GET'||req.method==='HEAD'
     const document=read&&query!=='image'
@@ -43,6 +95,26 @@ export function screenReader(data,artwork,assigned,advance){
     }
     if(src&&req.method==='POST'){
       const id=req.headers['x-interact']
+      if(program&&id==='input'){
+        const input=await readInput(req)
+        const output=input&&await run(program,display,input,(item,step)=>progress(cookie,item,step))
+        if(!output){
+          res.writeHead(400)
+          res.end()
+          return true
+        }
+        const active=visible(program.annotation,output.step)
+        const routed=/(?:^|;\s*)__Host-variant=1(?:;|$)/.test(req.headers.cookie??'')
+        if(active&&!routed){
+          // Routing hint only. The document always checks the owner's saved progress.
+          res.setHeader('Set-Cookie','__Host-variant=1; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax')
+        }else if(!active&&routed&&annotations.length===1&&program.annotation){
+          res.setHeader('Set-Cookie','__Host-variant=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax')
+        }
+        res.writeHead(200,{'Content-Type':'application/json'})
+        res.end(JSON.stringify(output.result))
+        return true
+      }
       if(!/^[1-9]\d*$/.test(id)||Number(id)>dialogues.length+1)return false
       const dialogue=dialogues[Number(id)-2]
       const encode=async key=>(await artwork(key)).toString('base64')
@@ -60,7 +132,14 @@ export function screenReader(data,artwork,assigned,advance){
         }else payload={lines:dialogue.lines}
         if(payload.lines.length)Object.assign(payload,{portrait,flip:!!face.flip})
         if(dialogue.motion)payload.motion=dialogue.motion
-      }else payload={...display,frame:frame?await encode(frame):undefined}
+      }else{
+        payload={...display,frame:frame?await encode(frame):undefined}
+        if(program){
+          payload.commands=Object.keys(display.replies)
+          delete payload.replies
+          delete payload.unknown
+        }
+      }
       res.writeHead(200,{'Content-Type':'application/json'})
       res.end(JSON.stringify(payload))
       return true

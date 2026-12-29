@@ -128,7 +128,7 @@ export function artworkReader(catalogue,limit=16*1024*1024){
   }
 }
 
-export async function createHandler({pool,catalogue,guard,hostname,clock=Date.now}){
+export async function createHandler({pool,catalogue,guard,hostname,home,clock=Date.now}){
   const {data}=catalogue
   checkNotices(data)
   const artwork=artworkReader(catalogue)
@@ -141,7 +141,14 @@ export async function createHandler({pool,catalogue,guard,hostname,clock=Date.no
       ON CONFLICT(owner,item) DO UPDATE SET step=least(i.step+1,$3) RETURNING step`,
       [store.digest('owner',cookie),item,last])
     return rows[0].step
-  })
+  },async(cookie,item,step)=>{
+    const key=[store.digest('owner',cookie),item]
+    const {rows}=step===undefined
+      ?await pool.query('SELECT step FROM fan_game.interactions WHERE owner=$1 AND item=$2',key)
+      :await pool.query(`INSERT INTO fan_game.interactions AS i(owner,item,step) VALUES($1,$2,$3)
+        ON CONFLICT(owner,item) DO UPDATE SET step=greatest(i.step,excluded.step) RETURNING step`,[...key,step])
+    return rows[0]?.step??0
+  },home)
   const inspect=debugReader(data,store.order,artwork,clock)
   const transition=sessions(pool,data,store,guard,clock)
   return async(req,res)=>{

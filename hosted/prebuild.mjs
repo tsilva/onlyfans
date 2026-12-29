@@ -67,6 +67,7 @@ export async function build({output,publication,cdn,release,sentry}){
       candidates.replace(/(^|,\s*)\/([^,\s]+)/g,(_,separator,name)=>separator+asset(name))+'"')
   await put(join(output,'static/index.html'),html)
   const fn=join(output,'functions/game.func')
+  await put(join(fn,'home.html'),html)
   for(const path of server)await put(join(fn,path),await read(path))
   for(const path of ['node_modules/aws4fetch','hosted/node_modules']){
     await cp(join(root,path),join(fn,path),{recursive:true,filter:path=>!path.endsWith('.map')})
@@ -89,6 +90,7 @@ export async function build({output,publication,cdn,release,sentry}){
       "script-src 'self' "+cdn+' '+challenge+tags+analytics+"; frame-src "+challenge+"; img-src 'self' data: blob: "+cdn+metrics+
       "; connect-src 'self' "+challenge+metrics+"; style-src 'self' 'unsafe-inline' "+cdn}
   await put(join(output,'config.json'),JSON.stringify({version:3,routes:[
+    {src:'^/(?:index[.]html)?$',has:[{type:'cookie',key:'__Host-variant'}],headers,dest:'/game'},
     {src:'^/$',headers:{...headers,...home},dest:'/index.html'},
     {src:'^/index[.]html$',headers,dest:'/index.html'},
     {src:'^/events(?:/.*)?$',dest:'/game'},

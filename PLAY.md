@@ -77,7 +77,11 @@ Keep letter paragraphs as plain text in `lines`. Assignment letters, inbox messa
 
 An optional `priorityLetter` uses the same format as an inbox entry. It occupies the first unread position when a visitor encounters it. Keep it in place once published. Append subsequent letters to `inbox`.
 
-Use `/typesetter` in the sample to try a standalone text screen. Type `proof` and press Enter. Up and Down recall input, Ctrl+C cancels a line, and `exit` returns to the game. Input stays in the page and has no access to the operating system. Each `screens` entry defines one page at a unique lowercase path. Include only presentable text in its banner, boot lines and replies. The server serves each page on demand, outside the shared HTML cache.
+Use `/typesetter` in the sample to try a standalone text screen. Type `proof` and press Enter. Up and Down recall input, Ctrl+C cancels a line, and `exit` returns to the game. This standalone sample keeps input in the page. Text screens never execute operating system commands. Each `screens` entry defines one page at a unique lowercase path. Include only presentable text in its banner, boot lines and replies. The server serves each page on demand, outside the shared HTML cache.
+
+An assigned screen may define a private `program` with a unique `id`, a list of `modes` and ordered `rules`. Only command names are available for completion. The server checks each submitted line against the assigned player’s saved progress and returns the selected output and current prompt. The server stores only the greatest milestone reached. A fresh page opens in mode zero. Masked input stays out of command history. Ctrl+C cancels it.
+
+Each mode sets a `prompt` and a minimum milestone `from`. Masked modes also set `masked` and a `failure` message. Each rule maps a list of exact inputs in `on` to `text`. Matching ignores case and repeated spaces. Optionally require a `mode` or minimum milestone `from`, set a new milestone `step`, select the `next` mode, or set a line delay `pace` in milliseconds. Only explicitly scoped rules apply to masked input. Keep all private values and progression rules out of the public interface.
 
 To require an interaction before displaying the text, add a `scene` with a private WebP `src`, descriptive `alt`, an accessible `action` label and an `area` of `[left, top, width, height]` in percentages of the artwork. Clicking or activating that area loads the screen. An optional `scene.frame` references a private WebP surround delivered with that response. Use a nine-slice layout matching the inset and corner proportions in `screen.html`. Keep the center dark and free of lettering so live text stays legible. Back, Escape or `exit` returns to the image and keeps the session until you leave the page.
 
@@ -185,7 +189,9 @@ The public R2 bundle uses a SHA-256 directory as its cache key. All relative imp
 
 ### Homepage caching and recovery
 
-Only anonymous HTTPS requests for `/` qualify for shared HTML caching. [The homepage policy](hosted/cache.json) sets a one-day Cloudflare lifetime and browser revalidation. Query strings, cookies, authorization, range and framework variants bypass the shared cache. The direct index route stays uncached. Never put state, claims or session cookies on the homepage.
+Only anonymous HTTPS requests for `/` qualify for shared HTML caching. [The homepage policy](hosted/cache.json) sets a one-day Cloudflare lifetime and browser revalidation. Query strings, cookies, authorization, range and framework variants bypass the shared cache. The direct index route stays uncached. Keep state, claims and session cookies out of HTML.
+
+A private `annotation` can supply plain `text` for the document between milestones `from` (inclusive) and `until` (exclusive). The routing cookie only selects an uncached render of the same deployed HTML. The server independently checks the owner’s progress before adding any private content. Never embed personal variants in the static build or serve them from a shared cache.
 
 The cache job checks the reviewed zone rules and previous release before promotion. On initial enrollment it checks the known uncached predecessor twice. After promotion the release job purges exactly `https://onlyfans.tsilva.eu/`. Verify the new release marker on a warm Cloudflare HIT, bypasses, manifest and a private session. A daily read-only check runs the same policy and freshness checks. Select `cache_audit` for a manual check without deploying.
 

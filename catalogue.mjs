@@ -98,15 +98,33 @@ function validScene(scene){
     dialogues.every(validInteraction)&&validExit(scene.exit)
 }
 
+function validProgram(p){
+  if(p===undefined)return true
+  const rank=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647
+  const note=p?.annotation
+  if(note!==undefined&&(!rank(note?.from)||!note.from||!rank(note.until)||note.until<=note.from||
+    !text(note.text)||/[<>]|--/.test(note.text)))return false
+  if(!text(p?.id)||!Array.isArray(p.modes)||!p.modes.length||p.modes[0]?.from!==0)return false
+  const mode=n=>rank(n)&&n<p.modes.length
+  return p.modes.every(m=>rank(m?.from)&&text(m.prompt)&&
+    (m.masked===undefined||typeof m.masked==='boolean')&&(!m.masked||text(m.failure)))&&
+    !p.modes[0].masked&&Array.isArray(p.rules)&&p.rules.every(r=>
+      lines(r?.on)&&typeof r.text==='string'&&(r.mode===undefined||mode(r.mode))&&
+      (r.next===undefined||mode(r.next))&&rank(r.from??0)&&rank(r.step??0)&&
+      (r.pace===undefined||rank(r.pace)&&r.pace<=2000))
+}
+
 function checkScreens({screens=[]}){
   if(!Array.isArray(screens)||new Set(screens.map(s=>s?.path)).size!==screens.length||
-    !screens.every(s=>validScene(s?.scene)&&text(s?.path)&&/^\/[a-z][a-z0-9-]{0,62}$/.test(s.path)&&
+    !screens.every(s=>validScene(s?.scene)&&validProgram(s?.program)&&(!s.program||s.scene?.requiresFace)&&
+      text(s?.path)&&/^\/[a-z][a-z0-9-]{0,62}$/.test(s.path)&&
       !['/game','/events'].includes(s.path)&&[s.title,s.banner,s.label,s.prompt,s.unknown].every(text)&&
       Array.isArray(s.boot)&&s.boot.every(line=>typeof line==='string')&&
       s.replies&&typeof s.replies==='object'&&!Array.isArray(s.replies)&&
       Object.entries(s.replies).every(([key,value])=>/^[a-z][a-z0-9-]*$/.test(key)&&typeof value==='string')))
     throw Error('Invalid screen')
   const ids=screens.flatMap(s=>s.scene?.dialogues??[]).map(d=>d.conversation?.id).filter(Boolean)
+  for(const s of screens)if(s.program)ids.push(s.program.id)
   if(new Set(ids).size!==ids.length)throw Error('Duplicate conversation')
 }
 

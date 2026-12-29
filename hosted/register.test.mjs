@@ -312,11 +312,15 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal((await a(reloader,awake.sid,awake.channel,'pulse')).visible,true)
     const requests=[]
     const servers=await Promise.all(pools.map(async pool=>{
-      const screens=data.screens.map(s=>({...s,scene:{src:portrait[0].src,alt:'Dot',action:'Print',area:[0,0,50,50],
+      const program={id:'proofs',modes:[{from:0,prompt:'Ink?'}],rules:[
+        {on:['blue'],step:1,text:'Dipped.'},{on:['roll'],from:1,step:2,text:'Printed.'}],
+        annotation:{from:1,until:2,text:'Wet paint'}}
+      const screens=data.screens.map(s=>({...s,program,scene:{src:portrait[0].src,alt:'Dot',action:'Print',area:[0,0,50,50],
         requiresFace:true,dialogues:[{action:'Proofread',area:[50,0,50,50],lines:['A missing comma.']},
           {action:'Inspect',area:[0,50,50,50],lines:['Proof.'],conversation:{id:'sheet',speaker:'Press',
             outline:[[0,0],[4,0],[0,4]],exchanges:[{question:'Ink?',reply:'Red.'},{reply:'Blue.'}]}}]}}))
-      const handle=await createHandler({pool,guard,hostname,catalogue:{...sample,data:{...data,screens}},clock:()=>now})
+      const handle=await createHandler({pool,guard,hostname,home:'<head></head>',
+        catalogue:{...sample,data:{...data,screens}},clock:()=>now})
       const server=http.createServer((req,res)=>requests.push(handle(req,res)))
       server.listen(0,'127.0.0.1')
       await once(server,'listening')
@@ -432,6 +436,19 @@ test('disposable PostgreSQL register across workers',async t=>{
       assert.equal(active.statusCode,200)
       assert.equal(active.headers['content-type'],'application/json')
       assert.equal(JSON.parse(await read(active)).banner,screen.banner)
+      const input=async(worker,line)=>JSON.parse(await read(await request(worker,screen.path,{
+        method:'POST',headers:{cookie,'X-Interact':'input'},body:JSON.stringify({mode:0,line})})))
+      const pageFor=async owner=>{
+        const page=await request(1,'/',{headers:{cookie:owner}})
+        assert.equal(page.headers['cache-control'],'private, no-store')
+        return (await read(page)).toString()
+      }
+      assert.equal(await pageFor(cookie),'<head></head>')
+      assert.equal((await input(0,'blue')).text,'Dipped.')
+      assert.match(await pageFor(cookie),/Wet paint/)
+      assert.equal(await pageFor('__Host-variant=1'),'<head></head>')
+      assert.equal((await input(1,'roll')).text,'Printed.')
+      assert.equal(await pageFor(cookie),'<head></head>')
       const reply=JSON.parse(await read(await activate('2')))
       assert.deepEqual(reply.lines,['A missing comma.'])
       assert.deepEqual(Buffer.from(reply.portrait,'base64'),await read(await get('portrait/2')))

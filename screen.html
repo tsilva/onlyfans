@@ -137,14 +137,14 @@ const initial={{config}}
 const scene=document.querySelector('#scene'),picture=document.querySelector('#picture'),image=picture.querySelector('img')
 const main=document.querySelector('main'),leave=document.querySelector('#leave')
 const statusLine=document.querySelector('#status')
-let prompt,unknown,replies
+let prompt,unknown,replies,mode,basePrompt,completions
 const display=document.querySelector('#display'),log=document.querySelector('#log')
 const entry=document.querySelector('#entry'),input=entry.querySelector('input'),measure=document.querySelector('#measure')
 const commands=[]
 let position=0,draft=''
 function bottom(){display.scrollTop=display.scrollHeight}
 function cursor(){
-  measure.textContent=input.value
+  measure.textContent=input.type==='password'?'•'.repeat(input.value.length):input.value
   input.parentElement.classList.toggle('end',input.selectionStart===input.value.length&&measure.offsetWidth<input.clientWidth)
 }
 function edit(value){
@@ -160,16 +160,52 @@ function print(text){
   if(log.childElementCount>400)log.firstElementChild.remove()
   bottom()
 }
+function setPrompt(value,index,masked=false){
+  prompt=value
+  mode=index
+  input.type=masked?'password':'text'
+  input.autocomplete=masked?'new-password':'off'
+  document.querySelector('#prompt').textContent=prompt
+  edit('')
+}
+async function requestLine(line){
+  input.readOnly=true
+  const pending=setTimeout(()=>{statusLine.textContent='Connecting…'},500)
+  try{
+    const response=await fetch(location.pathname,{method:'POST',
+      headers:{'X-Interact':'input','Content-Type':'application/json'},body:JSON.stringify({line,mode})})
+    if(response.status===403)return location.replace('/')
+    if(!response.ok)throw Error()
+    const result=await response.json()
+    clearTimeout(pending)
+    statusLine.textContent=''
+    for(const [index,text] of result.text.split('\n').entries()){
+      if(index&&result.pace&&!main.hidden&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
+        await new Promise(resolve=>setTimeout(resolve,result.pace))
+      if(result.text)print(text)
+    }
+    if(main.hidden&&result.masked)setPrompt(basePrompt,0)
+    else setPrompt(result.prompt,result.mode,result.masked)
+  }catch{
+    print('Could not connect. Try again.')
+  }finally{
+    clearTimeout(pending)
+    statusLine.textContent=''
+    input.readOnly=false
+  }
+}
 function submit(){
   const raw=input.value,line=raw.trim()
-  print(prompt+' '+raw)
-  if(line){
+  const masked=input.type==='password'
+  print(prompt+' '+(masked?'*'.repeat(raw.length):raw))
+  if(line&&!masked){
     if(commands.at(-1)!==line)commands.push(line)
     if(commands.length>100)commands.shift()
   }
   draft=''
   position=commands.length
   edit('')
+  if(masked)return requestLine(line)
   if(!line)return
   const name=line.split(/\s/,1)[0].toLowerCase()
   if(name==='clear')log.replaceChildren()
@@ -177,6 +213,7 @@ function submit(){
   else if(name==='echo')print(line.slice(4).trimStart())
   else if(name==='history')print(commands.map((v,i)=>(i+1)+'  '+v).join('\n'))
   else if(name==='date')print(new Date().toString())
+  else if(mode!==undefined)return requestLine(line)
   else if(Object.hasOwn(replies,name))print(replies[name])
   else print(name+': '+unknown)
 }
@@ -224,12 +261,16 @@ input.addEventListener('input',event=>{
   if(!event.isComposing&&event.inputType!=='insertFromPaste')clack(event.data)
 })
 input.addEventListener('keydown',event=>{
-  if(event.isComposing)return
+  if(event.isComposing||input.readOnly)return
   const key=event.key
   if(['Enter','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Tab'].includes(key))clack(key)
   if(key==='Enter')submit()
-  else if(key==='Tab'&&!event.shiftKey&&input.value.trim()){
-    const words=[...Object.keys(replies),'clear','history','date','echo','exit']
+  else if(input.type==='password'){
+    if(!event.ctrlKey||key!=='c')return
+    print(prompt+' ^C')
+    setPrompt(basePrompt,0)
+  }else if(key==='Tab'&&!event.shiftKey&&input.value.trim()){
+    const words=[...completions,'clear','history','date','echo','exit']
     const matches=words.filter(word=>word.startsWith(input.value.toLowerCase()))
     if(matches.length===1)edit(matches[0]+' ')
     else if(matches.length>1)print(matches.join('  '))
@@ -258,12 +299,13 @@ function showScreen(content){
   if(content){
     loadKeys(content.keys)
     if(content.frame)main.style.setProperty('--art','url("data:image/webp;base64,'+content.frame+'")')
-    prompt=content.prompt
+    basePrompt=content.prompt
+    setPrompt(basePrompt,content.mode)
     unknown=content.unknown
     replies=content.replies
+    completions=content.commands??Object.keys(replies)
     document.querySelector('#banner').textContent=content.banner
     document.querySelector('#model').textContent=content.label
-    document.querySelector('#prompt').textContent=prompt
     for(const line of content.boot)print(line)
   }
   input.focus()
@@ -390,6 +432,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopEffect(
 dialog.addEventListener('close',stopEffect)
 function closeScreen(){
   if(!initial.targets)return location.assign('/')
+  if(input.type==='password')setPrompt(basePrompt,0)
   main.hidden=true
   scene.hidden=false
   selected.focus({preventScroll:true})
@@ -401,7 +444,7 @@ async function interact(button,id){
   // Unlock audio during the gesture, before awaiting the selected response.
   const ctx=enableAudio()
   stopEffect()
-  if(id===1&&replies)return showScreen()
+  if(id===1&&completions)return showScreen()
   busy=true
   const waiting=setTimeout(()=>{statusLine.textContent='Connecting…'},350)
   try{

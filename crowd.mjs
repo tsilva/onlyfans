@@ -120,6 +120,9 @@ export function openCrowd(dir,portraits,schedule){
   const lookup=db.prepare('SELECT id FROM claims WHERE fingerprint=?')
   const advance=db.prepare(`INSERT INTO interactions(id,item,step) VALUES (?,?,0)
     ON CONFLICT(id,item) DO UPDATE SET step=min(step+1,?) RETURNING step`)
+  const current=db.prepare('SELECT step FROM interactions WHERE id=? AND item=?')
+  const reach=db.prepare(`INSERT INTO interactions(id,item,step) VALUES (?,?,?)
+    ON CONFLICT(id,item) DO UPDATE SET step=max(step,excluded.step) RETURNING step`)
   const face=db.prepare('SELECT portrait FROM claims WHERE id=?')
   const seed=db.prepare('SELECT seed FROM fan_seeds WHERE id=?')
   const progress=db.prepare('SELECT state FROM progress WHERE id=?')
@@ -162,6 +165,11 @@ export function openCrowd(dir,portraits,schedule){
     interact(cookie,item,last){
       const owner=lookup.get(fingerprint('browser:'+cookie))
       return advance.get(owner.id,item,last).step
+    },
+    milestone(cookie,item,step){
+      const owner=lookup.get(fingerprint('browser:'+cookie))
+      if(!owner)return 0
+      return step===undefined?current.get(owner.id,item)?.step??0:reach.get(owner.id,item,step).step
     },
     portrait(id){
       const row=face.get(id)

@@ -38,7 +38,9 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
   checkNotices(data)
   const crowd=debug?null:openCrowd(dir,data.portraits,data.roster)
   const screen=screenReader(data,key=>catalogue.read(key),cookie=>crowd?.assigned(cookie),
-    (cookie,item,last)=>crowd.interact(cookie,item,last))
+    (cookie,item,last)=>crowd.interact(cookie,item,last),
+    (cookie,item,step)=>crowd.milestone(cookie,item,step),
+    debug?undefined:fs.readFileSync(root+'public/index.html','utf8'))
   const faces=debug?data.portraits:discoveryOrder(data.portraits,data.roster)
   const inspect=debugReader(data,faces,key=>catalogue.read(key),clock)
   const sessions=new Map(),visitors=new Map(),limits=new Map()
@@ -145,7 +147,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
       return fs.createReadStream(fileURLToPath(import.meta.resolve('@neoprintjs/core')))
         .on('error',()=>res.headersSent?res.destroy():finish(404)).pipe(res)
     }
-    if(get&&routes.has(file)){
+    if(get&&routes.has(file)&&(debug||file!=='index.html')){
       res.setHeader('Content-Type',mime[file.split('.').pop()])
       const stream=fs.createReadStream(root+'public/'+file)
       stream.on('error',()=>res.headersSent?res.destroy():finish(404))
