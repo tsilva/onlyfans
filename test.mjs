@@ -522,6 +522,28 @@ test('spiral seats are reversible across complete and partial rings',()=>{
     assert.ok(x>=low&&y>=low&&x<low+side&&y<low+side)
   }
 })
+test('a crowd that fits the viewport has no extra space to pan into',()=>{
+  for(const [w,h] of [[1200,868],[390,844],[844,390]]){
+    const fan=appliance(w,h,h*.22)
+    for(const n of [0,1,2,16,24]){
+      const stage=world(w,h,n,fan,[])
+      const camera=stage.center(n)
+      const before=stage.visible(camera)
+      assert.equal(before.length,n)
+      assert.equal(stage.sx,w)
+      assert.equal(stage.sy,h)
+      for(const [dx,dy] of [[0,100],[0,-250],[80,0],[-w,h*2]]){
+        assert.equal(stage.pan(camera,dx,dy),false)
+        assert.deepEqual(camera,{x:0,y:0})
+        assert.deepEqual(stage.visible(camera),before)
+      }
+    }
+    const larger=world(w,h,25,fan,[])
+    const camera=larger.center(1)
+    assert.equal(larger.pan(camera,0,100),true)
+    assert.notDeepEqual(camera,larger.center(1))
+  }
+})
 test('travel moves the crowd opposite the camera without moving neighbouring seats on growth',()=>{
   const fan=appliance(1200,868,180)
   const initial=world(1200,868,1000000,fan,[])

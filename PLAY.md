@@ -4,7 +4,7 @@ With Node.js 24.2 or newer, run `npm ci`, then `npm run dev -- --port auto`. Ope
 
 ## Controls
 
-Hold and drag to aim, or press Space. Scroll, drag with two fingers or use the arrow keys to move. Press Home to return. Hover over the fan or focus it with Tab to inspect it. Press Escape to dismiss the tooltip. Use the speaker button to mute or unmute sound.
+Hold and drag to aim, or press Space. The camera stays still when the whole crowd fits on screen. For larger crowds, scroll, drag with two fingers or use the arrow keys to move. Press Home to return. Hover over the fan or focus it with Tab to inspect it. Press Escape to dismiss the tooltip. Use the speaker button to mute or unmute sound.
 
 Aim toward the clouds or hills to move the scenery. The backdrop settles when the wind stops and stays still with reduced motion enabled.
 

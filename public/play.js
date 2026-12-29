@@ -361,7 +361,7 @@ function returnTo(id){
   drive.reset()
   hover=tapped=pointingUntil=0
   tracking=false
-  travelled=id!==myId
+  travelled=!map.small&&id!==myId
   camera=map.center(id)
   skyX=skyY=0
   sky.style.translate=''
@@ -369,11 +369,10 @@ function returnTo(id){
   if(id&&id===focusId)pointAt(id)
 }
 function travel(dx,dy){
-  if(!map||(!dx&&!dy))return
+  if(!map?.pan(camera,dx,dy))return
   travelled=true
   movingUntil=performance.now()+140
   tapped=hover=pointingUntil=0
-  map.pan(camera,dx,dy)
   refreshHeads()
   if(!quietMotion.matches){
     skyX+=dx/W;skyY+=dy/H
@@ -546,8 +545,9 @@ canvas.onpointerup=canvas.onlostpointercapture=canvas.onpointercancel=e=>{
 }
 canvas.addEventListener('wheel',e=>{
   if(e.ctrlKey||e.metaKey)return
-  closeEditor()
   e.preventDefault()
+  if(!map||map.small)return
+  closeEditor()
   const scale=e.deltaMode===1?16:e.deltaMode===2?H:1
   drive.reset()
   travel((e.deltaX||(e.shiftKey?e.deltaY:0))*scale,e.shiftKey?0:e.deltaY*scale)
@@ -596,6 +596,7 @@ window.addEventListener('keyup',e=>{
   if(e.code==='Space')stop()
 })
 function advanceCamera(dt,blowing){
+  if(map.small)return
   if(homePan){
     const t=clamp((performance.now()-homePan.start)/300,0,1)
     camera=map.center(myId)

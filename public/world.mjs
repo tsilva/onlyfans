@@ -21,19 +21,18 @@ const nearest=(n,size)=>wrap(n+size/2,size)-size/2
 const offsetX=id=>(noise(id+20)-.5)*.24
 const offsetY=id=>(noise(id+40)-.5)*.24
 
-// Camera coordinates are in seats. Repeating the occupied square at its
-// seams lets the visitor travel forever without inventing unclaimed faces.
+// The compact layout already fits every seat on screen. Only larger
+// crowds need a moving camera and wraparound at the seams.
 export function world(w,h,total,fan,blocks){
   const small=total<=24
   const slots=small?arrange(w,h,total,fan,blocks):null
-  const margin=small&&total?Math.max(...slots.map(s=>s.d))*1.28:0
   const side=small?1:Math.ceil(Math.sqrt(total))
   const low=-Math.floor((side-1)/2)
   const pitch=Math.sqrt(w*h/25)
   const cols=clamp(Math.round(w/pitch),3,Math.min(10,side-1))
   const rows=clamp(Math.round(h/pitch),3,Math.min(10,side-1))
-  const sx=small?w+margin:w/cols
-  const sy=small?h+margin:h/rows
+  const sx=small?w:w/cols
+  const sy=small?h:h/rows
   const size=Math.min(sx,sy)
   const normalize=n=>low+wrap(n-low,side)
   function center(id){
@@ -49,14 +48,13 @@ export function world(w,h,total,fan,blocks){
     }
   }
   function pan(camera,dx,dy){
+    if(small||(!dx&&!dy))return false
     camera.x=normalize(camera.x+dx/sx)
     camera.y=normalize(camera.y+dy/sy)
+    return true
   }
   function visible(camera){
-    if(small)return slots.map(({x,y,d},i)=>({
-      id:i+1,d,x:w/2+nearest(x-w/2-camera.x*sx,sx),
-      y:h/2+nearest(y-h/2-camera.y*sy,sy)
-    }))
+    if(small)return slots.map(({x,y,d},i)=>({id:i+1,x,y,d}))
     const result=[]
     const rx=Math.min(side/2,w/(2*sx)+1)
     const ry=Math.min(side/2,h/(2*sy)+1)
