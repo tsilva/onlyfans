@@ -24,6 +24,8 @@ main::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:-1
   color:var(--phosphor);font:500 clamp(16px,2.4vmin,29px)/1.35 Menlo,Consolas,"Liberation Mono",monospace;
   text-shadow:0 0 3px #8aff6a77,0 0 12px #85ff4159;scrollbar-width:thin;scrollbar-color:#578d48 transparent}
 #log{white-space:pre-wrap;overflow-wrap:anywhere}
+#log a{color:inherit;text-underline-offset:.18em}
+#log a:is(:hover,:focus-visible){color:#e1ffb1}
 #banner{font-weight:bold;line-height:1.04;margin-bottom:1.25em;color:#b4ff83}
 #entry{display:flex;align-items:center;gap:1ch;white-space:pre}
 [hidden]{display:none!important}
@@ -84,6 +86,9 @@ dialog::backdrop{background:#160c031f}
 #advance{justify-self:end;color:var(--teal);padding-top:4px}
 #sound{margin-left:auto;height:100%;min-width:36px;font:inherit;color:var(--ink);text-shadow:0 1px #ffebaf}
 #sound svg{width:24px;vertical-align:middle}
+#scene #sound{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));
+  height:44px;width:44px;border-radius:50%;border:4px double var(--gold);background:var(--teal);color:var(--paper);
+  box-shadow:0 0 0 2px var(--ink),0 3px 4px #1c120d99}
 #sound[aria-pressed=true] .off,#sound[aria-pressed=false] .on{display:none}
 #leave{height:100%;min-height:44px;padding:0;position:relative;font:inherit;letter-spacing:inherit}
 #leave span{display:block;color:#ffefd2;padding:.42em 1em;text-shadow:0 1px 1px #36150a;
@@ -153,9 +158,14 @@ function edit(value){
   cursor()
   bottom()
 }
-function print(text){
+function print(text,link){
   const line=document.createElement('div')
-  line.textContent=text||'\u00a0'
+  if(link&&text.includes(link)){
+    const start=text.indexOf(link),anchor=document.createElement('a')
+    anchor.href=link
+    anchor.textContent=link
+    line.append(text.slice(0,start),anchor,text.slice(start+link.length))
+  }else line.textContent=text||'\u00a0'
   log.append(line)
   if(log.childElementCount>400)log.firstElementChild.remove()
   bottom()
@@ -182,7 +192,7 @@ async function requestLine(line){
     for(const [index,text] of result.text.split('\n').entries()){
       if(index&&result.pace&&!main.hidden&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
         await new Promise(resolve=>setTimeout(resolve,result.pace))
-      if(result.text)print(text)
+      if(result.text)print(text,result.link)
     }
     if(main.hidden&&result.masked)setPrompt(basePrompt,0)
     else setPrompt(result.prompt,result.mode,result.masked)
@@ -218,6 +228,11 @@ function submit(){
   else print(name+': '+unknown)
 }
 const sound=document.querySelector('#sound')
+function setSound(enabled){
+  sound.ariaPressed=String(enabled)
+  sound.title=enabled?'Mute sound effects':'Enable sound effects'
+}
+try{setSound(sessionStorage.getItem('muted')!=='1')}catch{}
 let audio,strokes,lastStroke=-1,lastTime=-1
 function decode(ctx,encoded){
   const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))
@@ -238,11 +253,13 @@ function enableAudio(){
   }catch{return}
 }
 sound.onclick=()=>{
-  const enabled=sound.ariaPressed==='false'
-  sound.ariaPressed=String(enabled)
-  sound.title=enabled?'Mute sound effects':'Enable sound effects'
-  enableAudio()
-  input.focus()
+  const enabled=sound.ariaPressed==='false'||audio?.state==='suspended'
+  setSound(enabled)
+  try{sessionStorage.setItem('muted',enabled?'0':'1')}catch{}
+  if(enabled)enableAudio()
+  if(initial.idle){
+    if(!busy&&!dialog.open)beginIdle()
+  }else input.focus()
 }
 function clack(key){
   const ctx=enableAudio()
@@ -376,7 +393,7 @@ function drawPortrait(canvas,outline,box){
   ctx.clip()
   ctx.drawImage(image,0,0)
 }
-function speak({portrait,flip,lines,response}){
+function speak({portrait,flip,lines,response,close}){
   const face=dialog.querySelector('img'),other=dialog.querySelector('canvas')
   if(portrait){
     face.src='data:image/webp;base64,'+portrait
@@ -391,9 +408,11 @@ function speak({portrait,flip,lines,response}){
     const answering=i===lines.length
     face.hidden=answering
     other.hidden=!answering
-    document.querySelector('#speaker').textContent=answering?response.speaker:'You'
-    document.querySelector('#line').textContent=answering?response.reply:lines[i]
-    document.querySelector('#advance').textContent=++i===count?'Close ◆':'Next ▸'
+    const line=lines[i]
+    if(line?.mirror!==undefined)face.style.transform=!!flip!==line.mirror?'scaleX(-1)':''
+    document.querySelector('#speaker').textContent=answering?response.speaker:line.speaker??'You'
+    document.querySelector('#line').textContent=answering?response.reply:line.text??line
+    document.querySelector('#advance').textContent=++i===count?(close??'Close ◆'):'Next ▸'
     if(answering&&(response.motion||response.effectMp3)){
       playEffect(enableAudio(),response,animated?other:undefined)
     }
@@ -420,7 +439,7 @@ async function playEffect(ctx,content,portrait){
   }
   if(current!==generation||scene.hidden||document.hidden)return
   if(content.motion)animateScene(content.motion,portrait)
-  if(!buffer)return
+  if(!buffer||content===initial.idle&&ctx.state!=='running')return
   const source=ctx.createBufferSource(),gain=ctx.createGain()
   source.buffer=buffer
   source.connect(gain).connect(ctx.destination)
@@ -428,8 +447,44 @@ async function playEffect(ctx,content,portrait){
   source.onended=()=>{if(playing?.source===source)playing=undefined}
   source.start()
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden)stopEffect()})
-dialog.addEventListener('close',stopEffect)
+let idleTimer,activeArt,closingSound
+function beginIdle(delay=0){
+  clearTimeout(idleTimer)
+  const cycle=()=>{
+    if(document.hidden||busy||dialog.open)return
+    stopEffect()
+    playEffect(enableAudio(),initial.idle)
+    idleTimer=setTimeout(cycle,initial.idle.period)
+  }
+  idleTimer=setTimeout(cycle,delay)
+}
+async function showSequence(content,ctx){
+  const art=new Image()
+  art.alt=''
+  art.src='data:image/webp;base64,'+content.art
+  await art.decode()
+  activeArt=art
+  closingSound=content.closeMp3
+  image.after(art)
+  playEffect(ctx,content)
+  speak(content)
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+    clearTimeout(idleTimer)
+    stopEffect()
+  }else if(initial.idle)beginIdle()
+})
+dialog.addEventListener('close',()=>{
+  stopEffect()
+  if(activeArt){
+    activeArt.remove()
+    activeArt=undefined
+    playEffect(enableAudio(),{effectMp3:closingSound})
+    closingSound=undefined
+    beginIdle(initial.idle.period)
+  }
+})
 function closeScreen(){
   if(!initial.targets)return location.assign('/')
   if(input.type==='password')setPrompt(basePrompt,0)
@@ -443,6 +498,7 @@ async function interact(button,id){
   button.focus({preventScroll:true})
   // Unlock audio during the gesture, before awaiting the selected response.
   const ctx=enableAudio()
+  clearTimeout(idleTimer)
   stopEffect()
   if(id===1&&completions)return showScreen()
   busy=true
@@ -454,11 +510,15 @@ async function interact(button,id){
     const content=await response.json()
     clearTimeout(waiting)
     statusLine.textContent=''
+    if(content.art)return await showSequence(content,ctx)
     if(content.effectMp3)return await playEffect(ctx,content)
     if(content.lines)speak(content)
     else showScreen(content)
     if(content.motion)animateScene(content.motion)
-  }catch{statusLine.textContent='Could not connect. Try again.'}
+  }catch{
+    statusLine.textContent='Could not connect. Try again.'
+    if(initial.idle)beginIdle()
+  }
   finally{clearTimeout(waiting);busy=false}
 }
 if(initial.targets){
@@ -470,6 +530,18 @@ if(initial.targets){
   })
   image.alt=initial.alt
   image.onload=()=>{
+    if(initial.idle){
+      scene.append(sound)
+      picture.style.overflow='hidden'
+      const resume=event=>{
+        if(sound.contains(event.target)||audio?.state!=='suspended')return
+        enableAudio()
+        if(!dialog.open&&!busy)beginIdle()
+      }
+      document.addEventListener('pointerdown',resume)
+      document.addEventListener('keydown',resume)
+      beginIdle()
+    }
     for(const [index,{area,action,shape,exit}] of initial.targets.entries()){
       const [x,y,w,h]=area
       const button=document.createElement(exit?'a':'button')

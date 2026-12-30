@@ -98,6 +98,19 @@ function validScene(scene){
     dialogues.every(validInteraction)&&validExit(scene.exit)
 }
 
+const screenPath=path=>text(path)&&/^\/[a-z][a-z0-9-]{0,62}$/.test(path)&&!['/game','/events'].includes(path)
+
+function validView(view){
+  const {path,title,scene,step,idle,sequence}=view??{}
+  return screenPath(path)&&text(title)&&positive(step)&&step<=2147483647&&
+    validScene(scene)&&scene?.requiresFace&&!scene.frame&&!scene.dialogues?.length&&
+    positive(idle?.period)&&idle.period>=1000&&idle.period<=60000&&
+    validEffect(idle.effectMp3)&&validMotion(idle.motion)&&
+    validPath(sequence?.image)&&validMotion(sequence.motion)&&validEffect(sequence.effectMp3)&&
+    validEffect(sequence.closeMp3)&&text(sequence.close)&&Array.isArray(sequence.lines)&&sequence.lines.length>0&&
+    sequence.lines.every(l=>text(l?.text)&&(l.speaker===undefined||text(l.speaker))&&typeof l.mirror==='boolean')
+}
+
 function validProgram(p){
   if(p===undefined)return true
   const rank=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647
@@ -105,6 +118,7 @@ function validProgram(p){
   if(note!==undefined&&(!rank(note?.from)||!note.from||!rank(note.until)||note.until<=note.from||
     !text(note.text)||/[<>]|--/.test(note.text)))return false
   if(!text(p?.id)||!Array.isArray(p.modes)||!p.modes.length||p.modes[0]?.from!==0)return false
+  if(p.views!==undefined&&(!Array.isArray(p.views)||!p.views.every(validView)))return false
   const mode=n=>rank(n)&&n<p.modes.length
   return p.modes.every(m=>rank(m?.from)&&text(m.prompt)&&
     (m.masked===undefined||typeof m.masked==='boolean')&&(!m.masked||text(m.failure)))&&
@@ -123,6 +137,11 @@ function checkScreens({screens=[]}){
       s.replies&&typeof s.replies==='object'&&!Array.isArray(s.replies)&&
       Object.entries(s.replies).every(([key,value])=>/^[a-z][a-z0-9-]*$/.test(key)&&typeof value==='string')))
     throw Error('Invalid screen')
+  const paths=new Set(screens.map(s=>s.path))
+  for(const s of screens)for(const view of s.program?.views??[]){
+    if(paths.has(view.path)||!s.program.rules.some(r=>r.step===view.step))throw Error('Invalid screen')
+    paths.add(view.path)
+  }
   const ids=screens.flatMap(s=>s.scene?.dialogues??[]).map(d=>d.conversation?.id).filter(Boolean)
   for(const s of screens)if(s.program)ids.push(s.program.id)
   if(new Set(ids).size!==ids.length)throw Error('Duplicate conversation')
@@ -152,6 +171,8 @@ export function validate(data){
     throw Error('Invalid catalogue')
   const images=events.flatMap(e=>e.tracks.flatMap(t=>t.frames.map(f=>f.image)))
   const scenes=(data.screens??[]).flatMap(({scene})=>scene?[scene.src,...(scene.frame?[scene.frame]:[])]:[])
+  for(const screen of data.screens??[])for(const view of screen.program?.views??[])
+    scenes.push(view.scene.src,view.sequence.image)
   if(scenes.some(src=>archive.includes(src)))throw Error('Archived scene')
   return new Set([...portraits,...models,...models.map(m=>m.rotor),...images]
     .flatMap(a=>[a.src,a.detail]).concat(panel.sprite,scenes,archive))

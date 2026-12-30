@@ -38,8 +38,25 @@ async function run(program,display,input,progress){
   const name=line.split(' ',1)[0]
   const fallback=Object.hasOwn(display.replies,name)?display.replies[name]:name+': '+display.unknown
   const text=rule?.text??(modes[mode].masked?modes[mode].failure:fallback)
-  return {step,result:{text,mode:next,prompt:modes[next].prompt,masked:!!modes[next].masked,pace:rule?.pace}}
+  const link=program.views?.find(v=>v.step<=step&&rule?.text.includes(v.path))?.path
+  return {step,result:{text,link,mode:next,prompt:modes[next].prompt,masked:!!modes[next].masked,pace:rule?.pace}}
 }
+
+function sceneConfig(scene,idle){
+  const targets=[scene,...scene.dialogues??[]].map(({area,action})=>({area,action}))
+  if(scene.exit){
+    const {area,action,shape}=scene.exit
+    targets.push({area,action,shape,exit:true})
+  }
+  const initial={targets,alt:scene.alt}
+  if(idle){
+    const {period,effectMp3,motion}=idle
+    initial.idle={period,effectMp3,motion}
+  }
+  return initial
+}
+
+const serialize=value=>JSON.stringify(value).replaceAll('<','\\u003c')
 
 // A page view never opens a play session or advances an interaction.
 export function screenReader(data,artwork,assigned,advance,progress,home){
@@ -52,13 +69,11 @@ export function screenReader(data,artwork,assigned,advance,progress,home){
       display.prompt=program.modes[0].prompt
       if(program.annotation)annotations.push(program)
     }
-    const targets=scene&&[scene,...scene.dialogues??[]].map(({area,action})=>({area,action}))
-    if(scene?.exit){
-      const {area,action,shape}=scene.exit
-      targets.push({area,action,shape,exit:true})
+    for(const view of program?.views??[]){
+      pages.set(view.path,{title:escape(view.title),config:serialize(sceneConfig(view.scene,view.idle)),
+        scene:view.scene,sequence:view.sequence,gate:{item:program.id,step:view.step}})
     }
-    const initial=scene?{targets,alt:scene.alt}:{display}
-    const config=JSON.stringify(initial).replaceAll('<','\\u003c')
+    const config=serialize(scene?sceneConfig(scene):{display})
     pages.set(path,{title:escape(title),config,display,scene,program})
   }
   return async(req,res,cookie)=>{
@@ -75,7 +90,7 @@ export function screenReader(data,artwork,assigned,advance,progress,home){
     }
     const page=pages.get(path.replace(/\/$/,''))
     if(!page)return false
-    const {title,config,display,scene,program}=page
+    const {title,config,display,scene,program,gate,sequence}=page
     const {src,frame,requiresFace,dialogues=[]}=scene??{}
     const read=req.method==='GET'||req.method==='HEAD'
     const document=read&&query!=='image'
@@ -87,7 +102,7 @@ export function screenReader(data,artwork,assigned,advance,progress,home){
     }
     res.setHeader('X-Robots-Tag','noindex, nofollow')
     const face=requiresFace&&cookie&&await assigned(cookie)
-    if(requiresFace&&!face){
+    if((requiresFace&&!face)||(gate&&!(await progress(cookie,gate.item)>=gate.step))){
       if(document)res.writeHead(302,{Location:'/','Referrer-Policy':'no-referrer'})
       else res.writeHead(403)
       res.end()
@@ -119,7 +134,11 @@ export function screenReader(data,artwork,assigned,advance,progress,home){
       const dialogue=dialogues[Number(id)-2]
       const encode=async key=>(await artwork(key)).toString('base64')
       let payload
-      if(dialogue?.effectMp3){
+      if(sequence){
+        const {image,motion,effectMp3,closeMp3,close,lines}=sequence
+        payload={portrait:await encode(face.src),flip:!!face.flip,art:await encode(image),
+          motion,effectMp3,closeMp3,close,lines:lines.map(({speaker,text,mirror})=>({speaker,text,mirror}))}
+      }else if(dialogue?.effectMp3){
         payload={effectMp3:dialogue.effectMp3,motion:dialogue.motion}
       }else if(dialogue){
         const c=dialogue.conversation

@@ -862,6 +862,68 @@ test('interactive text validates each selection and retains only earned progress
   assert.ok(!(await home(cookie)).includes('Fresh print'))
 })
 
+test('earned views check the owner on every request and defer the selected sequence',async t=>{
+  const [entry]=sample.data.screens
+  const [first,second]=sample.data.portraits
+  const scene={src:first.src,action:'Paint',area:[10,10,40,40],alt:'Palette',requiresFace:true}
+  const sound=Buffer.from('ID3 test sound').toString('base64')
+  const view={path:'/gallery',title:'Gallery',step:2,scene:{...scene,action:'Exhibit'},
+    idle:{period:4000,effectMp3:sound},sequence:{image:second.src,effectMp3:sound,closeMp3:sound,
+      lines:[{text:'Fresh ink!',mirror:false},{text:'Very fine.',speaker:'Critic',mirror:true}],close:'Finish'}}
+  const rules=[{on:['sketch'],text:'Study',step:1},{on:['paint'],from:1,step:2,text:'Show in /gallery'}]
+  const config=views=>({...sample.data,screens:[{...entry,scene,program:{
+    id:'studio',modes:[{from:0,prompt:'Canvas'}],rules,views}}]})
+  for(const change of [{path:entry.path},{path:'/events'},{step:0},{step:3},{scene:{...scene,requiresFace:false}},
+    {idle:{...view.idle,period:0}},{sequence:{...view.sequence,image:'../bad.webp'}},{sequence:{...view.sequence,lines:[]}}])
+    assert.throws(()=>validate(config([{...view,...change}])),/Invalid screen/)
+  assert.throws(()=>validate(config([view,view])),/Invalid screen/)
+  const data=config([view])
+  validate(data)
+  const {connect,get,restart,advance}=await serve(t,false,{...sample,data})
+  const visit=(cookie,suffix='',method='GET')=>get(view.path+suffix,
+    {headers:{cookie,'X-Interact':'1'},method,redirect:'manual'})
+  async function locked(cookie){
+    for(const method of ['GET','HEAD']){
+      const doc=await visit(cookie,'/',method)
+      assert.equal(doc.status,302)
+      assert.equal(doc.headers.get('location'),'/')
+      assert.equal((await visit(cookie,'?image',method)).status,403)
+    }
+    assert.equal((await visit(cookie,'','POST')).status,403)
+  }
+  const join=async key=>{
+    const player=await connect('',{},true)
+    await player.post('resume')
+    await player.post('start')
+    advance(unlockMs)
+    await player.post('stop')
+    assert.equal((await player.claim(key.repeat(32))).status,200)
+    await player.reader.cancel()
+    return player.cookie
+  }
+  await locked('')
+  const cookie=await join('a')
+  const send=async line=>(await get(entry.path,{method:'POST',
+    headers:{cookie,'X-Interact':'input'},body:JSON.stringify({mode:0,line})})).json()
+  assert.equal((await send('sketch')).link,undefined)
+  await locked(cookie)
+  assert.equal((await send('paint')).link,view.path)
+  await restart()
+  await locked(await join('b'))
+  const doc=await visit(cookie)
+  assert.equal(doc.status,200)
+  assert.match(doc.headers.get('cache-control'),/no-store/)
+  const html=await doc.text()
+  assert.ok(html.includes('Exhibit')&&html.includes(sound)&&!html.includes('Fresh ink!'))
+  assert.equal((await visit(cookie,'?image')).headers.get('content-type'),'image/webp')
+  const active=await visit(cookie,'','POST')
+  assert.match(active.headers.get('cache-control'),/no-store/)
+  const result=await active.json()
+  assert.deepEqual(result.lines,view.sequence.lines)
+  assert.equal(result.art,(await sample.read(second.src)).toString('base64'))
+  assert.ok(result.portrait&&!result.keys)
+})
+
 test('conversation progress belongs to the player and only one exchange is served',async t=>{
   const [entry]=sample.data.screens
   const outline=[[1,1],[9,1],[1,8]]

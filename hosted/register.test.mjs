@@ -347,8 +347,12 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal((await a(reloader,awake.sid,awake.channel,'pulse')).visible,true)
     const requests=[]
     const servers=await Promise.all(pools.map(async pool=>{
+      const effectMp3=Buffer.from('ID3 test sound').toString('base64')
       const program={id:'proofs',modes:[{from:0,prompt:'Ink?'}],rules:[
         {on:['blue'],step:1,text:'Dipped.'},{on:['roll'],from:1,step:2,text:'Printed.'}],
+        views:[{title:'Studio',path:'/studio',step:2,scene:{requiresFace:true,src:portrait[0].src,
+          alt:'Press',action:'Roll',area:[10,10,20,20]},idle:{period:2000,effectMp3},
+          sequence:{image:portrait[1].src,effectMp3,closeMp3:effectMp3,close:'Done',lines:[{text:'Blue ink.',mirror:false}]}}],
         annotation:{from:1,until:2,text:'Wet paint'}}
       const screens=data.screens.map(s=>({...s,program,scene:{src:portrait[0].src,alt:'Dot',action:'Print',area:[0,0,50,50],
         requiresFace:true,dialogues:[{action:'Proofread',area:[50,0,50,50],lines:['A missing comma.']},
@@ -488,7 +492,13 @@ test('disposable PostgreSQL register across workers',async t=>{
       assert.equal((await input(0,'blue')).text,'Dipped.')
       assert.match(await pageFor(cookie),/Wet paint/)
       assert.equal(await pageFor('__Host-variant=1'),'<head></head>')
+      const frame=()=>request(0,'/studio?image',{headers:{cookie}})
+      assert.equal((await frame()).statusCode,403)
+      assert.equal((await request(0,'/studio',{headers:{cookie}})).statusCode,302)
       assert.equal((await input(1,'roll')).text,'Printed.')
+      assert.deepEqual(await read(await frame()),await sample.read(portrait[0].src))
+      const selection=await request(0,'/studio',{method:'POST',headers:{cookie,'X-Interact':'1'}})
+      assert.equal(JSON.parse(await read(selection)).lines[0].text,'Blue ink.')
       assert.equal(await pageFor(cookie),'<head></head>')
       const reply=JSON.parse(await read(await activate('2')))
       assert.deepEqual(reply.lines,['A missing comma.'])
