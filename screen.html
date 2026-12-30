@@ -133,12 +133,15 @@ dialog.centered::backdrop{background:#140f08a8}
 #card input:focus-visible{outline:2px solid #903414;outline-offset:2px}
 #card input[readonly]{width:90%;color:var(--gold);background:#291e12;border:4px double #cc8e44;letter-spacing:.14em}
 #wheel{margin:12px auto 0;position:relative;width:min(100%,46dvh,310px);aspect-ratio:1;border-radius:50%;
-  border:5px double #3e210e;box-shadow:0 3px 0 #38190b,0 6px 6px #441c02a6,inset 0 0 8px #2b1102;
+  border:5px double #3e210e;background:#efbf62;box-shadow:0 3px 0 #38190b,0 6px 6px #441c02a6}
+#wheel .disc{position:absolute;inset:0;border-radius:50%;pointer-events:none;box-shadow:inset 0 0 8px #2b1102;
   background:repeating-linear-gradient(113deg,#46110012 0 1px,transparent 1px 3px),
     radial-gradient(#efbf62 28%,#4c2812 29%,#ffe8a5 30%,#94561b 32%,#eda947 35%,#381709 36%,transparent 37%),
     conic-gradient(#bf6b1f,#ffe49d,#ba7422,#ecba61,#fff0b0,#ac5e1a,#fed279,#bf6b1f)}
-#wheel:before{content:"";position:absolute;inset:30%;border-radius:50%;border:4px double;
+#wheel .disc:before{content:"";position:absolute;inset:30%;border-radius:50%;border:4px double;
   background:radial-gradient(ellipse at 34% 18%,#fff5bf,#d68724 50%,#763410 80%);box-shadow:0 2px 3px #52270b}
+#wheel .disc:after{content:"";position:absolute;left:48.5%;top:34%;width:3%;height:7%;border-radius:50%;
+  background:#603310;box-shadow:0 1px 1px #fff0ad,inset 0 2px 2px #291d12}
 #wheel:after{content:"";position:absolute;right:-2%;bottom:23%;width:24%;height:4%;border:2px solid;
   transform:rotate(30deg);background:linear-gradient(#ffebae,#ac6822);border-radius:20%;box-shadow:1px 3px 2px #4c240d}
 #wheel button{position:absolute;width:18%;aspect-ratio:1;border-radius:50%;transform:translate(-50%,-50%);
@@ -530,6 +533,10 @@ function showCard({panel,field,close}){
     if(wheel){
       const ring=add('div','')
       ring.id='wheel'
+      // Rotate the decoration alone so rapid presses always hit the same controls.
+      const disc=document.createElement('span')
+      disc.className='disc'
+      ring.append(disc)
       press=digit=>{
         if(box.value.length>=limit||busy)return
         if(field.effectMp3){
@@ -539,8 +546,8 @@ function showCard({panel,field,close}){
         box.value+=digit
         box.oninput()
         if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
-          ring.getAnimations().forEach(a=>a.cancel())
-          ring.animate([{transform:'rotate(0)'},{transform:'rotate('+((wheel.indexOf(digit)+1)*22)+'deg)'},
+          disc.getAnimations().forEach(a=>a.cancel())
+          disc.animate([{transform:'rotate(0)'},{transform:'rotate('+((wheel.indexOf(digit)+1)*22)+'deg)'},
             {transform:'rotate(0)'}],{duration:460,easing:'ease-in-out'})
         }
       }
