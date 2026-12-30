@@ -244,6 +244,7 @@ test('disposable PostgreSQL register across workers',async t=>{
         views:[{title:'Studio',path:'/studio',step:2,scene:{requiresFace:true,src:portrait[0].src,
           alt:'Press',action:'Roll',area:[10,10,20,20]},idle:{period:2000,effectMp3},
           sequence:{image:portrait[1].src,effectMp3,closeMp3:effectMp3,close:'Done',lines:[{text:'Blue ink.',mirror:false}]}}],
+        mail:[{from:2,letter:{subject:'Invoice proof',lines:['Check the margins.']}}],
         annotation:{from:1,until:2,text:'Wet paint'}}
       const screens=data.screens.map(s=>({...s,program,scene:{src:portrait[0].src,alt:'Dot',action:'Print',area:[0,0,50,50],
         requiresFace:true,dialogues:[{action:'Proofread',area:[50,0,50,50],lines:['A missing comma.']},
@@ -381,7 +382,12 @@ test('disposable PostgreSQL register across workers',async t=>{
       const frame=()=>request(0,'/studio?image',{headers:{cookie}})
       assert.equal((await frame()).statusCode,403)
       assert.equal((await request(0,'/studio',{headers:{cookie}})).statusCode,302)
+      assert.equal((await post('read/2')).statusCode,204)
+      assert.equal((await get('inbox/3')).statusCode,404)
       assert.equal((await input(1,'roll')).text,'Printed.')
+      assert.equal(JSON.parse(await read(await get('inbox/3',0))).subject,'Invoice proof')
+      assert.equal(JSON.parse(await read(await post('sync'))).events.mailbox.messageCount,3)
+      assert.equal((await post('read/3')).statusCode,204)
       assert.deepEqual(await read(await frame()),await sample.read(portrait[0].src))
       const selection=await request(0,'/studio',{method:'POST',headers:{cookie,'X-Interact':'1'}})
       assert.equal(JSON.parse(await read(selection)).lines[0].text,'Blue ink.')
@@ -472,7 +478,8 @@ test('disposable PostgreSQL register across workers',async t=>{
         const back=await opening(reload)
         assert.equal(back.id,2)
         assert.equal(back.username,'West')
-        assert.equal(back.messageOffset,1)
+        assert.equal(back.messageOffset,3)
+        assert.equal(back.messageCount,3)
         assert.equal(back.sid,state.sid)
         assert.notEqual(back.channel,state.channel)
         assert.equal((await request(i%2,'/events/'+back.sid+'/close',{method:'POST',headers:{cookie,'X-Play':back.channel}})).statusCode,204)

@@ -42,18 +42,66 @@ async function run(program,display,input,progress){
   return {step,result:{text,link,mode:next,prompt:modes[next].prompt,masked:!!modes[next].masked,pace:rule?.pace}}
 }
 
-function sceneConfig(scene,idle){
-  const targets=[scene,...scene.dialogues??[]].map(({area,action})=>({area,action}))
+function stageFor(scene,slot,step){
+  return scene.stages?.findLast(s=>s.slot===slot&&s.from<=step&&!(s.until<=step))
+}
+
+function sceneConfig(scene,idle,step){
+  const targets=[scene,...scene.dialogues??[]]
+  const slots=new Set([...targets.keys()].map(i=>i+1))
+  for(const s of scene.stages??[])slots.add(s.slot)
+  const initial={targets:[],alt:scene.alt,audio:!!idle}
+  for(const slot of slots){
+    const stage=stageFor(scene,slot,step)
+    if(!stage&&!targets[slot-1])continue
+    const {area,action,shape,mark,alt}={...targets[slot-1],...stage}
+    if(alt&&slot===1)initial.alt=alt
+    initial.targets.push({area,action,shape,slot,mark})
+  }
   if(scene.exit){
     const {area,action,shape}=scene.exit
-    targets.push({area,action,shape,exit:true})
+    initial.targets.push({area,action,shape,exit:true})
   }
-  const initial={targets,alt:scene.alt}
-  if(idle){
+  if(idle&&!(idle.until<=step)){
     const {period,effectMp3,motion}=idle
     initial.idle={period,effectMp3,motion}
   }
   return initial
+}
+
+// Project only the current turn. Resolve submissions against the latest
+// saved step, including when a second tab has moved the player ahead.
+function resolve(stage,input,step,face){
+  const fill=text=>text?.replace(/\{(id|name|identity|line)\}/g,(_,key)=>
+    key==='line'?input?.line.trim():key==='id'?face.id:face.profile?.[key]??'')
+  const {panel,field}=stage
+  if(panel){
+    const {title,body,rows,link,label,stamp,note}=panel
+    return {panel:{title,body:fill(body),note:fill(note),rows:rows?.map(row=>row.map(fill)),link,label,stamp},step:stage.step}
+  }
+  let result=stage,choices
+  if(field){
+    if(!input){
+      const {title,hint,submit,wheel,erase,limit,effectMp3}=field
+      return {field:{title,hint:fill(hint),submit,wheel,erase,limit,effectMp3}}
+    }
+    const value=input.line.trim()
+    if(!value||value.length>field.limit||field.wheel&&!/^\d+$/.test(value))return
+    const current=at=>stage.matches.findLast(m=>m.from<=at&&
+      (m.personal?Number(value)===face.id:m.value===undefined||value===m.value))
+    const match=current(step)
+    if(!match)return
+    result=match
+    if(input.mode){
+      const answer=match.options?.find(o=>o.key===input.mode)
+      if(!answer)return
+      result=answer
+      if(answer.step>step)choices=current(answer.step)?.options
+    }
+  }
+  const lines=result.lines.map(({speaker,text,mirror,other,anonymous})=>({speaker,text:fill(text),mirror,other,anonymous}))
+  const options=(choices??result.options)?.map(({key,text})=>({key,text}))
+  return {lines,options,step:result.step}
 }
 
 const serialize=value=>JSON.stringify(value).replaceAll('<','\\u003c')
@@ -70,11 +118,10 @@ export function screenReader(data,artwork,assigned,advance,progress,home){
       if(program.annotation)annotations.push(program)
     }
     for(const view of program?.views??[]){
-      pages.set(view.path,{title:escape(view.title),config:serialize(sceneConfig(view.scene,view.idle)),
-        scene:view.scene,sequence:view.sequence,gate:{item:program.id,step:view.step}})
+      pages.set(view.path,{title:escape(view.title),scene:view.scene,idle:view.idle,
+        sequence:view.sequence,track:program,gate:view.step})
     }
-    const config=serialize(scene?sceneConfig(scene):{display})
-    pages.set(path,{title:escape(title),config,display,scene,program})
+    pages.set(path,{title:escape(title),display,scene,program,track:program})
   }
   return async(req,res,cookie)=>{
     const [path,query]=req.url.split('?')
@@ -90,7 +137,7 @@ export function screenReader(data,artwork,assigned,advance,progress,home){
     }
     const page=pages.get(path.replace(/\/$/,''))
     if(!page)return false
-    const {title,config,display,scene,program,gate,sequence}=page
+    const {title,display,scene,program,gate,sequence,track,idle}=page
     const {src,frame,requiresFace,dialogues=[]}=scene??{}
     const read=req.method==='GET'||req.method==='HEAD'
     const document=read&&query!=='image'
@@ -102,7 +149,8 @@ export function screenReader(data,artwork,assigned,advance,progress,home){
     }
     res.setHeader('X-Robots-Tag','noindex, nofollow')
     const face=requiresFace&&cookie&&await assigned(cookie)
-    if((requiresFace&&!face)||(gate&&!(await progress(cookie,gate.item)>=gate.step))){
+    const step=face&&(gate||scene.stages)?await progress(cookie,track.id):0
+    if((requiresFace&&!face)||(gate&&step<gate)){
       if(document)res.writeHead(302,{Location:'/','Referrer-Policy':'no-referrer'})
       else res.writeHead(403)
       res.end()
@@ -130,14 +178,38 @@ export function screenReader(data,artwork,assigned,advance,progress,home){
         res.end(JSON.stringify(output.result))
         return true
       }
-      if(!/^[1-9]\d*$/.test(id)||Number(id)>dialogues.length+1)return false
-      const dialogue=dialogues[Number(id)-2]
+      if(!/^[1-9]\d*$/.test(id))return false
+      const slot=Number(id)
+      const stage=stageFor(scene,slot,step)
+      if(!stage&&slot>dialogues.length+1)return false
+      const dialogue=dialogues[slot-2]
       const encode=async key=>(await artwork(key)).toString('base64')
       let payload
-      if(sequence){
-        const {image,motion,effectMp3,closeMp3,close,lines}=sequence
-        payload={portrait:await encode(face.src),flip:!!face.flip,art:await encode(image),
-          motion,effectMp3,closeMp3,close,lines:lines.map(({speaker,text,mirror})=>({speaker,text,mirror}))}
+      if(stage||sequence){
+        const submitted=Number(req.headers['content-length']??0)>0||req.headers['transfer-encoding']
+        const input=submitted&&stage?.field?await readInput(req):undefined
+        const turn=(!submitted||input)&&resolve(stage??sequence,input,step,face)
+        if(!turn){
+          res.writeHead(400)
+          res.end()
+          return true
+        }
+        const {lines,options,field,panel}=turn
+        payload={lines,options,field,panel}
+        if(lines)Object.assign(payload,{portrait:await encode(face.src),flip:!!face.flip})
+        if(stage?.actor&&lines){
+          const {speaker,outline,motion,effectMp3}=dialogues[stage.actor-1].conversation
+          payload.actor={speaker,outline,motion,effectMp3}
+        }
+        if(sequence&&slot===1){
+          const {image,motion,effectMp3,closeMp3,close}=sequence
+          payload.close=close
+          if(!input)Object.assign(payload,{art:await encode(image),motion,effectMp3,closeMp3})
+        }
+        if(turn.step>step){
+          const saved=await progress(cookie,track.id,turn.step)
+          payload.update=sceneConfig(scene,idle,saved)
+        }
       }else if(dialogue?.effectMp3){
         payload={effectMp3:dialogue.effectMp3,motion:dialogue.motion}
       }else if(dialogue){
@@ -171,6 +243,7 @@ export function screenReader(data,artwork,assigned,advance,progress,home){
       return true
     }
     const nonce=randomBytes(18).toString('base64')
+    const config=serialize(scene?sceneConfig(scene,idle,step):{display})
     const fields={title,config,nonce}
     res.writeHead(200,{
       'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store',

@@ -160,7 +160,7 @@ export function openCrowd(dir,portraits,schedule){
     get total(){return count.get().total},
     assigned(cookie){
       const owner=lookup.get(fingerprint('browser:'+cookie))
-      return owner&&this.portrait(owner.id)
+      return owner&&{...this.portrait(owner.id),id:owner.id}
     },
     interact(cookie,item,last){
       const owner=lookup.get(fingerprint('browser:'+cookie))

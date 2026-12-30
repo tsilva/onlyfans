@@ -7,7 +7,7 @@ export const sessionLifetime=120000
 // Lock before computing the token balance so parallel image requests and
 // game transitions cannot spend the same credit or overwrite each other.
 // Only game controls and session updates advance play or renew the session.
-export async function readContent(pool,owner,sid,now,{media,portrait,roster,portraits,collection}){
+export async function readContent(pool,owner,sid,now,{media,portrait,roster,portraits,collection,inbox}){
   const {rows}=await pool.query(`WITH visitor AS (
     SELECT owner, greatest($3::bigint,(session->>'updated')::bigint) AS stamp,
       least(120,(session->>'credits')::numeric+
@@ -26,6 +26,8 @@ export async function readContent(pool,owner,sid,now,{media,portrait,roster,port
   )
   SELECT c.assets IS NOT NULL AS allowed,
     c.offset_read AS "messageOffset", c.priority_at AS "priorityAt", c.collection,
+    CASE WHEN $11::boolean AND c.assets IS NOT NULL THEN
+      (SELECT json_object_agg(item,step) FROM fan_game.interactions WHERE owner=$1) END AS steps,
     CASE WHEN $5::text IS NOT NULL THEN
       (SELECT entry->>1 FROM jsonb_array_elements(c.assets) entry WHERE entry->>0=$5) END AS media,
     CASE WHEN $6::int IS NOT NULL AND c.assets IS NOT NULL THEN
@@ -38,7 +40,7 @@ export async function readContent(pool,owner,sid,now,{media,portrait,roster,port
     CASE WHEN $7::boolean AND c.assets IS NOT NULL THEN
       (SELECT json_object_agg(id,username) FROM fan_game.usernames JOIN fan_game.claims USING(id)
         WHERE slot IS NOT NULL) END AS usernames
-  FROM visitor LEFT JOIN charged c ON true`,[owner,sid,now,sessionLifetime,media,portrait,roster,portraits?.length??1,portraits,Boolean(roster||collection)])
+  FROM visitor LEFT JOIN charged c ON true`,[owner,sid,now,sessionLifetime,media,portrait,roster,portraits?.length??1,portraits,Boolean(roster||collection),!!inbox])
   return rows[0]
 }
 
@@ -108,7 +110,9 @@ export async function player(db,owner,create,syncChannel,lastCount){
   if(create)await db.query('INSERT INTO fan_game.players(owner,seed) VALUES ($1,$2) ON CONFLICT DO NOTHING',
     [owner,randomBytes(4).readUInt32LE()])
   // Wait for this player's previous transition before reading their claim.
-  const row=(await db.query('SELECT * FROM fan_game.players WHERE owner=$1 FOR UPDATE',[owner])).rows[0]
+  const row=(await db.query(`SELECT *,
+    (SELECT json_object_agg(item,step) FROM fan_game.interactions WHERE owner=$1) AS steps
+    FROM fan_game.players WHERE owner=$1 FOR UPDATE`,[owner])).rows[0]
   if(!row)return
   if(create||syncChannel){
     const ids=row.session?.tabs[syncChannel]?.nearby??[]

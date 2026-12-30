@@ -934,6 +934,52 @@ test('earned views check the owner on every request and defer the selected seque
   assert.ok(result.portrait&&!result.keys)
 })
 
+test('staged controls keep selections and earned content private to each visitor',async t=>{
+  const [entry]=sample.data.screens
+  const scene={src:sample.data.portraits[0].src,alt:'Canvas',action:'Mix',area:[0,0,50,50],requiresFace:true}
+  const letter={subject:'Results',lines:['Framed.']}
+  const program={id:'painting',modes:[{from:0,prompt:'Colour?'}],
+    rules:[{on:['green'],step:1,text:'Ready.'}],mail:[{from:2,letter}]}
+  const options=[{key:91,text:'Approve',lines:[{text:'Sent.'}],step:2}]
+  scene.stages=[{slot:2,from:1,until:2,action:'Submit',area:[50,0,50,50],
+    field:{title:'Entry',hint:'Contestant {id}',submit:'Inspect',limit:4},
+    matches:[{from:1,personal:true,lines:[{text:'Your entry'}],options}]},
+    {slot:2,from:2,action:'Inspect',area:[0,50,50,50],panel:{title:'Winner',body:'Selected'}}]
+  const data={...sample.data,screens:[{...entry,scene,program}],inbox:[]}
+  validate(data)
+  const {connect,get,restart}=await serve(t,false,{...sample,data})
+  const owner=await connect('',{},true),{cookie,base}=owner
+  const press=(slot,line,mode=0)=>get(entry.path,{method:'POST',headers:{cookie,'X-Interact':slot},
+    body:line===undefined?undefined:JSON.stringify({mode,line})})
+  const read=()=>get(base+'inbox/1',{headers:{cookie}})
+  await owner.post('resume')
+  await owner.post('start')
+  await owner.playFor(unlockMs)
+  await owner.post('stop')
+  assert.equal((await owner.claim('e'.repeat(32))).status,200)
+  assert.equal((await press('2','1',91)).status,404)
+  assert.equal((await press('input','green')).status,200)
+  const field=await (await press('2')).json()
+  assert.equal(field.field.hint,'Contestant 1')
+  assert.ok(!JSON.stringify(field).includes('Approve'))
+  assert.equal((await press('2','2')).status,400)
+  assert.equal((await press('2','1',90)).status,400)
+  const choices=await (await press('2','1')).json()
+  assert.deepEqual(choices.options,[{key:91,text:'Approve'}])
+  assert.equal((await read()).status,404)
+  const result=await (await press('2','1',91)).json()
+  assert.equal(result.lines[0].text,'Sent.')
+  assert.equal(result.update.targets[1].action,'Inspect')
+  assert.equal((await press('2','1',91)).status,400)
+  assert.equal((await owner.post('sync')).events.mailbox.messageCount,1)
+  assert.deepEqual(await (await read()).json(),letter)
+  await owner.post('read/1')
+  await owner.close()
+  await restart()
+  assert.equal((await connect('',{cookie})).state.messageOffset,1)
+  assert.equal((await connect()).state.messageCount,0)
+})
+
 test('conversation progress belongs to the player and only one exchange is served',async t=>{
   const [entry]=sample.data.screens
   const outline=[[1,1],[9,1],[1,8]]

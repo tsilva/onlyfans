@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {characterProfile,letterBody} from './roster.mjs'
+import {characterProfile,letterBody,mailFor} from './roster.mjs'
 
 const step=0x6d2b79f5
 
@@ -76,7 +76,7 @@ export function presentModel(m,art){
 
 // Durable saves and short-lived session data are separate. Hosted workers
 // restore the latter so a receipt can arrive on a different worker.
-export function game(data,id,seed,saved={},first,live){
+export function game(data,id,seed,saved={},first,live,progress){
   const {models,events,notes,rules,phrases}=data
   const route=rules.wait-rules.delay
   const spanMs=Math.ceil(route/rules.rate)
@@ -101,7 +101,7 @@ export function game(data,id,seed,saved={},first,live){
   let {messageOffset=0}=saved
   // Insert priority mail at the first unread position, then keep its number stable.
   const priorityAt=data.priorityLetter?(saved.priorityAt??messageOffset):undefined
-  const messageCount=(data.inbox?.length??0)+(data.priorityLetter?1:0)
+  const messageCount=()=>(mailFor(data,progress).inbox?.length??0)+(data.priorityLetter?1:0)
   let cueShown=retained('cueShown')??Boolean(wait&&events.some(e=>!e.once&&e.tracks[0].from===cycles&&seen.has(e.id)))
   // During a rolling upgrade the previous reader may still resume a save.
   function compatible(snapshot){
@@ -195,10 +195,10 @@ export function game(data,id,seed,saved={},first,live){
     get priorityAt(){return priorityAt},
     get messageOffset(){return messageOffset},
     // The badge counts the whole queue. Subjects and bodies still unlock in order.
-    mailbox(){return {messageCount,messageOffset}},
+    mailbox(){return {messageCount:messageCount(),messageOffset}},
     // Receipts are one-based. A retry or a second tab must never skip a letter.
     readMessage(number){
-      if(!Number.isSafeInteger(number)||number<1||number>messageCount||number>messageOffset+1)return false
+      if(!Number.isSafeInteger(number)||number<1||number>messageCount()||number>messageOffset+1)return false
       messageOffset=Math.max(messageOffset,number)
       return true
     },

@@ -3,7 +3,7 @@ import {screenReader} from '../screens.mjs'
 import {sessions,requireState} from './session.mjs'
 import {prepare,readContent} from './store.mjs'
 import {debugPath,debugReader} from '../debug.mjs'
-import {characterProfile,checkNotices,decorationContent,helpContent,inboxRoute,inboxContent,
+import {characterProfile,checkNotices,decorationContent,helpContent,inboxRoute,inboxContent,mailFor,
   collectionRoute,collectionArt,collectionCards} from '../roster.mjs'
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
@@ -58,8 +58,9 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
   const artwork=artworkReader(catalogue)
   const store=await prepare(pool,data)
   const screen=screenReader(data,artwork,async cookie=>{
-    const {rows}=await pool.query('SELECT portrait FROM fan_game.claims WHERE owner=$1',[store.digest('owner',cookie)])
-    return store.byKey.get(rows[0]?.portrait)
+    const {rows}=await pool.query('SELECT id,portrait FROM fan_game.claims WHERE owner=$1',[store.digest('owner',cookie)])
+    const face=store.byKey.get(rows[0]?.portrait)
+    return face&&{...face,id:rows[0].id}
   },async(cookie,item,last)=>{
     const {rows}=await pool.query(`INSERT INTO fan_game.interactions AS i(owner,item,step) VALUES($1,$2,0)
       ON CONFLICT(owner,item) DO UPDATE SET step=least(i.step+1,$3) RETURNING step`,
@@ -169,14 +170,14 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
       requireState(media||portrait||collection||action==='roster'||action==='help'||inboxRoute.test(action))
       if(portrait)requireState(Number(portrait[1])<=2147483647)
       const content=await readContent(pool,owner,sid,clock(),{
-        media:media?action.slice(6):null,portrait:portrait?.[1],roster:action==='roster',collection
+        media:media?action.slice(6):null,portrait:portrait?.[1],roster:action==='roster',collection,inbox:inboxRoute.test(action)
       })
       requireState(content)
       requireState(content.allowed,429)
       let key=content.media
       if(action==='help')return json(helpContent(data))
       if(inboxRoute.test(action)){
-        const value=inboxContent(data,content.messageOffset??0,action,content.priorityAt??undefined)
+        const value=inboxContent(mailFor(data,item=>content.steps?.[item]),content.messageOffset??0,action,content.priorityAt??undefined)
         requireState(value)
         return json(value)
       }

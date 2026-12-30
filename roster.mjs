@@ -51,18 +51,29 @@ export function letterBody({lines,emphasis},id){
   return body
 }
 
-export function checkNotices({assignment,registryNotice,inbox=[],priorityLetter,notes=[]}){
+export function checkNotices({assignment,registryNotice,inbox=[],priorityLetter,notes=[],screens=[]}){
   const valid=value=>typeof value==='string'&&value.trim()
   if(assignment!==undefined&&(!Array.isArray(assignment?.lines)||!assignment.lines.length||
     !assignment.lines.every(valid)||![assignment.title,assignment.stamp,assignment.dismiss].every(valid)))throw Error('Invalid assignment letter')
   if(registryNotice!==undefined&&!valid(registryNotice))throw Error('Invalid registry notice')
   if(!Array.isArray(inbox))throw Error('Invalid inbox message')
+  for(const s of screens)if(s.program?.mail)inbox=[...inbox,...s.program.mail.map(m=>m.letter)]
   if(priorityLetter!==undefined)inbox=[priorityLetter,...inbox]
   if(!inbox.every(item=>valid(item?.subject)&&
     (item.sender===undefined||valid(item.sender))&&Array.isArray(item.lines)&&
     item.lines.length&&item.lines.every(valid)))throw Error('Invalid inbox message')
   if(assignment)letterBody(assignment)
   for(const letter of [...inbox,...notes])letterBody(letter)
+}
+
+// Keep earned mail in one ordered stream so receipt numbers never change.
+export function mailFor(data,progress){
+  const program=data.screens?.find(s=>s.program?.mail)?.program
+  if(!program||!progress)return data
+  const step=progress(program.id)
+  const arrivals=program.mail.filter(m=>step>=m.from)
+  if(!arrivals.length)return data
+  return {...data,inbox:[...data.inbox??[],...arrivals.map(m=>m.letter)]}
 }
 
 export const inboxRoute=/^inbox(?:\/[1-9]\d{0,15})?$/

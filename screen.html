@@ -103,16 +103,78 @@ dialog::backdrop{background:#160c031f}
   main{animation:appear .24s ease-out}
   @keyframes appear{from{transform:scale(.94);opacity:0}}
 }
+#line{overflow-wrap:anywhere}
+#cameo strong{font:900 clamp(40px,8vmin,80px) Georgia,serif}
+#options,#tools{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;padding:7px}
+#options button,#tools :is(button,a){flex:auto;padding:.65em .9em;min-height:44px;color:var(--ink);
+  background:var(--paper);border:3px double;border-radius:6px;font:700 17px/1.2 Georgia,serif;text-decoration:none}
+#options button:hover,#tools :is(button,a):hover{background:var(--gold)}
+#tools :disabled{opacity:.55;cursor:default}
+#options button:last-child,#tools button:last-child{background:var(--teal);color:var(--paper)}
+dialog.centered{inset:0;margin:auto;width:min(460px,92vw);text-align:center;max-height:94dvh}
+dialog.centered::backdrop{background:#140f08a8}
+#card{padding:clamp(12px,3vmin,26px);border:4px double var(--ink);border-radius:8px;
+  background:repeating-linear-gradient(110deg,#5b310907 0 1px,transparent 1px 3px),radial-gradient(#fff0cc,var(--paper) 60%,#dcad64)}
+#card h2{margin:0 auto .45em;font:900 clamp(23px,5.6vmin,35px)/1 Georgia,serif;letter-spacing:-.03em}
+#card p{margin:0;white-space:pre-line;font:600 clamp(16px,2.6vmin,19px)/1.28 Georgia,serif}
+#card.plate h2{background:linear-gradient(120deg,#af702e,#ffe79a 36%,#cc8e44 82%,#fcdf88);
+  border:5px double;box-shadow:0 3px 0 #532712;padding:.52em 0;letter-spacing:.03em;text-shadow:0 1px 0 #fff0ab}
+.plate h2:before,.plate h2:after{content:"⊕";margin:0 .7em;font-size:.55em;vertical-align:middle}
+#card aside{font:italic 700 clamp(19px,3vmin,25px)/1.22 Georgia,serif;color:#3b4a57;
+  transform:rotate(-3deg);margin:.7em auto .35em;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.18em}
+#card strong{display:inline-block;margin:.15em auto 1em;color:#942d1a;transform:rotate(-3deg);
+  font:bold 15px/1.3 "Courier New",monospace;text-transform:uppercase;letter-spacing:.09em;border:3px double;padding:2px 9px}
+#card dl{margin:.8em auto;padding:.6em 0;border-block:4px double;font:700 clamp(16px,3vmin,20px)/1.55 "Courier New",monospace}
+#card dl div{display:flex;align-items:baseline}
+#card dl div:before{content:"";flex:1;order:1;border-bottom:2px dotted #714928;margin:0 .4em}
+#card dd{order:2;margin:0;color:#8e2918}
+#card input{margin:12px auto 0;padding:.5em;background:#fff2cf;border:2px solid;border-radius:6px;
+  font:700 19px/1.25 "Courier New",monospace;text-align:center}
+#card input:focus-visible{outline:2px solid #903414;outline-offset:2px}
+#card input[readonly]{width:90%;color:var(--gold);background:#291e12;border:4px double #cc8e44;letter-spacing:.14em}
+#wheel{margin:12px auto 0;position:relative;width:min(100%,46dvh,310px);aspect-ratio:1;border-radius:50%;
+  border:5px double #3e210e;box-shadow:0 3px 0 #38190b,0 6px 6px #441c02a6,inset 0 0 8px #2b1102;
+  background:repeating-linear-gradient(113deg,#46110012 0 1px,transparent 1px 3px),
+    radial-gradient(#efbf62 28%,#4c2812 29%,#ffe8a5 30%,#94561b 32%,#eda947 35%,#381709 36%,transparent 37%),
+    conic-gradient(#bf6b1f,#ffe49d,#ba7422,#ecba61,#fff0b0,#ac5e1a,#fed279,#bf6b1f)}
+#wheel:before{content:"";position:absolute;inset:30%;border-radius:50%;border:4px double;
+  background:radial-gradient(ellipse at 34% 18%,#fff5bf,#d68724 50%,#763410 80%);box-shadow:0 2px 3px #52270b}
+#wheel:after{content:"";position:absolute;right:-2%;bottom:23%;width:24%;height:4%;border:2px solid;
+  transform:rotate(30deg);background:linear-gradient(#ffebae,#ac6822);border-radius:20%;box-shadow:1px 3px 2px #4c240d}
+#wheel button{position:absolute;width:18%;aspect-ratio:1;border-radius:50%;transform:translate(-50%,-50%);
+  background:#281d13;color:#ffe5a0;border:2px solid #ffe2a0;box-shadow:0 0 0 2px #4c2b10,inset 0 3px 4px #000;
+  font:bold clamp(17px,3.8vmin,27px) Georgia,serif;padding:0;touch-action:manipulation}
+#wheel button:is(:hover,:focus-visible){background:#843416}
+#notice{color:var(--paper)}
+#notice:not(:empty){padding:6px}
+#picture .mark{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.mark path{stroke:#fff78f;stroke-width:6;fill:none;stroke-linecap:round;filter:drop-shadow(0 0 5px #ff8c19);pointer-events:stroke;cursor:pointer}
+.mark path:hover{stroke:white;stroke-width:10}
+.scrap:after{content:"";position:absolute;inset:6%;transform:rotate(-11deg);border:2px solid #59391c;
+  box-shadow:1px 4px 2px #231705b5;clip-path:polygon(0 0,100% 0,100% 87%,86% 96%,63% 90%,46% 100%,30% 90%,0 100%);
+  background:repeating-linear-gradient(#542911 0 4%,transparent 4% 19%) center/65% 69% no-repeat,
+    linear-gradient(132deg,#ffe5a1 78%,#c09353 79%,#fff3c9 82%)}
+.scrap:hover:after{filter:brightness(1.25)}
+@media(prefers-reduced-motion:no-preference){
+  .mark path{animation:pulse 1.4s ease-in-out infinite alternate}
+  @keyframes pulse{from{opacity:.55}to{filter:drop-shadow(0 0 10px #ffae00) drop-shadow(0 0 3px #ffe071)}}
+  .drop:after{animation:drift 1.05s ease-out}
+  @keyframes drift{from{transform:translate(20%,-350%) rotate(-48deg)}50%{transform:translate(-30%,-160%) rotate(18deg)}}
+}
 </style>
 </head>
 <body>
 <div id="scene" hidden>
   <div id="picture"><img alt=""></div>
   <dialog aria-labelledby="speaker line">
+    <section id="card" hidden></section>
+    <div id="tools" hidden></div>
     <button id="next" autofocus>
-      <span id="cameo"><img alt=""><canvas hidden aria-hidden="true"></canvas></span><b id="speaker">You</b>
+      <span id="cameo"><img alt=""><canvas hidden aria-hidden="true"></canvas><strong hidden aria-hidden="true">?</strong></span><b id="speaker">You</b>
       <span id="line" aria-live="polite"></span><span id="advance"></span>
     </button>
+    <div id="options" hidden></div>
+    <div id="notice" role="status"></div>
   </dialog>
   <div role="status" id="status"></div>
 </div>
@@ -393,32 +455,181 @@ function drawPortrait(canvas,outline,box){
   ctx.clip()
   ctx.drawImage(image,0,0)
 }
-function speak({portrait,flip,lines,response,close}){
-  const face=dialog.querySelector('img'),other=dialog.querySelector('canvas')
-  if(portrait){
-    face.src='data:image/webp;base64,'+portrait
-    face.style.transform=flip?'scaleX(-1)':''
+const card=document.querySelector('#card'),tools=document.querySelector('#tools'),options=document.querySelector('#options')
+const notice=document.querySelector('#notice')
+let pendingScene,submission
+function control(parent,label,onclick){
+  const button=document.createElement('button')
+  button.textContent=label
+  button.onclick=onclick
+  parent.append(button)
+  return button
+}
+function layout(centered){
+  dialog.classList.toggle('centered',centered)
+  dialog.setAttribute('aria-labelledby',centered?'heading':'speaker line')
+  card.hidden=tools.hidden=!centered
+  next.hidden=centered
+  next.disabled=false
+  options.hidden=true
+  options.replaceChildren()
+  card.replaceChildren()
+  tools.replaceChildren()
+  notice.textContent=''
+  dialog.onkeydown=null
+}
+function showCard({panel,field,close}){
+  layout(true)
+  const {title,stamp,rows,body,note,link,label}=panel??field
+  const add=(tag,text)=>{
+    const node=document.createElement(tag)
+    node.textContent=text
+    card.append(node)
+    return node
   }
-  const animated=response?.motion?.layers.some(layer=>layer.inPortrait)
-  if(response)drawPortrait(other,response.outline,animated?response.motion.box:undefined)
+  card.className=panel&&!rows?'plate':''
+  if(stamp)add('strong',stamp)
+  add('h2',title).id='heading'
+  let focus
+  if(rows){
+    const list=add('dl','')
+    for(const [name,value] of rows){
+      const row=document.createElement('div')
+      for(const [tag,text] of [['dt',name],['dd',value]]){
+        const cell=document.createElement(tag)
+        cell.textContent=text
+        row.append(cell)
+      }
+      list.append(row)
+    }
+  }
+  if(panel){
+    add('p',body)
+    if(note)add('aside',note)
+    if(link){
+      const anchor=document.createElement('a')
+      anchor.href=link
+      anchor.textContent=label
+      tools.append(anchor)
+    }
+  }else{
+    const {hint,submit,limit,wheel,erase}=field
+    add('p',hint)
+    const box=add('input','')
+    box.setAttribute('aria-label',title)
+    box.maxLength=limit
+    box.autocomplete='off'
+    box.readOnly=!!wheel
+    focus=box
+    const send=()=>{
+      if(!box.value.trim()||busy)return
+      submission=box.value.trim()
+      requestTurn(0)
+    }
+    let remove,press
+    if(wheel){
+      const ring=add('div','')
+      ring.id='wheel'
+      press=digit=>{
+        if(box.value.length>=limit||busy)return
+        if(field.effectMp3){
+          stopEffect()
+          playEffect(enableAudio(),field)
+        }
+        box.value+=digit
+        box.oninput()
+        if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+          ring.getAnimations().forEach(a=>a.cancel())
+          ring.animate([{transform:'rotate(0)'},{transform:'rotate('+((wheel.indexOf(digit)+1)*22)+'deg)'},
+            {transform:'rotate(0)'}],{duration:460,easing:'ease-in-out'})
+        }
+      }
+      for(const [index,digit] of wheel.entries()){
+        const rad=(-34-index*29)*Math.PI/180
+        const button=control(ring,digit,()=>press(digit))
+        button.style.left=50+38*Math.cos(rad)+'%'
+        button.style.top=50+38*Math.sin(rad)+'%'
+      }
+      remove=control(tools,erase,()=>{box.value=box.value.slice(0,-1);box.oninput()})
+    }
+    const submitButton=control(tools,submit,send)
+    box.oninput=()=>{
+      submitButton.disabled=!box.value.trim()
+      if(remove)remove.disabled=!box.value
+    }
+    box.oninput()
+    dialog.onkeydown=e=>{
+      if(e.isComposing||e.ctrlKey||e.metaKey||e.altKey||busy)return
+      if(e.key==='Enter'&&e.target===box)send()
+      else if(wheel&&/^\d$/.test(e.key)){press(Number(e.key));box.focus()}
+      else if(wheel&&e.key==='Backspace')remove.click()
+      else return
+      e.preventDefault()
+    }
+  }
+  control(tools,close??'Close ◆',()=>dialog.close())
+  if(!dialog.open)dialog.showModal()
+  focus?.focus()
+}
+async function requestTurn(mode){
+  if(busy)return
+  busy=true
+  notice.textContent=''
+  const controller=new AbortController()
+  dialog.oncancel=()=>controller.abort()
+  try{
+    const response=await fetch(location.pathname,{method:'POST',signal:controller.signal,
+      headers:{'X-Interact':selected.dataset.slot,'Content-Type':'application/json'},
+      body:JSON.stringify({mode,line:submission})})
+    if(response.status===403)return location.replace('/')
+    if(response.status===400)return location.reload()
+    if(!response.ok)throw Error()
+    const content=await response.json()
+    if(!dialog.open)return
+    if(content.update)pendingScene=content.update
+    stopEffect()
+    speak(content)
+  }catch{
+    if(dialog.open)notice.textContent='Could not connect. Try again.'
+  }finally{dialog.oncancel=null;busy=false}
+}
+function speak({portrait,flip,lines,response,close,actor,options:answers}){
+  layout(false)
+  const face=dialog.querySelector('img'),other=dialog.querySelector('canvas'),symbol=dialog.querySelector('strong')
+  if(portrait)face.src='data:image/webp;base64,'+portrait
+  const character=actor??response
+  const animated=character?.motion?.layers.some(layer=>layer.inPortrait)
+  if(character)drawPortrait(other,character.outline,animated?character.motion.box:undefined)
   let i=0
   const count=lines.length+(response?1:0)
   next.onclick=()=>{
     if(i===count)return dialog.close()
-    const answering=i===lines.length
-    face.hidden=answering
-    other.hidden=!answering
     const line=lines[i]
-    if(line?.mirror!==undefined)face.style.transform=!!flip!==line.mirror?'scaleX(-1)':''
-    document.querySelector('#speaker').textContent=answering?response.speaker:line.speaker??'You'
-    document.querySelector('#line').textContent=answering?response.reply:line.text??line
+    const answering=i===lines.length||line.other
+    const anonymous=line?.anonymous
+    face.hidden=answering||anonymous
+    other.hidden=!answering
+    symbol.hidden=!anonymous
+    face.style.transform=!!flip!==!!line?.mirror?'scaleX(-1)':''
+    document.querySelector('#speaker').textContent=answering?character.speaker:line.speaker??'You'
+    document.querySelector('#line').textContent=line?.text??line??response.reply
     document.querySelector('#advance').textContent=++i===count?(close??'Close ◆'):'Next ▸'
-    if(answering&&(response.motion||response.effectMp3)){
-      playEffect(enableAudio(),response,animated?other:undefined)
+    if(answering&&(character.motion||character.effectMp3)){
+      stopEffect()
+      playEffect(enableAudio(),character,animated?other:undefined)
+    }else if(actor)stopEffect()
+    if(i===count&&answers){
+      next.disabled=true
+      document.querySelector('#advance').textContent=''
+      options.hidden=false
+      for(const {text,key} of answers)control(options,text,()=>requestTurn(key))
+      control(options,close??'Close ◆',()=>dialog.close())
+      options.firstChild.focus()
     }
   }
   next.onclick()
-  dialog.showModal()
+  if(!dialog.open)dialog.showModal()
+  if(!next.disabled)next.focus()
 }
 let selected,busy=false,playing,generation=0
 function stopEffect(){
@@ -467,7 +678,8 @@ async function showSequence(content,ctx){
   closingSound=content.closeMp3
   image.after(art)
   playEffect(ctx,content)
-  speak(content)
+  if(content.field)showCard(content)
+  else speak(content)
 }
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){
@@ -482,8 +694,13 @@ dialog.addEventListener('close',()=>{
     activeArt=undefined
     playEffect(enableAudio(),{effectMp3:closingSound})
     closingSound=undefined
-    beginIdle(initial.idle.period)
   }
+  submission=undefined
+  if(pendingScene){
+    drawTargets(pendingScene,true)
+    pendingScene=undefined
+  }
+  if(initial.idle)beginIdle(initial.idle.period)
 })
 function closeScreen(){
   if(!initial.targets)return location.assign('/')
@@ -510,7 +727,9 @@ async function interact(button,id){
     const content=await response.json()
     clearTimeout(waiting)
     statusLine.textContent=''
+    if(content.update)pendingScene=content.update
     if(content.art)return await showSequence(content,ctx)
+    if(content.field||content.panel)return showCard(content)
     if(content.effectMp3)return await playEffect(ctx,content)
     if(content.lines)speak(content)
     else showScreen(content)
@@ -521,6 +740,47 @@ async function interact(button,id){
   }
   finally{clearTimeout(waiting);busy=false}
 }
+function drawTargets(config,changed=false){
+  const keyboard=selected?.matches(':focus-visible')
+  const previous=new Set([...picture.querySelectorAll('.target')].map(b=>b.dataset.slot))
+  picture.querySelectorAll('.target,.mark').forEach(node=>node.remove())
+  Object.assign(initial,config,{idle:config.idle})
+  image.alt=config.alt
+  for(const {area,action,shape,exit,slot,mark} of config.targets){
+    const [x,y,w,h]=area
+    const button=document.createElement(exit?'a':'button')
+    button.className='target'
+    Object.assign(button.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%'})
+    button.setAttribute('aria-label',action)
+    if(shape)button.style.clipPath='polygon('+shape.map(([x,y])=>x+'% '+y+'%').join(',')+')'
+    if(exit)button.href='/'
+    else{
+      button.dataset.slot=slot
+      button.onclick=()=>interact(button,slot)
+    }
+    const fresh=changed&&!previous.has(String(slot))
+    if(mark?.paper)button.classList.add('scrap')
+    if(mark?.paper&&fresh)button.classList.add('drop')
+    if(mark?.path){
+      const ns='http://www.w3.org/2000/svg'
+      const svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path')
+      svg.setAttribute('viewBox','0 0 '+mark.width+' '+mark.height)
+      svg.setAttribute('aria-hidden','true')
+      svg.classList.add('mark')
+      path.setAttribute('d',mark.path)
+      path.onclick=()=>button.click()
+      svg.append(path)
+      picture.append(svg)
+    }
+    picture.append(button)
+    if(keyboard&&button.dataset.slot===selected.dataset.slot)button.focus({preventScroll:true})
+    if(fresh){
+      button.scrollIntoView({block:'nearest',inline:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+      if(keyboard)button.focus({preventScroll:true})
+    }
+  }
+}
+window.addEventListener('pageshow',event=>{if(event.persisted)location.reload()})
 if(initial.targets){
   scene.hidden=false
   leave.hidden=false
@@ -530,29 +790,20 @@ if(initial.targets){
   })
   image.alt=initial.alt
   image.onload=()=>{
+    if(initial.idle||initial.audio)scene.append(sound)
     if(initial.idle){
-      scene.append(sound)
       picture.style.overflow='hidden'
       const resume=event=>{
         if(sound.contains(event.target)||audio?.state!=='suspended')return
         enableAudio()
-        if(!dialog.open&&!busy)beginIdle()
+        if(initial.idle&&!dialog.open&&!busy)beginIdle()
       }
       document.addEventListener('pointerdown',resume)
       document.addEventListener('keydown',resume)
       beginIdle()
     }
-    for(const [index,{area,action,shape,exit}] of initial.targets.entries()){
-      const [x,y,w,h]=area
-      const button=document.createElement(exit?'a':'button')
-      button.className='target'
-      Object.assign(button.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%'})
-      button.setAttribute('aria-label',action)
-      if(shape)button.style.clipPath='polygon('+shape.map(([x,y])=>x+'% '+y+'%').join(',')+')'
-      if(exit)button.href='/'
-      else button.onclick=()=>interact(button,index+1)
-      picture.append(button)
-    }
+    drawTargets(initial)
+    if(initial.audio)picture.style.overflow='hidden'
     const [x,y,w,h]=initial.targets[0].area
     new ResizeObserver(()=>{
       const scale=Math.max(scene.clientWidth/image.naturalWidth,scene.clientHeight/image.naturalHeight)

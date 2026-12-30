@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {isIPv4} from 'node:net'
 import {openCrowd} from './crowd.mjs'
-import {characterProfile,checkNotices,decorationContent,helpContent,assignmentContent,inboxRoute,inboxContent,
+import {characterProfile,checkNotices,decorationContent,helpContent,assignmentContent,inboxRoute,inboxContent,mailFor,
   collectionRoute,collectionArt,collectionCards,discoveryOrder} from './roster.mjs'
 import {localCatalogue} from './catalogue.mjs'
 import {screenReader} from './screens.mjs'
@@ -144,7 +144,8 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
           }else limits.set(address,{count:1,until:now+60000})
           const visitor=preview?{id:Math.min(3,preview),seed:preview}:crowd.visit(cookie)
           const first=preview?data.models.find(m=>m.name===params.get('model')):undefined
-          const play=game(data,visitor.id,visitor.seed,visitor.state,first)
+          const play=game(data,visitor.id,visitor.seed,visitor.state,first,undefined,
+            preview?undefined:item=>crowd.milestone(visitor.cookie,item))
           s={play,preview,cookie:visitor.cookie,seed:visitor.seed,challenge:randomUUID(),
             peers:new Map(),last:now,credits:120,updated:now}
           sessions.set(play.sid,s)
@@ -182,6 +183,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
           peer.until=now+playLease
           const events=peer.events,total=s.preview||crowd.total
           peer.events={}
+          if(s.play.id&&data.screens?.some(s=>s.program?.mail))events.mailbox=s.play.mailbox()
           if(Number(count)!==total)events.roster=registry(s.preview)
           return json({events,total,visible:peer.visible,blowing:peer.blowing,blown:s.play.blownMs,id:s.play.id,
             message:s.preview?'':crowd.message(s.play.id),username:s.preview?'':crowd.username(s.play.id),
@@ -303,7 +305,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
       }
       if(action==='help')return json(helpContent(data))
       if(inboxRoute.test(action)){
-        const content=inboxContent(data,s.play.messageOffset,action,s.play.priorityAt)
+        const content=inboxContent(mailFor(data,item=>crowd.milestone(s.cookie,item)),s.play.messageOffset,action,s.play.priorityAt)
         return content?json(content):finish(404)
       }
       const match=/^portrait\/([1-9]\d{0,15})(\/detail|\/profile)?$/.exec(action)

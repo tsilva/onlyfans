@@ -23,7 +23,7 @@ export function sessions(pool,data,store,guard,clock){
       if(opening&&(!s||now-s.last>sessionLifetime))
         s={last:now,tabs:{},challenge:randomUUID(),credits:120,updated:now}
       requireState(s&&(opening||s.live.sid===sid&&now-s.last<=sessionLifetime))
-      const play=game(data,row.id,Number(row.seed),row.progress,undefined,s.live)
+      const play=game(data,row.id,Number(row.seed),row.progress,undefined,s.live,item=>row.steps?.[item])
       const tabs=Object.values(s.tabs)
       if(s.live?.version!==2)for(const t of tabs)t.events={}
       settleViews(play,tabs,s.last,now)
@@ -50,6 +50,7 @@ export function sessions(pool,data,store,guard,clock){
         if(action==='close')delete s.tabs[channel]
         else if(syncing){
           if(roster)tab.events.roster=roster
+          if(row.id&&data.screens?.some(s=>s.program?.mail))tab.events.mailbox=play.mailbox()
           result={total:row.total,nearby:row.nearby,events:tab.events,blown:play.blownMs,message:row.message,username:row.username,
             id:row.id,visible:tab.visible,blowing:tab.blowing}
           tab.events={}

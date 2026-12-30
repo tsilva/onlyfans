@@ -90,12 +90,44 @@ function validExit(exit){
     Array.isArray(p)&&p.length===2&&p.every(v=>Number.isFinite(v)&&v>=0&&v<=100))
 }
 
+const rank=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647
+const validLine=l=>text(l?.text)&&(l.speaker===undefined||text(l.speaker))&&
+  (l.mirror===undefined||typeof l.mirror==='boolean')&&(l.other===undefined||typeof l.other==='boolean')&&
+  (l.anonymous===undefined||typeof l.anonymous==='boolean')
+const validTurn=t=>rank(t?.step??0)&&Array.isArray(t?.lines)&&t.lines.length>0&&t.lines.every(validLine)
+
+function validStage(s,dialogues){
+  if(!positive(s?.slot)||!rank(s.from)||!rank(s.step??0)||
+    s.until!==undefined&&(!rank(s.until)||s.until<=s.from))return false
+  if(s.slot>dialogues.length+1||s.area){
+    if(!validExit(s))return false
+  }else if(s.action!==undefined&&!text(s.action))return false
+  if(s.actor!==undefined&&(!positive(s.actor)||!dialogues[s.actor-1]?.conversation))return false
+  const {panel,field,mark}=s
+  if(mark!==undefined&&!(mark?.paper===true||text(mark?.path)&&
+    /^[Mm][MmLlCcQq0-9., +\-]+$/.test(mark.path)&&positive(mark.width)&&positive(mark.height)))return false
+  if(panel)return (panel.note===undefined||text(panel.note))&&text(panel.title)&&text(panel.body)&&
+    (panel.link===undefined||screenPath(panel.link)&&text(panel.label))&&
+    (!panel.rows||Array.isArray(panel.rows)&&panel.rows.every(row=>lines(row)&&row.length===2))
+  if(!field)return validTurn(s)
+  return [field.title,field.hint,field.submit].every(text)&&positive(field.limit)&&field.limit<=512&&
+    (field.effectMp3===undefined||validEffect(field.effectMp3))&&
+    (!field.wheel||Array.isArray(field.wheel)&&field.wheel.length===10&&
+      field.wheel.every(n=>rank(n)&&n<10)&&new Set(field.wheel).size===10&&text(field.erase))&&
+    Array.isArray(s.matches)&&s.matches.length>0&&s.matches.every(m=>rank(m?.from)&&validTurn(m)&&
+      (m.personal===undefined||typeof m.personal==='boolean')&&
+      (m.value===undefined||text(m.value))&&(!m.options||Array.isArray(m.options)&&m.options.length>0&&
+        new Set(m.options.map(o=>o?.key)).size===m.options.length&&
+        m.options.every(o=>positive(o?.key)&&text(o.text)&&validTurn(o))))
+}
+
 function validScene(scene){
   if(scene===undefined)return true
   const {src,alt,frame,dialogues=[],requiresFace=false}=scene??{}
   return validTarget(scene)&&validPath(src)&&text(alt)&&(frame===undefined||validPath(frame))&&
     typeof requiresFace==='boolean'&&Array.isArray(dialogues)&&(!dialogues.length||requiresFace)&&
-    dialogues.every(validInteraction)&&validExit(scene.exit)
+    dialogues.every(validInteraction)&&validExit(scene.exit)&&
+    (scene.stages===undefined||requiresFace&&Array.isArray(scene.stages)&&scene.stages.every(s=>validStage(s,dialogues)))
 }
 
 const screenPath=path=>text(path)&&/^\/[a-z][a-z0-9-]{0,62}$/.test(path)&&!['/game','/events'].includes(path)
@@ -105,7 +137,7 @@ function validView(view){
   return screenPath(path)&&text(title)&&positive(step)&&step<=2147483647&&
     validScene(scene)&&scene?.requiresFace&&!scene.frame&&!scene.dialogues?.length&&
     positive(idle?.period)&&idle.period>=1000&&idle.period<=60000&&
-    validEffect(idle.effectMp3)&&validMotion(idle.motion)&&
+    validEffect(idle.effectMp3)&&validMotion(idle.motion)&&rank(idle.until??0)&&rank(sequence?.step??0)&&
     validPath(sequence?.image)&&validMotion(sequence.motion)&&validEffect(sequence.effectMp3)&&
     validEffect(sequence.closeMp3)&&text(sequence.close)&&Array.isArray(sequence.lines)&&sequence.lines.length>0&&
     sequence.lines.every(l=>text(l?.text)&&(l.speaker===undefined||text(l.speaker))&&typeof l.mirror==='boolean')
@@ -113,12 +145,13 @@ function validView(view){
 
 function validProgram(p){
   if(p===undefined)return true
-  const rank=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647
   const note=p?.annotation
   if(note!==undefined&&(!rank(note?.from)||!note.from||!rank(note.until)||note.until<=note.from||
     !text(note.text)||/[<>]|--/.test(note.text)))return false
   if(!text(p?.id)||!Array.isArray(p.modes)||!p.modes.length||p.modes[0]?.from!==0)return false
   if(p.views!==undefined&&(!Array.isArray(p.views)||!p.views.every(validView)))return false
+  if(p.mail!==undefined&&(!Array.isArray(p.mail)||!p.mail.every((m,i)=>
+    rank(m?.from)&&m.from>(p.mail[i-1]?.from??0)&&text(m.letter?.subject)&&lines(m.letter.lines))))return false
   const mode=n=>rank(n)&&n<p.modes.length
   return p.modes.every(m=>rank(m?.from)&&text(m.prompt)&&
     (m.masked===undefined||typeof m.masked==='boolean')&&(!m.masked||text(m.failure)))&&
@@ -130,7 +163,8 @@ function validProgram(p){
 
 function checkScreens({screens=[]}){
   if(!Array.isArray(screens)||new Set(screens.map(s=>s?.path)).size!==screens.length||
-    !screens.every(s=>validScene(s?.scene)&&validProgram(s?.program)&&(!s.program||s.scene?.requiresFace)&&
+    screens.filter(s=>s?.program?.mail).length>1||
+    !screens.every(s=>(!s?.scene?.stages||s.program)&&validScene(s?.scene)&&validProgram(s?.program)&&(!s.program||s.scene?.requiresFace)&&
       text(s?.path)&&/^\/[a-z][a-z0-9-]{0,62}$/.test(s.path)&&
       !['/game','/events'].includes(s.path)&&[s.title,s.banner,s.label,s.prompt,s.unknown].every(text)&&
       Array.isArray(s.boot)&&s.boot.every(line=>typeof line==='string')&&
