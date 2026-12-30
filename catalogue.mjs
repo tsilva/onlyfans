@@ -157,6 +157,7 @@ function validProgram(p){
     (m.masked===undefined||typeof m.masked==='boolean')&&(!m.masked||text(m.failure)))&&
     !p.modes[0].masked&&Array.isArray(p.rules)&&p.rules.every(r=>
       lines(r?.on)&&typeof r.text==='string'&&(r.mode===undefined||mode(r.mode))&&
+      (r.invalidArguments===undefined||text(r.invalidArguments))&&
       (r.next===undefined||mode(r.next))&&rank(r.from??0)&&rank(r.step??0)&&
       (r.pace===undefined||rank(r.pace)&&r.pace<=2000))
 }

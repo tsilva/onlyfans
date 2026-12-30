@@ -83,6 +83,8 @@ An assigned screen may define a private `program` with a unique `id`, a list of 
 
 Each mode sets a `prompt` and a minimum milestone `from`. Masked modes also set `masked` and a `failure` message. Each rule maps a list of exact inputs in `on` to `text`. Matching ignores case and repeated spaces. Optionally require a `mode` or minimum milestone `from`, set a new milestone `step`, select the `next` mode, or set a line delay `pace` in milliseconds. Only explicitly scoped rules apply to masked input. Keep all private values and progression rules out of the public interface.
 
+Set `invalidArguments` on a bare command’s rule to explain unrecognized arguments. Exact matches take priority. The error appears only when the command is available in the current unmasked mode and leaves the mode and milestone unchanged.
+
 An optional `program.views` list defines private, interactive pages. Each entry has a unique `path`, a `title`, a reachable `step` and an assigned `scene` with a single primary target and optional home exit. The server checks the owner’s saved milestone on each document, artwork and interaction request. A matching path in an eligible reply becomes a link. Entering a URL never awards progress.
 
 A private scene can vary its targets with `stages`. For each one-based `slot`, the last eligible record wins. Set `from` and an optional exclusive `until`. Supply an area and accessible action for new slots. A stage may present lines, a panel, or an input field with ordered matches and choices. Only the server selects a match and awards its `step`. Player input is transient. A later interaction checks the current milestone again. An idle effect may end at `until`.

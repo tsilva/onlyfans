@@ -825,10 +825,13 @@ test('interactive text validates each selection and retains only earned progress
   const scene={src:sample.data.portraits[0].src,action:'Mix',area:[0,0,50,50],alt:'Palette',requiresFace:true}
   const program={id:'pigment',modes:[{from:0,prompt:'Ink?'},{from:1,prompt:'Stamp?',masked:true,failure:'Dry.'}],
     rules:[{on:['violet'],text:'Wet.',step:1,next:1},{on:['press'],mode:1,text:'Done.',step:2,next:0},
-      {on:['inspect'],from:2,text:'A violet seal.'}],
+      {on:['inspect'],from:2,text:'A violet seal.'},
+      {on:['mix'],from:1,text:'Choose a shade.',invalidArguments:'Unknown shade.',step:2,next:1},
+      {on:['mix red'],from:1,text:'Scarlet.'}],
     annotation:{from:1,until:2,text:'Fresh print'}}
   const config=p=>({...sample.data,screens:[{...entry,scene,program:p}]})
   for(const changes of [{modes:[]},{rules:[{on:['mix'],text:'',next:2}]},
+    {rules:[{on:['mix'],text:'',invalidArguments:' '}]},
     {annotation:{...program.annotation,text:'-->'}},{annotation:{...program.annotation,from:0}}])
     assert.throws(()=>validate(config({...program,...changes})),/Invalid screen/)
   const data=config(program)
@@ -853,11 +856,16 @@ test('interactive text validates each selection and retains only earned progress
   assert.equal((await send(cookie,'press',1)).status,400)
   assert.equal((await send(cookie,'a'.repeat(513))).status,400)
   assert.equal((await send(cookie,null)).status,400)
+  assert.equal((await (await send(cookie,'mix blue')).json()).text,'mix: '+entry.unknown)
   assert.ok(!(await home(cookie)).includes('Fresh print'))
   const print=await send(cookie,'  VIOLET ')
   assert.match(print.headers.get('cache-control'),/no-store/)
   assert.match(print.headers.get('set-cookie'),/HttpOnly; Secure/)
   assert.deepEqual(await print.json(),{text:'Wet.',mode:1,prompt:'Stamp?',masked:true})
+  assert.equal((await (await send(cookie,'mix blue',1)).json()).text,'Dry.')
+  assert.deepEqual(await (await send(cookie,'  MIX   Blue ')).json(),
+    {text:'Unknown shade.',mode:0,prompt:'Ink?',masked:false})
+  assert.equal((await (await send(cookie,'mix red')).json()).text,'Scarlet.')
   const failed=await (await send(cookie,'inspect',1)).json()
   assert.deepEqual(failed,{text:'Dry.',mode:0,prompt:'Ink?',masked:false})
   await restart()

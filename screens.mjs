@@ -30,14 +30,18 @@ async function run(program,display,input,progress){
   const {mode}=input
   if(!modes[mode]||modes[mode].from>step)return
   const line=normalize(input.line)
-  const rule=rules.find(r=>(r.mode===mode||r.mode===undefined&&!modes[mode].masked)&&
-    (r.from??0)<=step&&r.on.some(value=>normalize(value)===line))
+  const eligible=r=>(r.mode===mode||r.mode===undefined&&!modes[mode].masked)&&(r.from??0)<=step
+  const rule=rules.find(r=>eligible(r)&&r.on.some(value=>normalize(value)===line))
+  const name=line.split(' ',1)[0]
+  // An argument error supplies text only. Never run the bare command's effects.
+  const error=!rule&&!modes[mode].masked&&line!==name
+    ?rules.find(r=>r.invalidArguments&&eligible(r)&&r.on.some(value=>normalize(value)===name))?.invalidArguments
+    :undefined
   const next=rule?.next??(modes[mode].masked?0:mode)
   if(modes[next].from>Math.max(step,rule?.step??0))return
   if(rule?.step>step)step=await progress(program.id,rule.step)
-  const name=line.split(' ',1)[0]
   const fallback=Object.hasOwn(display.replies,name)?display.replies[name]:name+': '+display.unknown
-  const text=rule?.text??(modes[mode].masked?modes[mode].failure:fallback)
+  const text=rule?.text??error??(modes[mode].masked?modes[mode].failure:fallback)
   const link=program.views?.find(v=>v.step<=step&&rule?.text.includes(v.path))?.path
   return {step,result:{text,link,mode:next,prompt:modes[next].prompt,masked:!!modes[next].masked,pace:rule?.pace}}
 }
