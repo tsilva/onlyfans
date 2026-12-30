@@ -619,24 +619,34 @@ async function serve(t,preview=false,catalogue=sample,guard=pass,{debug=false}={
   async function connect(query='',headers={},live=false){
     const res=await get('/events'+query,{headers})
     assert.equal(res.status,200)
-    const reader=res.body.getReader()
-    let block=''
-    while(!block.includes('\n\n'))block+=new TextDecoder().decode((await reader.read()).value)
-    if(!live)await reader.cancel()
-    const state=JSON.parse(block.match(/^data: (.+)$/m)[1])
+    assert.equal(res.headers.get('content-type'),'application/json')
+    assert.match(res.headers.get('cache-control'),/no-store/)
+    const state=await res.json()
+    assert.ok(Number.isSafeInteger(state.total))
     const cookie=res.headers.get('set-cookie')?.split(';')[0]
     const base='/events/'+state.sid+'/'
     async function post(action){
       const headers={'X-Play':state.channel}
       if(cookie)headers.cookie=cookie
       const result=await get(base+action,{method:'POST',headers})
-      if(action.startsWith('peel/')&&result.status===200)return result.json()
+      if((action.startsWith('peel/')||action==='sync')&&result.status===200)return result.json()
       assert.equal(result.status,204,action)
     }
     function claim(device,token='valid'){
       return get(base+'claim',{method:'POST',headers:{cookie,'X-Play':state.channel},body:JSON.stringify({device,token})})
     }
-    return {state,base,cookie,reader,post,claim}
+    async function playFor(ms,...others){
+      while(ms>4000){
+        now+=4000
+        await post('sync')
+        for(const other of others)await other.post('sync')
+        ms-=4000
+      }
+      now+=ms
+    }
+    const close=()=>post('close')
+    if(!live)await close()
+    return {state,base,cookie,close,post,claim,playFor}
   }
   function progress(){
     const db=new DatabaseSync(join(dir,'claims.sqlite'),{readOnly:true})
@@ -651,7 +661,7 @@ test('priority mail follows existing receipts and retains its position on reload
   const {connect,get,restart}=await serve(t,false,{...sample,data})
   const previous=await connect('',{},true)
   await previous.post('read/1')
-  await previous.reader.cancel()
+  await previous.close()
   const letter={subject:'New type',lines:['Check the proof.']}
   data.priorityLetter=letter
   await restart()
@@ -665,7 +675,7 @@ test('priority mail follows existing receipts and retains its position on reload
   assert.equal(back.state.messageOffset,1)
   assert.deepEqual(await read(back),[data.inbox[0].subject,letter.subject])
   await back.post('read/2')
-  await Promise.all([back.reader.cancel(),fresh.reader.cancel()])
+  await Promise.all([back.close(),fresh.close()])
   await restart()
   const resumed=await connect('',{cookie:back.cookie})
   assert.equal(resumed.state.messageOffset,2)
@@ -780,11 +790,11 @@ test('personal scenes require an assignment and return one selected response at 
   assert.equal((await get(entry.path+'?image',{headers})).status,403)
   await owner.post('resume')
   await owner.post('start')
-  advance(unlockMs)
+  await owner.playFor(unlockMs)
   await owner.post('stop')
   assert.equal((await owner.claim('c'.repeat(32))).status,200)
   const portrait=await (await get(owner.base+'portrait/1',{headers})).arrayBuffer()
-  await owner.reader.cancel()
+  await owner.close()
   await restart()
   const html=await (await page()).text()
   const {targets}=JSON.parse(html.match(/^const initial=(.+)$/m)[1])
@@ -831,10 +841,10 @@ test('interactive text validates each selection and retains only earned progress
   assert.equal((await send(cookie,'violet')).status,403)
   await owner.post('resume')
   await owner.post('start')
-  advance(unlockMs)
+  await owner.playFor(unlockMs)
   await owner.post('stop')
   assert.equal((await owner.claim('e'.repeat(32))).status,200)
-  await owner.reader.cancel()
+  await owner.close()
   const display=await (await get(entry.path,{method:'POST',headers:{cookie,'X-Interact':'1'}})).json()
   assert.equal(display.mode,0)
   assert.deepEqual(display.commands,Object.keys(entry.replies))
@@ -895,10 +905,10 @@ test('earned views check the owner on every request and defer the selected seque
     const player=await connect('',{},true)
     await player.post('resume')
     await player.post('start')
-    advance(unlockMs)
+    await player.playFor(unlockMs)
     await player.post('stop')
     assert.equal((await player.claim(key.repeat(32))).status,200)
-    await player.reader.cancel()
+    await player.close()
     return player.cookie
   }
   await locked('')
@@ -955,10 +965,10 @@ test('conversation progress belongs to the player and only one exchange is serve
     const player=await connect('',{},true)
     await player.post('resume')
     await player.post('start')
-    advance(unlockMs)
+    await player.playFor(unlockMs)
     await player.post('stop')
     assert.ok((await (await player.claim(device.repeat(32))).json()).id)
-    await player.reader.cancel()
+    await player.close()
     return player.cookie
   }
   const ask=async cookie=>(await get(entry.path,{method:'POST',headers:{cookie,'X-Interact':'2'}})).json()
@@ -986,7 +996,7 @@ test('a session cannot retrieve a pending item early or replay a receipt',async 
   const headers={cookie:tab.cookie}
   await tab.post('resume')
   await tab.post('start')
-  advance(period)
+  await tab.playFor(period)
   await tab.post('stop')
   const pending=await connect('',headers)
   assert.equal(pending.state.transition.note,undefined)
@@ -1001,7 +1011,7 @@ test('a session cannot retrieve a pending item early or replay a receipt',async 
   await tab.post('shown/'+ticket)
   await tab.post('shown/'+event.ticket)
   await tab.post('pause')
-  await tab.reader.cancel()
+  await tab.close()
   await restart()
   tab=await connect('',headers)
   assert.equal(tab.state.transition.event,undefined)
@@ -1105,19 +1115,19 @@ test('mail is delivered in order, per visitor, even before the first motor use',
   assert.deepEqual(await inbox(b),[first.subject,second.subject])
   assert.deepEqual(await (await get(b.base+'inbox/1',{headers})).json(),first)
   assert.equal((await connect()).state.messageOffset,0)
-  await a.reader.cancel()
-  await b.reader.cancel()
+  await a.close()
+  await b.close()
   await restart()
   const back=await connect('',headers,true)
   assert.equal(back.state.messageOffset,1)
   await back.post('resume')
   await back.post('start')
-  advance(unlockMs)
+  await back.playFor(unlockMs)
   assert.equal((await back.claim('c'.repeat(32))).status,200)
   assert.equal(progress()[0].messageOffset,1)
   await back.post('read/2')
   assert.deepEqual(await (await get(back.base+'inbox/2',{headers})).json(),second)
-  await back.reader.cancel()
+  await back.close()
   catalogue.data.inbox.push({subject:'Another test',lines:['Third']})
   await restart()
   const owner=await connect('',headers)
@@ -1134,6 +1144,25 @@ test('catalogues without mail and older progress start with an empty inbox',()=>
   assert.equal(play.snapshot().messageOffset,0)
 })
 
+test('a lost stop only earns time inside the server window and cannot restart the motor',async t=>{
+  const {connect,advance}=await serve(t)
+  const tab=await connect('',{},true)
+  await tab.post('resume')
+  await tab.post('start')
+  advance(20000)
+  const result=await tab.post('sync')
+  assert.equal(result.blown,6000)
+  assert.equal(result.blowing,false)
+  advance(2000)
+  assert.equal((await tab.post('sync')).blown,6000)
+  await tab.post('start')
+  advance(100)
+  await tab.post('pause')
+  advance(15000)
+  assert.equal((await tab.post('sync')).blown,6100)
+  await tab.close()
+})
+
 test('private routes gate portraits, machine media, notes and previews',{timeout:5000},async t=>{
   const {get,connect,advance}=await serve(t,false,firstTransitionSample())
   for(const url of ['/events?preview=999','/events?model=wide','/catalogue.json','/sample/catalogue.json',
@@ -1142,7 +1171,7 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
   }
   const {state,base,cookie}=await connect()
   assert.equal(state.id,0)
-  assert.deepEqual(Object.keys(state).sort(),['allocation','bannerId','channel','id','message','messageCount','messageOffset','model','phrase','registryNotice','roster','sid','ui','username','viewId'])
+  assert.deepEqual(Object.keys(state).sort(),['allocation','bannerId','channel','id','message','messageCount','messageOffset','model','phrase','registryNotice','roster','sid','total','ui','username','viewId'])
   assert.deepEqual(state.roster,{size:sample.data.portraits.length,ids:[]})
   assert.equal(state.message,'')
   assert.equal(state.registryNotice,sample.data.registryNotice)
@@ -1173,7 +1202,7 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
   assert.equal((await get(base+'collection/1/rotor',{headers})).status,200)
   assert.equal((await get(state.model.src,{headers:{cookie:other.cookie}})).status,404)
   assert.equal((await get(base+'portrait/2',{headers})).status,404)
-  const reconnect=await connect('',{cookie,'Last-Event-ID':state.sid},true)
+  const reconnect=await connect('',{cookie},true)
   assert.equal(reconnect.state.model.src,state.model.src)
   assert.deepEqual(await (await get(base+'help',{headers})).json(),sample.data.help)
   const motor=action=>get(base+action,{method:'POST',headers:{cookie,'X-Play':reconnect.state.channel}})
@@ -1182,13 +1211,8 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
   assert.equal((await motor('resume')).status,204)
   advance(90000)
   assert.equal((await motor('start')).status,204)
-  advance(sample.data.rules.period)
-  let buffer=''
-  while(!buffer.includes('event: transition')){
-    const {value}=await reconnect.reader.read()
-    buffer+=new TextDecoder().decode(value)
-  }
-  assert.equal(JSON.parse(buffer.match(/event: transition\ndata: (.+)/)[1]).note,undefined)
+  await reconnect.playFor(sample.data.rules.period)
+  assert.equal((await reconnect.post('sync')).events.transition.note,undefined)
   advance(delay)
   await motor('pause')
   const {state:{transition}}=await connect('',headers)
@@ -1199,7 +1223,7 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
   await motor('shown/'+transition.ticket)
   advance(travel)
   await motor('pause')
-  await reconnect.reader.cancel()
+  await reconnect.close()
   assert.equal((await get(state.model.src,{headers})).status,404)
   assert.equal((await get(transition.note.sprite,{headers})).status,404)
   const cards=await collected()
@@ -1217,7 +1241,7 @@ test('a collection survives a restart and new human slots without changing disco
   const tab=await connect('',{},true)
   const headers={cookie:tab.cookie}
   await tab.post('resume')
-  advance(period)
+  await tab.playFor(period)
   await tab.post('resume')
   advance(delay)
   const {state:{transition}}=await connect('',headers)
@@ -1227,7 +1251,7 @@ test('a collection survives a restart and new human slots without changing disco
   const roster=async base=>(await get(base+'roster',{headers})).json()
   const before=await roster(tab.base)
   assert.deepEqual(before.collection.map(m=>m.number),[2,1])
-  await tab.reader.cancel()
+  await tab.close()
   data.portraits.push({...data.portraits[0],index:99,key:'extra-seat'})
   await restart()
   const back=await connect('',headers)
@@ -1261,18 +1285,18 @@ test('tabs share one active clock and motor, pause offscreen and resume from dis
   assert.equal(saved.activeMs,interval)
   assert.equal(saved.elapsed,interval)
   assert.equal(saved.intro,false)
-  await a.reader.cancel()
-  await b.reader.cancel()
+  await a.close()
+  await b.close()
   await restart()
   const back=await connect('',headers,true)
   assert.notEqual(back.state.sid,a.state.sid)
   assert.equal(back.state.phrase,next.phrase)
   await back.post('resume')
   await back.post('start')
-  advance(period-interval)
+  await back.playFor(period-interval)
   await back.post('pause')
   assert.equal(progress()[0].cycles,1)
-  await back.reader.cancel()
+  await back.close()
   await restart()
   const busy=await connect('',headers,true)
   assert.equal(busy.state.transition.wait,undefined)
@@ -1283,7 +1307,7 @@ test('tabs share one active clock and motor, pause offscreen and resume from dis
   await busy.post('shown/'+current.state.transition.event.ticket)
   advance(1000)
   await busy.post('pause')
-  await busy.reader.cancel()
+  await busy.close()
   await restart()
   const resumed=await connect('',headers,true)
   assert.equal(resumed.state.transition.wait,travel-1000)
@@ -1293,7 +1317,7 @@ test('tabs share one active clock and motor, pause offscreen and resume from dis
   advance(resumed.state.transition.wait)
   await resumed.post('pause')
   assert.equal(progress()[0].fans.offset,1)
-  await resumed.reader.cancel()
+  await resumed.close()
   const other=await connect()
   assert.equal(other.state.phrase,a.state.phrase)
   assert.equal(other.state.transition,undefined)
@@ -1356,7 +1380,7 @@ test('ordinary sessions and sample previews cannot turn on debug fans',async t=>
     if(tab.cookie)headers.cookie=tab.cookie
     for(const action of ['debug-fans','debug-models'])
       assert.equal((await get(tab.base+action,{method:'POST',headers})).status,405)
-    await tab.reader.cancel()
+    await tab.close()
   }
 })
 
@@ -1365,9 +1389,9 @@ test('sample previews do not issue a cookie or consume claims',async t=>{
   const preview=await connect('?preview=100&model=wide',{},true)
   await preview.post('resume')
   await preview.post('start')
-  advance(period)
+  await preview.playFor(period)
   await preview.post('pause')
-  await preview.reader.cancel()
+  await preview.close()
   assert.deepEqual(progress(),[])
   assert.equal(preview.cookie,undefined)
   assert.equal((await get(preview.base+'portrait/100')).status,200)
@@ -1430,11 +1454,11 @@ test('hard refreshes restore a claimed face without spending new visitor joins',
   const owner=await connect('',{},true)
   await owner.post('resume')
   await owner.post('start')
-  advance(unlockMs)
+  await owner.playFor(unlockMs)
   await owner.post('stop')
   assert.equal((await owner.claim('a'.repeat(32))).status,200)
-  await owner.reader.cancel()
-  // A new document has the cookie but no Last-Event-ID.
+  await owner.close()
+  // A new document has just the cookie.
   const headers={cookie:owner.cookie}
   for(let i=0;i<16;i++){
     const {state}=await connect('',headers)
@@ -1446,7 +1470,7 @@ test('hard refreshes restore a claimed face without spending new visitor joins',
   assert.equal((await connect('',headers)).state.id,1)
 })
 
-test('a reload replaces only its own stream while other tabs stay connected',async t=>{
+test('a reload replaces only its own channel while other tabs stay active',async t=>{
   const {connect,get}=await serve(t)
   const first=await connect('',{},true),headers={cookie:first.cookie}
   const path='?view='+first.state.viewId
@@ -1460,13 +1484,13 @@ test('a reload replaces only its own stream while other tabs stay connected',asy
     assert.equal(next.state.sid,first.state.sid)
     assert.equal(next.state.viewId,first.state.viewId)
     assert.notEqual(next.state.channel,last.state.channel)
-    await last.reader.cancel()
+    assert.equal((await get(last.base+'close',{method:'POST',headers:{...headers,'X-Play':last.state.channel}})).status,403)
     last=next
   }
   assert.equal((await get(first.base+'resume',{method:'POST',headers:{...headers,'X-Play':first.state.channel}})).status,403)
   for(const tab of [last,sibling,stranger]){
     await tab.post('resume')
-    await tab.reader.cancel()
+    await tab.close()
   }
   assert.equal((await get('/events'+path+'&preview=2',{headers})).status,404)
 })
@@ -1493,7 +1517,7 @@ test('asset access is paced even for a valid session',async t=>{
   assert.equal(await read(),200)
 })
 
-test('only the owner can edit a message and nearby viewers see changes live',{timeout:5000},async t=>{
+test('only the owner can edit a message and nearby viewers see changes on demand',{timeout:5000},async t=>{
   const {connect,get,restart,advance}=await serve(t,true)
   const owner=await connect('',{},true)
   const other=await connect('',{},true)
@@ -1502,22 +1526,6 @@ test('only the owner can edit a message and nearby viewers see changes live',{ti
     const headers={'X-Play':credentials.state.channel}
     if(credentials.cookie)headers.cookie=credentials.cookie
     return (await get(peer.base+action,{method:'POST',headers,body})).status
-  }
-  const decoder=new TextDecoder()
-  let buffer=''
-  async function receive(event){
-    for(;;){
-      const end=buffer.indexOf('\n\n')
-      if(end<0){
-        const {value,done}=await other.reader.read()
-        assert.equal(done,false)
-        buffer+=decoder.decode(value,{stream:true})
-        continue
-      }
-      const block=buffer.slice(0,end)
-      buffer=buffer.slice(end+2)
-      if(block.startsWith('event: '+event+'\n'))return JSON.parse(block.split('\ndata: ')[1])
-    }
   }
   assert.equal(await post(owner,'message','no',other),404)
   assert.equal(await post(owner,'message','no',{...other,cookie:owner.cookie}),403)
@@ -1528,10 +1536,10 @@ test('only the owner can edit a message and nearby viewers see changes live',{ti
   assert.equal(await post(owner,'message','no'),403)
   await owner.post('resume')
   await owner.post('start')
-  advance(unlockMs)
+  await owner.playFor(unlockMs)
   await owner.post('stop')
   assert.equal((await owner.claim('a'.repeat(32))).status,200)
-  assert.deepEqual(await receive('roster'),{size:sample.data.portraits.length,ids:[1]})
+  assert.deepEqual((await other.post('sync')).events.roster,{size:sample.data.portraits.length,ids:[1]})
   assert.equal(await post(owner,'message','x'.repeat(321)),413)
   assert.equal(await post(owner,'message','😎'.repeat(41)),400)
   assert.equal(await post(owner,'message','a\nb'),400)
@@ -1544,16 +1552,16 @@ test('only the owner can edit a message and nearby viewers see changes live',{ti
   assert.equal(await post(owner,'message','spam'),429)
   assert.equal(await post(other,'nearby',Array(145).fill(1).join(',')),400)
   assert.equal(await post(other,'nearby','2'),204)
-  assert.deepEqual(await receive('nearby'),[])
+  assert.deepEqual((await other.post('sync')).nearby,[])
   advance(1000)
   assert.equal(await post(other,'nearby','1,2'),204)
-  assert.deepEqual(await receive('nearby'),[{id:1,text:'Hi 🌬',username:'Breeze'}])
+  assert.deepEqual((await other.post('sync')).nearby,[{id:1,text:'Hi 🌬',username:'Breeze'}])
   const text='😎'.repeat(40)
   assert.equal(await post(owner,'message',text),204)
-  assert.deepEqual(await receive('speech'),{id:1,text,username:'Breeze'})
+  assert.deepEqual((await other.post('sync')).nearby[0],{id:1,text,username:'Breeze'})
   assert.equal(await post(owner,'username','North'),204)
-  assert.deepEqual(await receive('speech'),{id:1,text,username:'North'})
-  for(const client of [owner,other,preview])await client.reader.cancel()
+  assert.deepEqual((await other.post('sync')).nearby[0],{id:1,text,username:'North'})
+  for(const client of [owner,other,preview])await client.close()
   await restart()
   const back=await connect('',{cookie:owner.cookie},true)
   assert.equal(back.state.message,text)
@@ -1565,7 +1573,7 @@ test('only the owner can edit a message and nearby viewers see changes live',{ti
   assert.equal(silent.state.username,'North')
   assert.equal(await post(back,'username',''),204)
   assert.equal((await connect('',{cookie:owner.cookie})).state.username,'')
-  await back.reader.cancel()
+  await back.close()
 })
 
 test('private games require real Turnstile configuration and a matching verification result',async()=>{
@@ -1618,8 +1626,8 @@ test('the configured cumulative input qualifies, including after a restart',asyn
   advance(90000)
   assert.equal((await tab.claim(device)).status,409)
   assert.equal(verified,0)
-  await tab.reader.cancel()
-  await sibling.reader.cancel()
+  await tab.close()
+  await sibling.close()
   await restart()
   const back=await connect('',headers,true)
   assert.equal(back.state.allocation.blown,4500)
@@ -1637,13 +1645,13 @@ test('the configured cumulative input qualifies, including after a restart',asyn
   assert.deepEqual(await (await back.claim(device,back.state.allocation.challenge)).json(),{id:1})
   assert.equal(verified,2)
   assert.equal((await get(back.base+'portrait/1/detail',{headers})).status,200)
-  await back.reader.cancel()
+  await back.close()
   await restart()
   const owner=await connect('',headers,true)
   assert.equal(owner.state.id,1)
   assert.deepEqual(owner.state.allocation.letter,sample.data.assignment)
   await owner.post('acknowledge')
-  await owner.reader.cancel()
+  await owner.close()
   assert.equal((await connect('',headers)).state.allocation,undefined)
 })
 
@@ -1660,7 +1668,7 @@ test('simultaneous duplicate claims never share ownership and other devices on t
     await peer.post('resume')
     await peer.post('start')
   }
-  advance(unlockMs)
+  await peers[0].playFor(unlockMs,...peers.slice(1))
   for(const peer of peers)await peer.post('stop')
   const device='b'.repeat(32)
   const results=await Promise.all(peers.slice(0,2).map(async p=>(await p.claim(device)).json()))
@@ -1681,7 +1689,7 @@ test('simultaneous duplicate claims never share ownership and other devices on t
   assert.deepEqual(await profile.json(),sample.data.portraits[0].profile)
   assert.match(profile.headers.get('cache-control'),/no-store/)
   assert.equal((await get(loser.base+'portrait/3/profile',{headers:{cookie:loser.cookie}})).status,404)
-  for(const peer of peers)await peer.reader.cancel()
+  for(const peer of peers)await peer.close()
   await restart()
   const newcomer=await connect('',{},true)
   assert.equal(newcomer.state.id,0)
@@ -1690,7 +1698,7 @@ test('simultaneous duplicate claims never share ownership and other devices on t
   assert.deepEqual((await roster(newcomer)).ids,[1,2])
   await newcomer.post('resume')
   await newcomer.post('start')
-  advance(unlockMs)
+  await newcomer.playFor(unlockMs)
   await newcomer.post('stop')
   assert.deepEqual(await (await newcomer.claim(device)).json(),{id:null})
   const refreshed=await connect('',{cookie:newcomer.cookie})
@@ -1698,11 +1706,11 @@ test('simultaneous duplicate claims never share ownership and other devices on t
   assert.equal(refreshed.state.allocation.duplicate,true)
   assert.deepEqual((await roster(newcomer)).ids,[1,2])
   assert.equal((await connect('',{cookie:owner.cookie})).state.id,1)
-  await newcomer.reader.cancel()
+  await newcomer.close()
   const back=await connect('',{cookie:loser.cookie},true)
   assert.equal(back.state.id,0)
   assert.deepEqual(await (await back.claim(device)).json(),{id:null})
-  await back.reader.cancel()
+  await back.close()
 })
 
 test('the register and preview expose only the scheduled pool',async t=>{
@@ -1735,15 +1743,15 @@ test('a verification outage or preview cannot allocate a face',async t=>{
   const device='d'.repeat(32)
   const preview=await connect('?preview=1',{},true)
   assert.equal((await preview.claim(device)).status,403)
-  await preview.reader.cancel()
+  await preview.close()
   const tab=await connect('',{},true)
   await tab.post('resume')
   await tab.post('start')
-  advance(unlockMs)
+  await tab.playFor(unlockMs)
   assert.equal((await tab.claim(device)).status,503)
   const roster=await get(tab.base+'roster',{headers:{cookie:tab.cookie}})
   assert.deepEqual((await roster.json()).ids,[])
-  await tab.reader.cancel()
+  await tab.close()
 })
 
 test('transitions and excess elapsed time cannot earn a face',()=>{

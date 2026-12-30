@@ -1,5 +1,4 @@
 import {randomBytes,randomUUID} from 'node:crypto'
-import {setTimeout as delay} from 'node:timers/promises'
 import {screenReader} from '../screens.mjs'
 import {sessions,requireState} from './session.mjs'
 import {prepare,readContent} from './store.mjs'
@@ -20,90 +19,6 @@ async function body(req,limit){
   }
   try{return new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))}
   catch{requireState(false,400)}
-}
-
-// Keep a two-second margin under the six-second tab lease. Never slow
-// motor or transition updates. Each connection owns its own idle counter.
-export function pulseDelay(){
-  let quiet=0
-  return ({visible,fast},changed)=>{
-    if(!visible||fast||changed)quiet=0
-    else quiet++
-    if(!visible)return 4000
-    if(fast)return 700
-    return quiet>=3?3000:2000
-  }
-}
-
-export async function stream(res,update,address,cookie,viewId,lastEventId,sleep=delay){
-  const nextDelay=pulseDelay()
-  const channel=randomUUID()
-  const send=(event,value)=>res.write((event?'event: '+event+'\n':'')+'data: '+JSON.stringify(value)+'\n\n')
-  const {total:initial,...state}=await update(null,channel,'open',address,viewId,lastEventId)
-  const headers={'Content-Type':'text/event-stream','X-Accel-Buffering':'no'}
-  if(state.overlap){
-    // No new channel or cookie. Allow a normal retry if the first socket died.
-    if(!res.destroyed){
-      res.writeHead(200,headers)
-      res.end('retry: 1500\n: reconnect pending\n\n')
-    }
-    return
-  }
-  const {sid}=state
-  const stop=new AbortController()
-  res.once('close',()=>stop.abort())
-  let retired=false,renewals=0
-  const deadline=Date.now()+240000
-  try{
-    // The page can disappear while the opening transaction waits for the lock.
-    if(res.destroyed)return
-    res.writeHead(200,{...headers,
-      'Set-Cookie':'__Host-fan='+cookie+'; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax'})
-    res.write('retry: 1500\nid: '+sid+'.'+state.viewId+'.'+randomUUID()+'\n')
-    send('session',{...state,portraitBatch:4})
-    send('',initial)
-    if(!state.id)send('blown',state.allocation.blown)
-    let lastCount=initial,lastMessages='[]',lastBlown=state.allocation?.blown,lastOwn=state.message,lastName=state.username
-    // The opening snapshot already contains the first heartbeat.
-    await sleep(700,null,{signal:stop.signal})
-    while(!res.destroyed&&Date.now()<deadline){
-      const pulse=await update(sid,channel,renewals?'renew':'pulse',lastCount)
-      if(pulse.retired){
-        retired=true
-        // Keep the retry inside the two-minute session lifetime. A new
-        // EventSource (including a reload) connects immediately.
-        res.write('retry: 100000\n\n')
-        return
-      }
-      if(pulse.renewed){
-        renewals--
-        res.write(': heartbeat\n\n')
-        await sleep(nextDelay({visible:false}),null,{signal:stop.signal})
-        continue
-      }
-      renewals=pulse.renewable?3:0
-      const {events,total,nearby,blown,id,message,username}=pulse
-      for(const [name,value] of Object.entries(events))send(name,value)
-      if(!id&&blown!==lastBlown)send('blown',blown)
-      if(lastCount!==total)send('',total)
-      const changed=lastOwn!==message||lastName!==username
-      if(changed)send('speech',{id,text:message,username})
-      const messages=JSON.stringify(nearby)
-      const wait=nextDelay(pulse,Object.keys(events).length>0||lastCount!==total||
-        (!id&&blown!==lastBlown)||changed||messages!==lastMessages)
-      if(messages!==lastMessages)send('nearby',nearby)
-      lastMessages=messages
-      lastCount=total
-      lastBlown=blown
-      lastOwn=message
-      lastName=username
-      res.write(': heartbeat\n\n')
-      await sleep(wait,null,{signal:stop.signal})
-    }
-  }finally{
-    if(!retired)await update(sid,channel,'close').catch(()=>{})
-    res.end()
-  }
 }
 
 // One bounded cache per verified R2 snapshot. Never store responses, player
@@ -184,8 +99,9 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
       const owner=store.digest('owner',value)
       const update=(...args)=>transition(owner,...args)
       if(opening){
-        if(res.destroyed)return
-        return await stream(res,update,address,value,viewId,req.headers['last-event-id'])
+        const state=await update(null,randomUUID(),'open',address,viewId)
+        res.setHeader('Set-Cookie','__Host-fan='+value+'; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax')
+        return json({...state,portraitBatch:4})
       }
       const [,prefix,sid,...rest]=req.url.split('/')
       requireState(prefix==='events'&&uuid.test(sid))
@@ -193,6 +109,12 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
       if(req.method==='POST'){
         const channel=req.headers['x-play']
         requireState(uuid.test(channel),403)
+        if(action==='sync'){
+          requireState(!req.headers['transfer-encoding']&&Number(req.headers['content-length']??0)===0,400)
+          const count=req.headers['x-population']
+          requireState(count===undefined||/^\d{1,10}$/.test(count)&&Number(count)<=2147483647,400)
+          return json(await update(sid,channel,'sync',count===undefined?null:Number(count)))
+        }
         if(action==='claim'){
           const raw=await body(req,2500)
           let input

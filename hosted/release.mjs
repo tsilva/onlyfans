@@ -78,25 +78,19 @@ export async function verifyRelease(release,manifest,read=probe){
 }
 
 async function verifySession(read){
-  const stream=await read(site+'/events',{Accept:'text/event-stream'})
-  assert.match(stream.headers.get('content-type')||'',/^text\/event-stream/)
-  assert.match(stream.headers.get('cache-control')||'',/no-store/)
-  assert(!['HIT','STALE','UPDATING'].includes(stream.headers.get('cf-cache-status')))
-  if(stream.sessionVerified===true)return
-  const reader=stream.body.getReader()
-  try{
-    const cookie=stream.headers.get('set-cookie')||''
-    if(!/^__Host-fan=[a-f0-9]{64};/.test(cookie)||!cookie.includes('HttpOnly')||
-      !cookie.includes('Secure')||!cookie.includes('SameSite=Lax')||!cookie.includes('Path=/'))
-      throw Error('Missing secure session cookie')
-    let block=''
-    while(!block.includes('\n\n')&&block.length<65536){
-      const next=await reader.read()
-      if(next.done)break
-      block+=new TextDecoder().decode(next.value)
-    }
-    if(!block.includes('event: session\n')||!block.includes('\n\n'))throw Error('No session established')
-  }finally{await reader.cancel()}
+  const reply=await read(site+'/events',{Accept:'application/json'})
+  assert.match(reply.headers.get('content-type')||'',/^application\/json(?:;|$)/)
+  assert.match(reply.headers.get('cache-control')||'',/no-store/)
+  assert(!['HIT','STALE','UPDATING'].includes(reply.headers.get('cf-cache-status')))
+  if(reply.sessionVerified===true)return
+  const cookie=reply.headers.get('set-cookie')||''
+  if(!/^__Host-fan=[a-f0-9]{64};/.test(cookie)||!cookie.includes('HttpOnly')||
+    !cookie.includes('Secure')||!cookie.includes('SameSite=Lax')||!cookie.includes('Path=/'))
+    throw Error('Missing secure session cookie')
+  const state=await reply.json()
+  if(![state.sid,state.channel,state.viewId].every(value=>/^[a-f0-9-]{36}$/.test(value))||
+    !Number.isSafeInteger(state.total)||state.total<0||!state.model?.src)
+    throw Error('No session established')
 }
 
 async function main(mode,env){

@@ -2,7 +2,7 @@ import {applicationState,applying,progress,present,roster,presenterFile,mailbox,
 import {world,edgeDrive,edgeArrow,edgePosition} from './world.mjs'
 import {appliance,overFan,noise,clamp,magnify} from './layout.mjs'
 import {move,widgetFlutter,phrasePeel,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion,backdropMotion} from './motion.mjs'
-import {pixelRatio,portraitCache,retainPortraits,portraitRequests,portraitFrames,viewConnection,streamView} from './resolution.mjs'
+import {pixelRatio,portraitCache,retainPortraits,portraitRequests,portraitFrames,viewConnection,sessionView} from './resolution.mjs'
 import {facePop,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {defaultUsername,numberedUsername,usernameLimit,usernameText,messageLimit,messageText,bubblePosition,chatter,autosave,letterParagraphs} from './speech.mjs'
 
@@ -903,7 +903,7 @@ async function loadRegister(){
       collection=cards
       refreshRoster()
     }
-  }catch{/* The streamed slots are still usable offline. */}
+  }catch{/* The last known slots are still usable offline. */}
 }
 register.addEventListener('close',()=>{registerNames=collection=undefined;visibility()})
 assignment.addEventListener('close',()=>{
@@ -914,33 +914,35 @@ assignment.addEventListener('close',()=>{
 function updateOwner(state){
   myId=state.id||0
   $('.share').setAttribute('aria-description',myId?'Share your face':'Share the game')
-  applicationState(base,channel,state.allocation)
+  applicationState(base,channel,state.allocation,()=>connection?.refresh())
   if(myId)present(myId,state.allocation?.letter,visible,()=>{
     visibility()
     if(sound&&ctx)facePop(ctx)
   })
 }
-let connection,channel,queue=Promise.resolve(),presenterTimer,retrySync,view=0
+let connection,channel,queue=Promise.resolve(),presenterTimer,view=0
 // Serialize visibility, display receipts and motor transitions for this tab.
 function command(action){
   const current=channel
   if(!current)return
   queue=queue.then(async()=>{
     if(channel!==current)return
+    const headers={'X-Play':current}
+    if(action==='sync')headers['X-Population']=String(total)
     const response=await fetch(base+action,{
-      method:'POST',headers:{'X-Play':current},keepalive:true,signal:AbortSignal.timeout(5000)
+      method:'POST',headers,keepalive:action!=='sync',signal:AbortSignal.timeout(5000)
     })
     if(!response.ok)throw Error()
-    if(response.status===200&&channel===current)return response.json()
+    if(channel!==current)return
+    if(action==='start')connection.refresh(2000)
+    if(action==='stop')connection.refresh()
+    if(response.status===200)return response.json()
+    if(action.startsWith('read/'))return true
   }).catch(()=>{
     if(channel===current){
       stop()
       notice('Lost contact with the machine. Reconnecting…')
-      // A missed display receipt must not stall a banner or transition forever.
-      clearTimeout(retrySync)
-      retrySync=setTimeout(()=>{
-        if(channel===current)visibility()
-      },1500)
+      connection.failed()
     }
   })
   return queue
@@ -1176,7 +1178,6 @@ function syncFan({model,transition},opening=false){
 }
 function visibility(opening){
   view++
-  clearTimeout(retrySync)
   const playing=visible()
   if(!playing){
     stop()
@@ -1214,12 +1215,14 @@ function listenNearby(){
       const response=await fetch(base+'nearby',{
         method:'POST',headers:{'X-Play':current},body:ids,signal:AbortSignal.timeout(5000)
       })
-      if(response.ok&&current===channel)listening=ids
+      if(response.ok&&current===channel){
+        listening=ids
+        connection.refresh()
+      }
     }catch{/* Retry the current neighbourhood after a connection loss. */}
     finally{
       listenPending=false
       if(current!==channel||ids!==[...byId.keys()].join(','))listenNearby()
-      else if(listening!==ids)listenTimer=setTimeout(listenNearby,2000)
     }
   },160)
 }
@@ -1501,7 +1504,7 @@ function setInterface(state){
   $('.recruit>span').textContent=state.registryNotice??''
 }
 
-// Debug pages never create a view, open the event stream, or acquire a
+// Debug pages never create a view, open a session, or acquire a
 // control channel. The counters and preview edits belong to this page only.
 async function debugData(route){
   const response=await fetch('/events/debug/'+route,{credentials:'omit',signal:AbortSignal.timeout(10000)})
@@ -1559,23 +1562,29 @@ function start(){
   }
   let storage
   try{storage=window.sessionStorage}catch{/* Disabled by the browser. */}
-  const tab=previewCount?null:streamView(performance.getEntriesByType('navigation')[0]?.type==='reload',storage)
+  const tab=previewCount?null:sessionView(performance.getEntriesByType('navigation')[0]?.type==='reload',storage)
   const resume=$('#idle button'),status=$('#idle p'),pausedText=status.textContent
-  connection=viewConnection(ready=>join(tab?tab.url():'/events?'+query,state=>{
-    tab?.remember(state.viewId)
-    ready()
-    if(idle.open)idle.close()
-  }),()=>{
-    // A proxy can delay socket close. End only this tab's hosted lease so
-    // the server also exits its loop at the next pulse in that case.
-    if(channel&&batchEnabled){
+  connection=viewConnection(async signal=>{
+    const response=await fetch(tab?tab.url():'/events?'+query,{
+      headers:{Accept:'application/json'},cache:'no-store',
+      signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])})
+    if(!response.ok||!response.headers.get('content-type')?.startsWith('application/json'))throw Error()
+    return response.json()
+  },()=>{
+    if(channel){
       fetch(base+'close',{method:'POST',headers:{'X-Play':channel},keepalive:true,
         signal:AbortSignal.timeout(5000)}).catch(()=>{})
     }
     channel=undefined
     clearTimeout(listenTimer)
-    clearTimeout(retrySync)
   },{
+    joined(state){
+      tab?.remember(state.viewId)
+      if(idle.open)idle.close()
+      join(state)
+    },
+    interval:()=>fan.busy?700:speed?2000:applying()?4000:0,
+    update:applyUpdates,
     command,nearby:listenNearby,
     exhausted(){
       if(!idle.open)return notice('Unable to join. Please try again later.')
@@ -1610,99 +1619,84 @@ function start(){
   syncConnection()
   requestAnimationFrame(animate)
 }
-function join(url,ready){
-  const stream=new EventSource(url)
-  stream.onerror=()=>{
-    notice('Reconnecting to the crowd…')
+function join(state){
+  $('#receipt').hidden=true
+  if(state.id!==myId){
+    writer?.dispose()
+    nameWriter?.dispose()
+    writer=nameWriter=null
+    closeEditor()
   }
-  stream.addEventListener('session',event=>{
-    const state=JSON.parse(event.data)
-    ready(state)
-    $('#receipt').hidden=true
-    if(state.id!==myId){
-      writer?.dispose()
-      nameWriter?.dispose()
-      writer=nameWriter=null
-      closeEditor()
-    }
-    channel=state.channel
-    batchEnabled=state.portraitBatch===4
-    if(!preview){
-      messages.clear()
-      messages.set(state.id,state.message)
-      usernames.clear()
-      if(state.username)usernames.set(state.id,state.username)
-      listening=''
-    }
-    const path='/events/'+state.sid+'/'
-    if(base!==path){
-      base=path
-      myId=state.id
-      total=0
-      map=null
-      byId.clear()
-      retainPortraits(portraits,byId,0)
-      large.clear()
-    }
-    syncFan(state,true)
-    updateOwner(state)
-    setInterface(state)
-    registry=state.roster
-    if(register.open){
-      registerNames=collection=undefined
-      refreshRoster()
-      loadRegister()
-    }
-    mail.sync(base,state)
-    visibility(true)
-  })
-  stream.addEventListener('mailbox',event=>mail.advance(JSON.parse(event.data)))
-  stream.addEventListener('roster',event=>{
-    registry=JSON.parse(event.data)
-    if(register.open)refreshRoster()
-  })
-  stream.addEventListener('blown',event=>progress(Number(event.data)))
-  stream.addEventListener('ownership',event=>{
-    const state=JSON.parse(event.data)
-    updateOwner(state)
-    population(state.total)
-    if(myId)goHome()
-  })
-  stream.addEventListener('nearby',event=>{
-    const own=messages.get(myId),name=usernames.get(myId)
+  channel=state.channel
+  batchEnabled=state.portraitBatch===4
+  if(!preview){
     messages.clear()
+    messages.set(state.id,state.message)
     usernames.clear()
-    messages.set(myId,own)
-    if(name)usernames.set(myId,name)
-    for(const {id,text,username} of JSON.parse(event.data)){
-      if(id===myId)continue
-      messages.set(id,text)
-      if(username)usernames.set(id,username)
-    }
-  })
-  stream.addEventListener('speech',event=>{
-    const {id,text,username}=JSON.parse(event.data)
-    messages.set(id,text)
-    setUsername(id,username)
-  })
-  stream.addEventListener('sync',event=>{
-    if(!visible())return
-    const state=JSON.parse(event.data)
+    if(state.username)usernames.set(state.id,state.username)
+    listening=''
+  }
+  const path='/events/'+state.sid+'/'
+  if(base!==path){
+    base=path
+    myId=state.id
+    total=0
+    map=null
+    byId.clear()
+    retainPortraits(portraits,byId,0)
+    large.clear()
+  }
+  syncFan(state,true)
+  updateOwner(state)
+  setInterface(state)
+  registry=state.roster
+  if(register.open){
+    registerNames=collection=undefined
+    refreshRoster()
+    loadRegister()
+  }
+  mail.sync(base,state)
+  visibility(true)
+  population(state.total)
+}
+function applyUpdates({id,message,username,events,total,blown,nearby,blowing}){
+  if(events.sync&&visible()){
+    const state=events.sync
     $('#receipt').hidden=true
     updateOwner(state)
     mail.sync(base,state)
     showPhrase(state)
     syncFan(state)
-    if(!state.transition&&speed)command('start')
-  })
-  stream.addEventListener('transition',event=>{
-    if(visible())showTransition(JSON.parse(event.data))
-  })
-  stream.addEventListener('ready',event=>{
-    if(visible())replaceFan(JSON.parse(event.data))
-  })
-  stream.addEventListener('phrase',event=>replacePhrase(JSON.parse(event.data)))
-  stream.onmessage=event=>population(Number(event.data))
-  return stream
+  }
+  if(events.mailbox)mail.advance(events.mailbox)
+  if(events.roster){
+    registry=events.roster
+    if(register.open)refreshRoster()
+  }
+  if(events.ownership){
+    updateOwner(events.ownership)
+    if(myId)goHome()
+  }
+  if(!id)progress(blown)
+  if(!preview){
+    messages.clear()
+    usernames.clear()
+    if(id){
+      messages.set(id,message)
+      setUsername(id,username)
+    }
+    for(const entry of nearby){
+      if(entry.id===myId)continue
+      messages.set(entry.id,entry.text)
+      if(entry.username)usernames.set(entry.id,entry.username)
+    }
+  }
+  if(visible()){
+    if(events.transition)showTransition(events.transition)
+    if(events.ready)replaceFan(events.ready)
+    if(events.phrase)replacePhrase(events.phrase)
+    if(!blowing&&speed&&held&&!fan.busy)command('start')
+  }
+  population(total)
 }
 start()

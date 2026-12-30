@@ -4,11 +4,11 @@ import {execFileSync} from 'node:child_process'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
 import {join,resolve} from 'node:path'
-import {EventEmitter,once} from 'node:events'
+import {once} from 'node:events'
 import http from 'node:http'
 import {Pool} from 'pg'
 import {localCatalogue} from '../catalogue.mjs'
-import {artworkReader,createHandler,pulseDelay,stream} from './handler.mjs'
+import {artworkReader,createHandler} from './handler.mjs'
 import {prepare,readContent} from './store.mjs'
 import {portraitFrames} from '../public/resolution.mjs'
 import {sessions} from './session.mjs'
@@ -18,18 +18,6 @@ const guard={siteKey:'fixture',verify:async token=>token==='ok'}
 const hostname='fans.example'
 const portrait=sample.data.portraits
 const data={...sample.data,rules:{...sample.data.rules,clock:'input'},roster:{bands:[{start:3,end:3,every:2},{start:7,every:4}],order:[portrait[3].key,portrait[1].key]}}
-
-test('each stream backs off quietly but reacts to events and active play',()=>{
-  const next=pulseDelay(),other=pulseDelay()
-  const idle={visible:true,fast:false},active={visible:true,fast:true}
-  assert.deepEqual([next(idle),next(idle),next(idle),next(idle)],[2000,2000,3000,3000])
-  assert.equal(other(idle),2000)
-  assert.equal(next(idle,true),2000)
-  assert.equal(next({visible:false}),4000)
-  assert.equal(next(active),700)
-  assert.equal(next(idle),2000)
-  assert.equal(next(active,true),700)
-})
 
 test('artwork cache coalesces reads, retries failures and evicts by byte size',async()=>{
   const reads=[]
@@ -80,7 +68,7 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal(session.messageOffset,0)
     const sibling=await connect(owner)
     await sibling('read/1')
-    assert.equal((await a(owner,session.sid,channel,'pulse')).events.mailbox.messageOffset,1)
+    assert.equal((await a(owner,session.sid,channel,'sync')).events.mailbox.messageOffset,1)
     const send=action=>a(owner,session.sid,channel,action)
     await send('resume')
     await send('shown/'+session.bannerId)
@@ -90,7 +78,7 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal(await send(hit),undefined)
     const newBanner=await sibling(hit)
     assert.notEqual(newBanner.phrase,session.phrase)
-    assert.deepEqual((await send('pulse')).events.phrase,newBanner)
+    assert.deepEqual((await send('sync')).events.phrase,newBanner)
     assert.equal(await sibling(hit),undefined)
     await sibling('close')
     const media=session.model.src.split('/').at(-1)
@@ -110,132 +98,35 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal(await access(pools[0],120001),undefined)
     const paused=await connect()
     await paused('resume')
-    assert.equal((await paused('pulse')).visible,true)
+    assert.equal((await paused('sync')).visible,true)
     await paused('pause')
     now+=4000
-    const hidden=await paused('pulse',null,a)
+    const hidden=await paused('sync',null,a)
     assert.equal(hidden.visible,false)
     assert.equal(hidden.blown,0)
     await paused('resume')
     await paused('start')
     now+=700
-    const active=await paused('pulse',null,a)
-    assert.equal(active.fast,true)
+    const active=await paused('sync',null,a)
+    assert.equal(active.blowing,true)
     assert.equal(active.blown,700)
     await paused('close')
-    // Two workers can receive the same native retry before its first
-    // controls arrive. Exactly one must own the replacement channel.
-    const browser=randomUUID()
-    const previous=await a(browser,null,randomUUID(),'open','race')
-    const otherView=await b(browser,null,randomUUID(),'open','race')
-    const native=worker=>worker(browser,null,randomUUID(),'open','race',previous.viewId,previous.sid)
-    const firstRetry=await native(a)
-    const delayedCopy=await native(b)
-    await b(browser,firstRetry.sid,firstRetry.channel,'pause')
-    assert.deepEqual(delayedCopy,{overlap:true})
-    const marker=previous.sid+'.'+previous.viewId+'.'+randomUUID()
-    const reopen=(worker,last=marker,view)=>worker(browser,null,randomUUID(),'open','race',view,last)
-    const race=await Promise.all([reopen(a),reopen(b)])
-    assert.equal(race.filter(t=>t.overlap).length,1)
-    const accepted=race.find(t=>!t.overlap)
-    assert.equal(accepted.viewId,previous.viewId)
-    await b(browser,accepted.sid,accepted.channel,'pause')
-    await a(browser,accepted.sid,accepted.channel,'nearby','1')
-    await b(browser,accepted.sid,accepted.channel,'resume')
-    assert.deepEqual(await reopen(a),{overlap:true})
-    for(const tab of [accepted,otherView])await a(browser,tab.sid,tab.channel,'pulse')
-    await assert.rejects(b(browser,previous.sid,previous.channel,'resume'),{status:403})
-    now+=1500
-    const recovered=await reopen(b)
-    assert.equal(recovered.viewId,previous.viewId)
-    const distinct=await reopen(a,previous.sid+'.'+previous.viewId+'.'+randomUUID())
-    assert.equal(distinct.viewId,previous.viewId)
-    const alternate=randomUUID()
-    assert.equal((await reopen(b,marker,alternate)).viewId,alternate)
-    assert.notEqual((await reopen(a,randomUUID()+'.'+previous.viewId+'.'+randomUUID())).viewId,previous.viewId)
-    // An old, unlabelled session can cover independent tabs.
-    const bare=await reopen(a,previous.sid)
-    assert.notEqual((await reopen(b,previous.sid)).viewId,bare.viewId)
-    await a(browser,distinct.sid,distinct.channel,'pulse')
-    // A native retry from an older tab immediately pauses and subscribes.
-    // Reproduce several minutes across independent workers without real waits.
-    const idleOwner=randomUUID(),originalView=randomUUID()
-    const {sid:originalSid}=await a(idleOwner,null,originalView,'open','retry-test')
-    await a(idleOwner,originalSid,originalView,'close')
-    const retry=async(last=originalSid)=>{
-      const key=randomUUID()
-      const state=await a(idleOwner,null,key,'open','retry-test',undefined,last)
-      assert.equal(state.sid,originalSid)
-      const act=(op,arg)=>b(idleOwner,state.sid,key,op,arg)
-      await act('pause')
-      await act('nearby','1')
-      return act
-    }
-    const sent=[],counts={},began=now
-    const response=Object.assign(new EventEmitter(),{
-      writeHead(status){assert.equal(status,200)},
-      write(chunk){sent.push(chunk)},
-      end(){sent.push('end')}
-    })
-    let oldChannel
-    await stream(response,async(sid,key,op,...args)=>{
-      const result=await a(idleOwner,sid,key,op,...args)
-      counts[op]=(counts[op]??0)+1
-      if(op==='open'){
-        oldChannel=key
-        await b(idleOwner,result.sid,key,'pause')
-        await b(idleOwner,result.sid,key,'nearby','1')
-      }
-      if(op==='renew')assert.deepEqual(result,{renewed:true})
-      return result
-    },'retry-test','fixture',undefined,originalSid,async ms=>{
-      now+=ms
-      assert.ok(now-began<180000)
-    })
-    assert.deepEqual(counts,{open:1,pulse:7,renew:18})
-    assert.deepEqual(sent.slice(-2),['retry: 100000\n\n','end'])
-    assert.equal(now-began,96700)
-    await assert.rejects(b(idleOwner,originalSid,oldChannel,'resume'),{status:403})
-    now+=100000
-    const retryLabel=sent[0].match(/^id: (.+)$/m)[1]
-    const returning=await retry(retryLabel)
-    await returning('resume')
-    assert.ok((await returning('renew',0)).events.sync)
-    await returning('pause')
-    for(let i=0;i<41;i++){
-      now+=4000
-      assert.equal((await returning('pulse',0)).visible,false)
-    }
-    await returning('close')
-    const fresh=await retry(randomUUID())
-    const peer=await connect(idleOwner)
-    await peer('resume')
-    const shared=await fresh('renew',0)
-    assert.equal(shared.visible,false)
-    assert.equal(shared.renewable,false)
-    await peer('close')
-    for(let i=0;i<41;i++){
-      now+=4000
-      assert.equal((await fresh('pulse',0)).visible,false)
-    }
-    await fresh('close')
-    await assert.rejects(fresh('renew',0),{status:403})
-    const delayedChannel=randomUUID()
-    await a(idleOwner,null,delayedChannel,'open','retry-test',undefined,originalSid)
-    const delayed=(op,arg)=>b(idleOwner,originalSid,delayedChannel,op,arg)
-    for(let i=1;i<=41;i++){
-      now+=4000
-      if(i===4){
-        await delayed('pause')
-        await delayed('nearby','1')
-      }
-      assert.equal((await delayed('pulse',0)).visible,false)
-    }
-    await delayed('close')
-    const pending=await retry()
-    await pending('read/1')
-    assert.ok((await pending('renew',0)).events.mailbox)
-    await pending('close')
+    // No browser callback is needed to expire a lost motor command.
+    const short=await connect()
+    await short('resume')
+    await short('start')
+    now+=9000
+    const late=await short('sync',0,a)
+    assert.equal(late.blown,6000)
+    assert.equal(late.blowing,false)
+    now+=3000
+    assert.equal((await short('sync',0,b)).blown,6000)
+    await short('pause')
+    now+=60000
+    await short('resume')
+    assert.equal((await short('sync',0,a)).events.sync.allocation.blown,6000)
+    await short('close')
+    await assert.rejects(short('sync'),{status:403})
     const first=await connect(),second=await connect()
     for(const visit of [first,second]){
       await visit('resume')
@@ -243,8 +134,8 @@ test('disposable PostgreSQL register across workers',async t=>{
     }
     await assert.rejects(first('claim'),{status:409})
     now+=5000
-    assert.equal((await first('pulse',null,a)).blown,5000)
-    await second('pulse')
+    assert.equal((await first('sync',null,a)).blown,5000)
+    await second('sync')
     now+=5000
     const device='a'.repeat(32)
     const claims=await Promise.all([first,second].map(async (visit,i)=>{
@@ -253,13 +144,13 @@ test('disposable PostgreSQL register across workers',async t=>{
     }))
     assert.deepEqual(claims.filter(Boolean),[1])
     const [winner,other]=claims[0]?[first,second]:[second,first]
-    const duplicate=await other('pulse',0)
+    const duplicate=await other('sync',0)
     assert.deepEqual(duplicate.events.roster,{size:3,ids:[1]})
     assert.equal(duplicate.id,0)
     assert.equal(duplicate.events.ownership.id,null)
     assert.equal(duplicate.events.ownership.allocation.duplicate,true)
     await assert.rejects(other('message','wrong owner'),{status:403})
-    const {ownership:assigned}=(await winner('pulse')).events
+    const {ownership:assigned}=(await winner('sync')).events
     assert.equal(assigned.id,1)
     assert.deepEqual(assigned.allocation.letter,data.assignment)
     await assert.rejects(other('username','test'),{status:403})
@@ -271,30 +162,30 @@ test('disposable PostgreSQL register across workers',async t=>{
     await assert.rejects(winner('username','spam'),{status:429})
     await winner('message','Hello')
     await other('nearby','1,2')
-    const pulse=await other('pulse',1,a)
-    assert.equal(pulse.events.roster,undefined)
-    assert.equal(pulse.total,1)
-    assert.deepEqual(pulse.nearby,[{id:1,text:'Hello',username:'North'}])
+    const community=await other('sync',1,a)
+    assert.equal(community.events.roster,undefined)
+    assert.equal(community.total,1)
+    assert.deepEqual(community.nearby,[{id:1,text:'Hello',username:'North'}])
     now+=5000
-    const {events:{transition}}=await winner('pulse',null,a)
+    const {events:{transition}}=await winner('sync',null,a)
     assert.ok(transition.ticket)
     assert.equal(transition.model,undefined)
     assert.equal(transition.note,undefined)
     now+=data.rules.delay
-    const revealed=(await winner('pulse',null,b)).events.transition
+    const revealed=(await winner('sync',null,b)).events.transition
     assert.ok(revealed.note.sprite)
     assert.equal(revealed.ticket,transition.ticket)
     await winner('shown/'+transition.ticket)
     assert.equal(revealed.spanMs,(data.rules.wait-data.rules.delay)/data.rules.rate)
     now+=revealed.spanMs-1
-    assert.equal((await winner('pulse',null,a)).events.ready,undefined)
+    assert.equal((await winner('sync',null,a)).events.ready,undefined)
     now+=1
-    assert.ok((await winner('pulse')).events.ready)
+    assert.ok((await winner('sync')).events.ready)
     const idle=await connect()
     await idle('resume')
     await idle('start')
     now+=20000
-    assert.equal((await idle('pulse')).blown,6000)
+    assert.equal((await idle('sync')).blown,6000)
     await assert.rejects(idle('claim'),{status:409})
     // Disconnect notifications can arrive late. Keep the eight-tab cap
     // while allowing a reload to take the place of an expired lease.
@@ -310,8 +201,8 @@ test('disposable PostgreSQL register across workers',async t=>{
     await assert.rejects(openTab(),{status:429})
     now+=6001
     assert.equal((await openTab()).sid,original.sid)
-    // During fast reloads the old worker can keep pulsing long after its
-    // browser has gone away. No disconnect, lease expiry or clock advance.
+    // A delayed request from before a reload cannot use a replaced channel,
+    // even without an explicit close or a clock advance.
     const reloader=randomUUID(),viewId=randomUUID()
     const reloadView=worker=>worker(reloader,null,randomUUID(),'open','tabs',viewId)
     const siblingTab=await a(reloader,null,randomUUID(),'open','tabs')
@@ -321,17 +212,17 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal(current.sid,siblingTab.sid)
     assert.equal(new Set(attempts.map(t=>t.channel)).size,20)
     for(const old of attempts.slice(0,-1)){
-      await assert.rejects(a(reloader,old.sid,old.channel,'pulse'),{status:403})
+      await assert.rejects(a(reloader,old.sid,old.channel,'sync'),{status:403})
       await assert.rejects(b(reloader,old.sid,old.channel,'close'),{status:403})
     }
     for(const tab of [siblingTab,current]){
       await a(reloader,tab.sid,tab.channel,'resume')
-      assert.equal((await b(reloader,tab.sid,tab.channel,'pulse')).visible,true)
+      assert.equal((await b(reloader,tab.sid,tab.channel,'sync')).visible,true)
     }
     // An idle close releases only this channel. After all views sleep past
-    // session expiry the same owner gets saved progress on a fresh stream.
+    // session expiry the same owner gets saved progress on a fresh session.
     await b(reloader,current.sid,current.channel,'close')
-    assert.equal((await a(reloader,siblingTab.sid,siblingTab.channel,'pulse')).visible,true)
+    assert.equal((await a(reloader,siblingTab.sid,siblingTab.channel,'sync')).visible,true)
     await a(reloader,siblingTab.sid,siblingTab.channel,'start')
     now+=700
     await b(reloader,siblingTab.sid,siblingTab.channel,'stop')
@@ -344,7 +235,7 @@ test('disposable PostgreSQL register across workers',async t=>{
     assert.equal(awake.allocation.blown,700)
     assert.equal(awake.messageOffset,1)
     await b(reloader,awake.sid,awake.channel,'resume')
-    assert.equal((await a(reloader,awake.sid,awake.channel,'pulse')).visible,true)
+    assert.equal((await a(reloader,awake.sid,awake.channel,'sync')).visible,true)
     const requests=[]
     const servers=await Promise.all(pools.map(async pool=>{
       const effectMp3=Buffer.from('ID3 test sound').toString('base64')
@@ -374,17 +265,12 @@ test('disposable PostgreSQL register across workers',async t=>{
     try{
       async function opening(events){
         assert.equal(events.statusCode,200)
-        let block=''
-        for await(const chunk of events.iterator({destroyOnReturn:false})){
-          block+=chunk
-          if(block.includes('event: session')&&block.endsWith('\n\n'))break
-        }
-        const opened=JSON.parse(block.match(/^data: (.+)$/m)[1])
-        events.retryLabel=block.match(/^id: (.+)$/m)[1]
-        const [session,view,nonce]=events.retryLabel.split('.')
-        assert.equal(session,opened.sid)
-        assert.equal(view,opened.viewId)
-        assert.match(nonce,/^[a-f0-9-]{36}$/)
+        assert.equal(events.headers['content-type'],'application/json')
+        assert.match(events.headers['cache-control'],/private, no-store/)
+        const chunks=[]
+        for await(const chunk of events)chunks.push(chunk)
+        const opened=JSON.parse(Buffer.concat(chunks))
+        assert.ok(Number.isSafeInteger(opened.total))
         return opened
       }
       const [screen]=data.screens
@@ -534,13 +420,24 @@ test('disposable PostgreSQL register across workers',async t=>{
         assert.equal(chunks[i].flip,Boolean(single.headers['x-flip']))
         assert.deepEqual(chunks[i].decoration,JSON.parse(single.headers['x-decoration']??'null'))
       }
-      // The server can stop a detached stream without a socket close signal.
+      // A completed HTTP response leaves only the player's short lease.
+      assert.equal((await post('sync',JSON.stringify({elapsed:100000,blown:100000}))).statusCode,400)
+      const polled=await post('sync')
+      assert.equal(polled.statusCode,200)
+      assert.match(polled.headers['cache-control'],/no-store/)
+      const update=JSON.parse(await read(polled))
+      assert.equal(update.id,2)
+      assert.equal(update.username,'West')
+      assert.equal(update.sid,undefined)
+      assert.equal(update.channel,undefined)
+      assert.equal((await request(0,'/events/'+state.sid+'/sync',{method:'POST',
+        headers:{...headers,'X-Population':'-1'}})).statusCode,400)
+      assert.equal((await request(0,'/events/'+state.sid+'/sync',{method:'POST',
+        headers:{...headers,'X-Play':randomUUID()}})).statusCode,403)
       assert.equal((await post('close')).statusCode,204)
       assert.equal((await post('resume')).statusCode,403)
-      await read(events)
-      events.destroy()
       await Promise.all(requests)
-      // No live stream is running. Exercise the public reader across workers
+      // Exercise the public reader across workers
       // with and without a real cookie, including the player's timestamp.
       const players=async()=> (await pools[0].query(
         'SELECT owner,progress,session,touched::text FROM fan_game.players ORDER BY owner')).rows
@@ -578,44 +475,26 @@ test('disposable PostgreSQL register across workers',async t=>{
         assert.equal(back.messageOffset,1)
         assert.equal(back.sid,state.sid)
         assert.notEqual(back.channel,state.channel)
-        reload.destroy()
+        assert.equal((await request(i%2,'/events/'+back.sid+'/close',{method:'POST',headers:{cookie,'X-Play':back.channel}})).statusCode,204)
         await requests.at(-1)
       }
-      // Echo the actual wire label without a view query on another worker.
-      const nativeHeaders={cookie,'Last-Event-ID':events.retryLabel}
-      const resumed=await request(0,'/events',{headers:nativeHeaders})
-      const resumedState=await opening(resumed)
-      assert.equal(resumedState.viewId,state.viewId)
-      assert.notEqual(resumed.retryLabel,events.retryLabel)
-      const duplicate=await request(1,'/events',{headers:nativeHeaders})
-      assert.equal(duplicate.statusCode,200)
-      assert.equal(duplicate.headers['content-type'],'text/event-stream')
-      assert.equal(duplicate.headers['set-cookie'],undefined)
-      duplicate.setTimeout(3000,()=>duplicate.destroy())
-      assert.equal(String(await read(duplicate)),'retry: 1500\n: reconnect pending\n\n')
-      const control=await request(1,'/events/'+state.sid+'/pause',{
-        headers:{cookie,'X-Play':resumedState.channel},method:'POST'})
-      assert.equal(control.statusCode,204)
-      control.resume()
-      resumed.destroy()
-      await Promise.all(requests)
-      // A hard reload can finish opening before the old response closes.
-      const overlapping=[]
+      // Reusing a view invalidates only the prior channel.
+      let prior
       for(let i=0;i<12;i++){
-        const stream=await request(i%2,'/events?view='+state.viewId,{headers:{cookie}})
-        overlapping.push(stream)
-        const restored=await opening(stream)
+        const reply=await request(i%2,'/events?view='+state.viewId,{headers:{cookie}})
+        const restored=await opening(reply)
+        if(prior)assert.equal((await request(1,'/events/'+state.sid+'/sync',{
+          method:'POST',headers:{cookie,'X-Play':prior}})).statusCode,403)
+        prior=restored.channel
         assert.equal(restored.viewId,state.viewId)
         assert.equal(restored.sid,state.sid)
         assert.equal(restored.id,2)
       }
-      for(const stream of overlapping)stream.destroy()
       await Promise.all(requests)
       for(let i=0;i<11;i++)await a(randomUUID(),null,randomUUID(),'open','127.0.0.1')
       assert.equal((await request(1,'/events')).statusCode,429)
       const back=await request(0,'/events',{headers:{cookie}})
       assert.equal((await opening(back)).id,2)
-      back.destroy()
       await requests.at(-1)
       now+=120001
       assert.equal((await request(0,'/events',{headers:{cookie}})).statusCode,429)
@@ -624,7 +503,6 @@ test('disposable PostgreSQL register across workers',async t=>{
         server.closeAllConnections()
         await new Promise(resolve=>server.close(resolve))
       }
-      // The event stream records its disconnect after the HTTP socket closes.
       await Promise.all(requests)
     }
   }finally{

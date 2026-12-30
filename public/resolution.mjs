@@ -84,7 +84,7 @@ export function portraitRequests(drawn,entries,priority,slots){
 // Only reloads inherit the previous document's public view label. A new
 // tab may receive a copy of sessionStorage, but must get its own label.
 // This is never the owner cookie, session ID or channel used for commands.
-export function streamView(reload,storage){
+export function sessionView(reload,storage){
   const key='fan-view'
   let id
   function remember(viewId){
@@ -102,23 +102,59 @@ export function streamView(reload,storage){
   return {url:()=>id?'/events?view='+id:'/events',remember}
 }
 
-// A paused tab still holds a server instance while its event stream is open.
-// Keep short switches cheap, but release the stream on a prolonged absence.
+// Only a held control or a running animation needs another timed reply.
+// Community updates follow local input. Quiet pages have no polling loop.
 export function viewConnection(connect,drop,{
   schedule=setTimeout,cancel=clearTimeout,now=()=>performance.now(),exhausted=()=>{},idle,
-  command,nearby
+  command,nearby,joined,update,interval=()=>0
 }={}){
-  let active,hidden=true,sleep,retry,paused=false,check,deadline
-  let playing=true
-  // Only local input moves the deadline. Server events and automatic
-  // reconnects must not keep an unattended tab alive. Use one timer even
-  // when the pointer sends many events per frame.
+  let active,hidden=true,retry,paused=false,check,deadline,playing=true
+  let timer,due,pending=false,again=false,last=0,generation=0,retryDelay=2000
+  function clearUpdate(){
+    cancel(timer)
+    timer=undefined
+    again=false
+  }
+  function refresh(ms=0){
+    if(!active?.ready||hidden||paused||!playing)return
+    if(pending){again=true;return}
+    const at=now()+ms
+    if(timer!==undefined&&due<=at)return
+    cancel(timer)
+    due=at
+    timer=schedule(read,ms)
+  }
+  async function read(){
+    timer=undefined
+    const current=active,reading=generation
+    if(!current?.ready||!playing||hidden||paused)return
+    pending=true
+    try{
+      const data=await command('sync')
+      if(active!==current||reading!==generation||!playing||hidden||paused)return
+      if(!data)throw Error()
+      last=now()
+      update(data)
+      retryDelay=2000
+    }catch{
+      if(active===current)failed()
+    }finally{
+      if(active===current){
+        pending=false
+        const delay=interval()
+        if(again||delay)refresh(again?0:delay)
+        again=false
+      }
+    }
+  }
   function activity(event){
-    if(!idle||hidden||paused)return
+    if(hidden||paused)return
     if(!playing&&event?.type==='pointermove')return
-    const idleMs=playing?180000:60000
-    deadline=now()+idleMs
-    if(check===undefined)check=schedule(checkIdle,idleMs)
+    if(playing&&event&&now()-last>=4000&&!pending)refresh()
+    if(!idle)return
+    // Finish before the two-minute server session expires.
+    deadline=now()+(playing?90000:60000)
+    if(check===undefined)check=schedule(checkIdle,deadline-now())
   }
   function stopChecking(){
     cancel(check)
@@ -137,64 +173,77 @@ export function viewConnection(connect,drop,{
     }
   }
   function close(){
-    cancel(sleep)
+    clearUpdate()
     cancel(retry)
-    sleep=retry=undefined
-    if(!active)return
+    retry=undefined
+    pending=false
     const previous=active
     active=undefined
-    previous.close()
-    drop()
+    if(previous){
+      previous.abort()
+      if(previous.ready)drop()
+    }
   }
-  function open(delay=2000){
+  function failed(){
+    const delay=retryDelay
+    retryDelay*=2
+    close()
+    if(hidden||paused)return
+    if(delay>32000){
+      stopChecking()
+      return exhausted()
+    }
+    retry=schedule(open,delay)
+  }
+  async function open(){
     retry=undefined
     if(hidden||paused||active)return
-    const stream=active=connect(()=>{
-      if(active===stream)delay=2000
-    })
-    stream.addEventListener('error',()=>{
-      if(active!==stream||stream.readyState!==stream.CLOSED)return
-      close()
-      if(hidden)return
-      if(delay>32000){
-        stopChecking()
-        return exhausted()
-      }
-      retry=schedule(()=>open(delay*2),delay)
-    })
+    const current=active=new AbortController()
+    try{
+      const state=await connect(current.signal)
+      if(active!==current)return
+      current.ready=true
+      last=now()
+      joined(state)
+    }catch{
+      if(active===current)failed()
+    }
   }
   return {
-    activity,
+    activity,refresh,failed,
     playback(visible,opening=false){
       if(playing!==visible){
         playing=visible
+        generation++
         stopChecking()
         activity()
       }
-      if(!active)return
-      // Both servers start each new channel paused, including native retries.
+      if(!visible)clearUpdate()
+      if(!active?.ready||hidden)return
       if(visible){
         command('resume')
         nearby()
+        refresh()
       }else if(!opening)command('pause')
     },
     resume(){
       if(hidden||retry!==undefined||active)return
       paused=false
+      retryDelay=2000
       activity()
-      open()
+      return open()
     },
     visibility(background){
-      const returning=hidden&&!background
+      if(hidden===background)return
       hidden=background
-      if(hidden)stopChecking()
-      if(returning)activity()
-      if(!hidden){
-        cancel(sleep)
-        sleep=undefined
-        if(retry===undefined)open()
-      }else if(!active)close()
-      else if(sleep===undefined)sleep=schedule(close,12000)
+      if(hidden){
+        stopChecking()
+        close()
+      }else{
+        retryDelay=2000
+        activity()
+        return open()
+      }
     },
     leave(){hidden=true;stopChecking();close()}
   }

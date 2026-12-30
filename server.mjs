@@ -8,7 +8,7 @@ import {characterProfile,checkNotices,decorationContent,helpContent,assignmentCo
   collectionRoute,collectionArt,collectionCards,discoveryOrder} from './roster.mjs'
 import {localCatalogue} from './catalogue.mjs'
 import {screenReader} from './screens.mjs'
-import {game} from './game.mjs'
+import {game,playLease,settleViews} from './game.mjs'
 import {debugPath,debugReader} from './debug.mjs'
 import {protection} from './turnstile.mjs'
 import {messageText,usernameText} from './public/speech.mjs'
@@ -44,19 +44,13 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
   const faces=debug?data.portraits:discoveryOrder(data.portraits,data.roster)
   const inspect=debugReader(data,faces,key=>catalogue.read(key),clock)
   const sessions=new Map(),visitors=new Map(),limits=new Map()
-  const streams=new Set()
-  let closed=false
   const cookieName=sample?'sampleFan':'fan'
   const cookiePattern=new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)')
-  function send(peer,name,value){
-    peer.res.write('event: '+name+'\ndata: '+JSON.stringify(value)+'\n\n')
-  }
   function checkpoint(s){
     if(!s.preview&&s.dirty){
       if(s.play.id)crowd.saveProgress(s.play.id,s.play.snapshot())
       else if(s.play.blownMs||s.play.messageOffset||s.play.collection.length>1)crowd.saveApplicant(s.cookie,s.seed,s.play.snapshot())
       s.dirty=false
-      s.unsaved=0
     }
   }
   function allocation(s){
@@ -73,52 +67,21 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
     const ids=preview?Array.from({length:Math.min(preview,size)},(_,i)=>i+1):crowd.roster()
     return {size,ids}
   }
-  // One clock and one motor per claim, even with multiple streams open.
-  // Settle elapsed time before changing a tab's visibility or motor state.
   function advance(s,now){
-    const ms=Math.max(0,now-s.last)
-    s.last=now
-    const visible=[...s.peers.values()].filter(p=>p.visible)
-    if(!ms||!visible.length)return
-    const before=s.play.blownMs
-    const changes=s.play.advance(ms,visible.some(p=>p.blowing))
-    s.dirty=true
-    s.unsaved+=ms
-    const updates=Object.entries(changes)
-    if(s.unsaved>=5000||updates.length||before<data.rules.goal&&s.play.blownMs===data.rules.goal)checkpoint(s)
-    if(before!==s.play.blownMs)for(const peer of visible)send(peer,'blown',s.play.blownMs)
-    for(const [name,value] of updates){
-      for(const peer of visible){
-        if(name==='transition')peer.blowing=false
-        send(peer,name,value)
-      }
+    if(settleViews(s.play,[...s.peers.values()],s.last,now)){
+      s.dirty=true
+      checkpoint(s)
     }
+    s.last=Math.max(now,s.last)
+    s.expires=now+120000
   }
-  function tick(){
-    const now=clock()
+  function expire(now){
     for(const [address,limit] of limits)if(limit.until<=now)limits.delete(address)
-    for(const [sid,s] of sessions){
-      if(s.peers.size)advance(s,now)
-      else if(s.expires<=now){
-        sessions.delete(sid)
-        if(!s.preview)visitors.delete(s.cookie)
-      }
-    }
-    const total=crowd.total
-    let roster
-    for(const peer of streams){
-      if(!peer.s.preview&&peer.count!==total){
-        peer.count=total
-        send(peer,'roster',roster??=registry())
-        peer.res.write('data: '+total+'\n\n')
-      }
-      if(now>=peer.heartbeat){
-        peer.res.write(': heartbeat\n\n')
-        peer.heartbeat=now+25000
-      }
+    for(const [sid,s] of sessions)if(s.expires<=now){
+      sessions.delete(sid)
+      if(!s.preview)visitors.delete(s.cookie)
     }
   }
-  const timer=debug?null:setInterval(tick,500).unref()
   const server=http.createServer(async(req,res)=>{
     const finish=status=>{res.writeHead(status);res.end()}
     const json=value=>{
@@ -160,6 +123,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
       if(await screen(req,res,cookie))return
       if(path.startsWith(debugPath))return await inspect(req,res,address)
       if(debug)return finish(404)
+      expire(now)
       if(get&&path==='/events'){
         const params=new URLSearchParams(query)
         const preview=Number(params.get('preview'))
@@ -167,13 +131,12 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
         if(params.has('view')){
           if(params.size!==1||!/^[a-f0-9-]{36}$/.test(viewId))return finish(404)
         }else if(params.size&&(!sample||!Number.isSafeInteger(preview)||preview<1))return finish(404)
-        const previous=preview?undefined:visitors.get(cookie)
-        const replaced=previous&&[...previous.peers.values()].find(peer=>peer.viewId===viewId)
-        const active=[...streams].filter(p=>p.address===address&&p!==replaced).length
-        if(active>=64||(!replaced&&previous?.peers.size>=8))return finish(429)
-        let s=sessions.get(req.headers['last-event-id'])
-        if(!s||s.preview!==preview||s.cookie!==(preview?undefined:cookie))
-          s=previous
+        let s=preview?undefined:visitors.get(cookie)
+        const replaced=s&&[...s.peers.values()].find(peer=>peer.viewId===viewId)
+        let active=0
+        for(const game of sessions.values())for(const tab of game.peers.values())
+          if(tab.address===address&&tab!==replaced&&tab.until>=now)active++
+        if(active>=64)return finish(429)
         if(!s){
           const limit=limits.get(address)
           if(limit&&limit.until>now){
@@ -183,42 +146,48 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
           const first=preview?data.models.find(m=>m.name===params.get('model')):undefined
           const play=game(data,visitor.id,visitor.seed,visitor.state,first)
           s={play,preview,cookie:visitor.cookie,seed:visitor.seed,challenge:randomUUID(),
-            peers:new Map(),last:now,unsaved:0,credits:120,updated:now}
+            peers:new Map(),last:now,credits:120,updated:now}
           sessions.set(play.sid,s)
           if(!preview)visitors.set(visitor.cookie,s)
         }
         if(!preview)res.setHeader('Set-Cookie',cookieName+'='+s.cookie+'; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax'+(process.env.NODE_ENV==='production'?'; Secure':''))
         advance(s,now)
-        if(replaced){
-          streams.delete(replaced)
-          s.peers.delete(replaced.channel)
-          replaced.res.end()
+        if(replaced)s.peers.delete(replaced.channel)
+        if(s.peers.size>=8){
+          for(const [key,tab] of s.peers)if(tab.until<now){s.peers.delete(key);break}
+          if(s.peers.size>=8)return finish(429)
         }
         const channel=randomUUID()
-        const peer={res,s,channel,viewId,address,count:preview||crowd.total,heartbeat:now+25000,visible:false,blowing:false}
-        streams.add(peer)
-        s.peers.set(channel,peer)
-        res.on('close',()=>{
-          const now=clock()
-          advance(s,now)
-          streams.delete(peer)
-          s.peers.delete(channel)
-          checkpoint(s)
-          s.expires=now+120000
-          if(closed&&!streams.size)crowd.close()
-        })
-        res.writeHead(200,{'Content-Type':'text/event-stream','Connection':'keep-alive'})
-        res.write('retry: 1800\nid: '+s.play.sid+'\n')
-        send(peer,'session',{...state(s),channel,viewId,message:preview?'':crowd.message(s.play.id),
+        s.peers.set(channel,{channel,viewId,address,visible:false,blowing:false,events:{},until:now+playLease})
+        return json({...state(s),channel,viewId,total:preview||crowd.total,message:preview?'':crowd.message(s.play.id),
           username:preview?'':crowd.username(s.play.id),roster:registry(preview),registryNotice:data.registryNotice})
-        res.write('data: '+peer.count+'\n\n')
-        tick()
-        return
       }
       const route=/^\/events\/([0-9a-f-]{36})\/(.+)$/.exec(path)
       const s=route&&sessions.get(route[1])
       if(!s||!s.preview&&(!cookie||cookie!==s.cookie)||query!==undefined)return finish(404)
       const action=route[2]
+      if(req.method==='POST'){
+        const peer=s.peers.get(req.headers['x-play'])
+        if(!peer)return finish(403)
+        if(action==='close'){
+          advance(s,now)
+          s.peers.delete(peer.channel)
+          return finish(204)
+        }
+        if(action==='sync'){
+          if(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)!==0)return finish(400)
+          const count=req.headers['x-population']
+          if(count!==undefined&&(!/^\d{1,10}$/.test(count)||Number(count)>2147483647))return finish(400)
+          advance(s,now)
+          peer.until=now+playLease
+          const events=peer.events,total=s.preview||crowd.total
+          peer.events={}
+          if(Number(count)!==total)events.roster=registry(s.preview)
+          return json({events,total,visible:peer.visible,blowing:peer.blowing,blown:s.play.blownMs,id:s.play.id,
+            message:s.preview?'':crowd.message(s.play.id),username:s.preview?'':crowd.username(s.play.id),
+            nearby:peer.nearby?crowd.messages(peer.nearby):[]})
+        }
+      }
       if(req.method==='POST'&&action==='claim'){
         const peer=s.peers.get(req.headers['x-play'])
         if(!peer||s.preview)return finish(403)
@@ -244,8 +213,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
           const id=crowd.assign(s.cookie,s.seed,s.play.snapshot(),input.device)
           if(id)s.play.assign(id)
           else s.duplicate=true
-          for(const tab of s.peers.values())send(tab,'ownership',{id,allocation:allocation(s),total:crowd.total})
-          tick()
+          for(const tab of s.peers.values())tab.events.ownership={id,allocation:allocation(s),total:crowd.total}
           return json({id})
         }finally{s.verifying=false}
       }
@@ -254,7 +222,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
         if(!s.play.readMessage(Number(action.slice(5))))return finish(409)
         s.dirty=true
         checkpoint(s)
-        for(const tab of s.peers.values())send(tab,'mailbox',s.play.mailbox())
+        for(const tab of s.peers.values())tab.events.mailbox=s.play.mailbox()
         return finish(204)
       }
       if(req.method==='POST'&&action==='acknowledge'){
@@ -281,8 +249,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
           if(ids.length>144||ids.some(id=>!Number.isSafeInteger(id)||id<1))return finish(400)
           if(clock()<peer.nextRead)return finish(429)
           peer.nextRead=clock()+100
-          peer.nearby=new Set(ids)
-          send(peer,'nearby',crowd.messages(ids))
+          peer.nearby=ids
         }else{
           const id=s.play.id,rename=action==='username'
           const value=rename?usernameText(body,id):messageText(body)
@@ -293,10 +260,6 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
           if(rename){
             if(!crowd.setUsername(id,value))return finish(409)
           }else crowd.setMessage(id,value)
-          const speech={id,text:crowd.message(id),username:crowd.username(id)}
-          for(const listener of streams){
-            if(listener.s===s||listener.nearby?.has(id))send(listener,'speech',speech)
-          }
         }
         return finish(204)
       }
@@ -304,19 +267,20 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
         const peer=s.peers.get(req.headers['x-play'])
         if(!peer)return finish(403)
         advance(s,now)
+        peer.until=now+playLease
         if(action==='pause'){
           peer.visible=peer.blowing=false
           checkpoint(s)
         }else if(action==='resume'){
           peer.visible=true
-          send(peer,'sync',state(s))
+          peer.events={sync:state(s)}
         }else if(!peer.visible)return finish(409)
         else if(action.startsWith('peel/')){
           const next=s.play.peel(action.slice(5),peer.blowing)
           if(next){
             s.dirty=true
             checkpoint(s)
-            for(const other of s.peers.values())if(other!==peer&&other.visible)send(other,'phrase',next)
+            for(const other of s.peers.values())if(other!==peer&&other.visible)other.events.phrase=next
             return json(next)
           }
         }else if(action.startsWith('shown/')){
@@ -372,11 +336,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
       else finish(503)
     }
   })
-  server.on('close',()=>{
-    clearInterval(timer)
-    closed=true
-    if(!streams.size)crowd?.close()
-  })
+  server.on('close',()=>crowd?.close())
   return server
 }
 

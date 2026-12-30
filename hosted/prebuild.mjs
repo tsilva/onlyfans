@@ -74,7 +74,7 @@ export async function build({output,publication,cdn,release,sentry}){
   }
   await put(join(fn,'.vc-config.json'),JSON.stringify({
     runtime:'nodejs24.x',handler:'hosted/runtime.mjs',launcherType:'Nodejs',
-    shouldAddHelpers:false,supportsResponseStreaming:true,maxDuration:270
+    shouldAddHelpers:false,maxDuration:60
   }))
   const challenge='https://challenges.cloudflare.com'
   const tags=sentry?' https://www.googletagmanager.com':''

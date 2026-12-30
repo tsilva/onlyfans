@@ -78,7 +78,7 @@ export function permitRequest(site,cdn,url,method){
   if(origin!==site)return false
   if(method==='GET')return pathname==='/'||pathname==='/events'||pathname.startsWith('/events/')||
     pathname.startsWith('/cdn-cgi/')
-  return method==='POST'&&/^\/events\/[a-f0-9-]{36}\/(?:resume|pause|nearby|shown\/[a-f0-9-]{36})$/.test(pathname)
+  return method==='POST'&&/^\/events\/[a-f0-9-]{36}\/(?:resume|pause|sync|nearby|shown\/[a-f0-9-]{36})$/.test(pathname)
 }
 
 // Apply the publisher's verification order. Only a confirmed Cloudflare
@@ -135,6 +135,8 @@ export async function observe(runtime,site,cdn,check){
   try{
     const page=await context.newPage()
     const network=new Map()
+    const isSync=res=>res.url().startsWith(site+'/events/')&&res.url().endsWith('/sync')&&res.request().method()==='POST'
+    let synced
     await page.setCacheEnabled(false)
     await page.setRequestInterception(true)
     page.on('request',req=>{
@@ -143,30 +145,36 @@ export async function observe(runtime,site,cdn,check){
     })
     page.on('response',res=>{
       const url=res.url()
+      if(isSync(res))synced=res
       if(res.statusText()!=='Internal Redirect'&&
         (url===site+'/'||url===site+'/events'||url.startsWith(cdn+'/site-assets/')))network.set(url,res)
     })
     // Navigate to the canonical document. Observe the actual module load and
-    // EventSource without reading any messages or submitting an application.
+    // session response without reading any messages or submitting an application.
     await runtime.navigate(page,site+'/')
     assert.equal(page.url(),site+'/')
     const read=async url=>{
-      const stream=url===site+'/events'
-      assert(stream||url===site+'/'||url.startsWith(cdn+'/site-assets/'))
+      const session=url===site+'/events'
+      assert(session||url===site+'/'||url.startsWith(cdn+'/site-assets/'))
       if(new URL(url).pathname.endsWith('/publication.json'))return readManifest(runtime,site,cdn,url)
-      if(stream&&!network.has(url))await page.waitForResponse(url,{timeout:10000})
+      if(session&&!network.has(url))await page.waitForResponse(url,{timeout:10000})
       const reply=network.get(url)
       assert(reply&&!reply.fromCache()&&!reply.fromServiceWorker(),'Missing public network response for '+new URL(url).pathname)
       assert.equal(reply.status(),200,'Unexpected HTTP status for '+new URL(url).pathname)
       const headers=new Headers(reply.headers())
       assert(!headers.has('cf-mitigated'))
-      if(stream){
-        // Only a session event supplies the private fan art. The live count
+      if(session){
+        // Only a session response supplies the private fan art. The live count
         // enables the register after the first population update.
         await page.waitForFunction(()=>document.querySelector('#count:enabled')&&
           document.querySelector('.prop > img')?.naturalWidth>0&&
           document.querySelector('.rotor img')?.naturalWidth>0,{timeout:15000})
         if(!validSessionCookie(await context.cookies(),site))throw Error('Invalid browser session')
+        // An opening snapshot alone does not establish that controls work.
+        const first=synced??await page.waitForResponse(isSync,{timeout:10000})
+        if(first.status()!==200||first.fromCache()||first.fromServiceWorker()||
+          !first.headers()['content-type']?.startsWith('application/json')||
+          !first.headers()['cache-control']?.includes('no-store'))throw Error('Missing private game update')
         return {headers,sessionVerified:true}
       }
       return new Response(await reply.buffer(),{headers})

@@ -280,3 +280,23 @@ export function game(data,id,seed,saved={},first,live){
     }
   }
 }
+
+// A browser may renew a short window of play, never supply elapsed time.
+// Overlapping tabs share a single timeline. A lost stop cannot run forever.
+export const playLease=6000
+export function settleViews(play,tabs,last,now){
+  const active=tabs.filter(t=>t.visible)
+  const elapsed=group=>Math.max(0,Math.min(now,Math.max(...group.map(t=>t.until)))-last)
+  const motor=elapsed(active.filter(t=>t.blowing))
+  const total=elapsed(active)
+  const changes=motor?play.advance(motor,true):{}
+  if(total>motor)Object.assign(changes,play.advance(total-motor,false))
+  for(const tab of tabs){
+    if(tab.until<now||changes.transition)tab.blowing=false
+    if(!tab.visible)continue
+    if(changes.ready)delete tab.events.transition
+    if(changes.transition)delete tab.events.ready
+    Object.assign(tab.events,changes)
+  }
+  return total
+}

@@ -26,7 +26,7 @@ test('release proof requires current HTML, verified CDN bytes and a private sess
   const release='gha-123-1'
   const html='<meta name="release" content="'+release+'"><script src="'+url+'"></script>'
   const cookie='__Host-fan='+'b'.repeat(64)+'; Path=/; HttpOnly; Secure; SameSite=Lax'
-  const session='retry: 1500\nid: fixture\nevent: session\ndata: {}\n\n'
+  const session=JSON.stringify({sid:'a'.repeat(36),channel:'b'.repeat(36),viewId:'c'.repeat(36),total:0,model:{src:'fixture'}})
   let fixture
   const calls=[]
   t.mock.method(globalThis,'fetch',async (path,options)=>{
@@ -42,9 +42,9 @@ test('release proof requires current HTML, verified CDN bytes and a private sess
     if(path===url)return new Response(fixture.js??'fixture',{headers:{
       'access-control-allow-origin':fixture.origin??site,'cf-cache-status':fixture.cache??'HIT'}})
     assert.equal(path,site+'/events')
-    assert.equal(options.headers.Accept,'text/event-stream')
+    assert.equal(options.headers.Accept,'application/json')
     return new Response(fixture.body??session,{headers:{'cache-control':'private, no-store',
-      'content-type':'text/event-stream','set-cookie':fixture.cookie??cookie,'cf-cache-status':fixture.stream??'DYNAMIC'}})
+      'content-type':'application/json','set-cookie':fixture.cookie??cookie,'cf-cache-status':fixture.sessionCache??'DYNAMIC'}})
   })
   fixture={}
   await verifyRelease(release,digest)
@@ -54,7 +54,7 @@ test('release proof requires current HTML, verified CDN bytes and a private sess
     await assert.rejects(verifyRelease(release,digest),error=>/HTTP 403 .*Cloudflare challenge/.test((error.cause??error).message))
   }
   for(fixture of [{page:'MISS'},{manifestCache:'MISS'},{html:'old'},{manifest:'{}'},{js:'other'},{cache:'MISS'},{origin:'*'},
-    {stream:'HIT'},{cookie:cookie.replace('Secure','')},{body:'event: other\n\n'}])
+    {sessionCache:'HIT'},{body:'{}'},{cookie:cookie.replace('Secure','')},{body:'event: other\n\n'}])
     await assert.rejects(verifyRelease(release,digest))
 })
 
@@ -65,6 +65,7 @@ test('hosted checks allow public reads and idle session controls but never a fac
   assert(permitted(site+'/events'))
   assert(permitted(cdn+'/site-assets/bundle/a/play.js'))
   assert(permitted(site+'/events/'+'a'.repeat(36)+'/resume','POST'))
+  assert(permitted(site+'/events/'+'a'.repeat(36)+'/sync','POST'))
   assert(!permitted(site+'/events/'+'a'.repeat(36)+'/claim','POST'))
   assert(!permitted(site+'/events/'+'a'.repeat(36)+'/start','POST'))
   assert(!permitted(cdn+'/site-assets/file','POST'))
@@ -96,6 +97,14 @@ test('hosted observation rejects unrelated origins, local cache and missing netw
     assert.equal(await (await read(site+'/')).text(),'test')
     recordURL(site+'/events')
     await assert.rejects(read(site+'/events'),/Invalid browser session/)
+    context.cookies=async()=>[{name:'__Host-fan',value:'a'.repeat(64),path:'/',domain:'example.org',secure:true,httpOnly:true,sameSite:'Lax'}]
+    let code=403
+    record({url:()=>site+'/events/'+'a'.repeat(36)+'/sync',request:()=>({method:()=>'POST'}),
+      statusText:()=>'OK',status:()=>code,fromCache:()=>false,fromServiceWorker:()=>false,
+      headers:()=>({'content-type':'application/json','cache-control':'private, no-store'})})
+    await assert.rejects(read(site+'/events'),/Missing private game update/)
+    code=200
+    assert.equal((await read(site+'/events')).sessionVerified,true)
     await assert.rejects(read(cdn+'/site-assets/bundle/a/play.js'),/Missing public/)
   })
   assert(closed)

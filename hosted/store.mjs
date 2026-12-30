@@ -6,7 +6,7 @@ export const sessionLifetime=120000
 
 // Lock before computing the token balance so parallel image requests and
 // game transitions cannot spend the same credit or overwrite each other.
-// Only stream/control transitions advance play or renew the session.
+// Only game controls and session updates advance play or renew the session.
 export async function readContent(pool,owner,sid,now,{media,portrait,roster,portraits,collection}){
   const {rows}=await pool.query(`WITH visitor AS (
     SELECT owner, greatest($3::bigint,(session->>'updated')::bigint) AS stamp,
@@ -40,23 +40,6 @@ export async function readContent(pool,owner,sid,now,{media,portrait,roster,port
         WHERE slot IS NOT NULL) END AS usernames
   FROM visitor LEFT JOIN charged c ON true`,[owner,sid,now,sessionLifetime,media,portrait,roster,portraits?.length??1,portraits,Boolean(roster||collection)])
   return rows[0]
-}
-
-// Renew only a solitary, paused, event-free channel. PostgreSQL rechecks
-// the predicates on concurrent updates, so a resume, replacement or queued
-// event sends this pulse through the normal locked transition instead.
-export async function renewPaused(pool,owner,sid,channel,now,lease){
-  const {rowCount}=await pool.query(`UPDATE fan_game.players
-    SET session=jsonb_set(jsonb_set(session,'{last}',to_jsonb($4::bigint)),
-      ARRAY['tabs',$3::text,'until'],to_jsonb($4::bigint+$5::bigint))
-    WHERE owner=$1 AND session#>>'{live,sid}'=$2 AND session#>>'{live,version}'='2'
-      AND (session->>'last')::bigint BETWEEN $4::bigint-$6::bigint AND $4::bigint
-      AND (session->'tabs')-$3::text='{}'::jsonb
-      AND session->'tabs'->$3::text @> '{"visible":false,"blowing":false}'
-      AND session->'tabs'->$3::text->'events'='{}'::jsonb
-      AND (session->'tabs'->$3::text->>'until')::bigint >= $4::bigint`,
-    [owner,sid,channel,now,lease,sessionLifetime])
-  return rowCount===1
 }
 
 export async function transaction(pool,work){
@@ -103,8 +86,7 @@ export async function prepare(pool,data){
 }
 
 export async function admit(db,bucket,owner,now){
-  // A fresh document has no Last-Event-ID. Only a live session for the
-  // cookie's owner can rejoin without consuming a new admission.
+  // Only a live session for the cookie's owner can rejoin without consuming a new admission.
   const result=await db.query(`INSERT INTO fan_game.limits AS l
     SELECT $1,now()+interval '1 minute',1
     WHERE NOT EXISTS (SELECT FROM fan_game.players WHERE owner=$2
@@ -122,15 +104,15 @@ export async function admit(db,bucket,owner,now){
   return result.rows[0].hits<=12
 }
 
-export async function player(db,owner,create,pulseChannel,lastCount){
+export async function player(db,owner,create,syncChannel,lastCount){
   if(create)await db.query('INSERT INTO fan_game.players(owner,seed) VALUES ($1,$2) ON CONFLICT DO NOTHING',
     [owner,randomBytes(4).readUInt32LE()])
   // Wait for this player's previous transition before reading their claim.
   const row=(await db.query('SELECT * FROM fan_game.players WHERE owner=$1 FOR UPDATE',[owner])).rows[0]
   if(!row)return
-  if(create||pulseChannel){
-    const ids=row.session?.tabs[pulseChannel]?.nearby??[]
-    // Take the register and count from the same snapshot. Quiet heartbeats
+  if(create||syncChannel){
+    const ids=row.session?.tabs[syncChannel]?.nearby??[]
+    // Take the register and count from the same snapshot. Unchanged counts
     // only need the indexed count, even for a large register.
     const {rows:[current]}=await db.query(`SELECT total,
       CASE WHEN total IS DISTINCT FROM $3::int THEN

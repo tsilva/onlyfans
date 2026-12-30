@@ -135,7 +135,7 @@ function observeArt(img,src){
   img.dataset.src=src
   lazy.observe(img)
 }
-// The stream supplies the slot order before the count becomes clickable.
+// The opening snapshot supplies the slot order before the count becomes clickable.
 export function roster(base,mine,{size,ids},handle,go,collection=[]){
   const message=$('.recruit>span')
   message.hidden=!message.textContent||ids.length===size
@@ -384,7 +384,7 @@ async function claim(){
       method:'POST',headers:{'X-Play':session.channel},body:JSON.stringify({device,token}),signal
     })
     if(!response.ok)throw Error()
-    // The server sends the assignment to every tab on the live connection.
+    if(attempt===current)session.refresh()
   }catch{
     if(attempt!==current)return
     current.abort()
@@ -404,9 +404,9 @@ export function progress(blown){
     status.textContent=blown?seconds+'s until we check your application':'One face per device. Blow for '+seconds+'s to apply.'
   }else if(!attempt&&!document.hidden)claim()
 }
-export function applicationState(base,channel,info){
+export function applicationState(base,channel,info,refresh){
   if(session?.channel!==channel||!info?.goal||info.duplicate)cancel()
-  session={base,channel,info}
+  session={base,channel,info,refresh}
   application.hidden=!info?.goal
   if(info?.goal){
     meter.max=info.goal

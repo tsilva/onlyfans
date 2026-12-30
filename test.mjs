@@ -1,4 +1,4 @@
-import {pixelRatio,portraitCache,detailPath,retainPortraits,portraitRequests,portraitFrames,viewConnection,streamView} from './public/resolution.mjs'
+import {pixelRatio,portraitCache,detailPath,retainPortraits,portraitRequests,portraitFrames,viewConnection,sessionView} from './public/resolution.mjs'
 import {fanLoop,fanSampleRate,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,motorRate,airflowFor} from './public/fans.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import test from 'node:test'
@@ -1178,163 +1178,166 @@ test('old cookie owners retain messages and progress without adopting any device
 test('only reloads reuse the previous view, even when a new tab copies storage',()=>{
   let value
   const storage={getItem:()=>value,setItem:(_,id)=>value=id,removeItem:()=>value=undefined}
-  const first=streamView(false,storage)
+  const first=sessionView(false,storage)
   assert.equal(first.url(),'/events')
   const label=crypto.randomUUID()
   first.remember(label)
-  const reload=streamView(true,storage)
+  const reload=sessionView(true,storage)
   assert.equal(reload.url(),'/events?view='+label)
-  assert.equal(streamView(false,storage).url(),'/events')
+  assert.equal(sessionView(false,storage).url(),'/events')
   assert.equal(value,undefined)
   assert.equal(reload.url(),'/events?view='+label)
-  assert.equal(streamView(true,undefined).url(),'/events')
-  const interrupted=streamView(true,storage)
+  assert.equal(sessionView(true,undefined).url(),'/events')
+  const interrupted=sessionView(true,storage)
   assert.match(interrupted.url(),/^\/events\?view=[a-f0-9-]{36}$/)
-  assert.equal(streamView(true,storage).url(),interrupted.url())
+  assert.equal(sessionView(true,storage).url(),interrupted.url())
   value='unexpected&preview=1'
-  assert.match(streamView(true,storage).url(),/^\/events\?view=[a-f0-9-]{36}$/)
+  assert.match(sessionView(true,storage).url(),/^\/events\?view=[a-f0-9-]{36}$/)
 })
 
-test('hidden views release streams, including during reconnect and page restore',()=>{
-  let timer=0,opens=0,drops=0
-  const timers=new Map()
-  const schedule=(work,ms)=>{timers.set(++timer,{work,ms});return timer}
-  function fire(ms){
-    const [id,{work,ms:actual}]=[...timers][0]
-    assert.equal(ms,actual)
-    timers.delete(id)
-    work()
+function fixtureView(t,options={}){
+  t.mock.timers.enable({apis:['Date','setTimeout']})
+  const calls=[]
+  const view=viewConnection(options.connect??(async()=>calls.push('open')),()=>calls.push('close'),{
+    now:()=>Date.now(),
+    idle:{busy:()=>false,pause:()=>calls.push('idle')},
+    command:async action=>{calls.push(action);return {}},
+    nearby:()=>{},joined:()=>view.playback(true,true),update:()=>calls.push('update'),
+    ...options
+  })
+  async function tick(ms){
+    t.mock.timers.tick(ms)
+    await Promise.resolve()
+    await Promise.resolve()
   }
-  let active
-  const view=viewConnection(ready=>{
-    opens++
-    const stream=Object.assign(new EventTarget(),{ready,CLOSED:2,readyState:1,
-      close(){this.closed=true}})
-    return active=stream
-  },()=>drops++,{schedule,cancel:id=>timers.delete(id)})
-  view.visibility(true)
-  assert.equal(opens,0)
-  view.visibility(false)
-  const first=active
-  view.visibility(true)
-  view.visibility(false)
-  assert.equal(timers.size,0)
-  assert.equal(opens,1)
-  view.visibility(true)
-  view.visibility(true)
-  fire(12000)
-  assert.ok(first.closed)
-  assert.equal(drops,1)
-  view.visibility(false)
-  first.dispatchEvent(new Event('error'))
-  assert.equal(opens,2)
-  assert.equal(timers.size,0)
-  active.dispatchEvent(new Event('error'))
-  assert.equal(drops,1)
-  active.readyState=2
-  active.dispatchEvent(new Event('error'))
-  fire(2000)
-  active.ready()
-  active.readyState=2
-  active.dispatchEvent(new Event('error'))
-  view.visibility(true)
-  assert.equal(timers.size,0)
-  view.visibility(false)
-  view.leave()
-  view.leave()
-  assert.ok(active.closed)
-  view.visibility(false)
-  view.visibility(false)
-  assert.equal(opens,5)
-  assert.equal(drops,4)
+  return {view,calls,tick}
+}
+
+test('quiet pages send no heartbeats, close once and resume only on request',async t=>{
+  const {view,calls,tick}=fixtureView(t)
+  await view.visibility(true)
+  assert.deepEqual(calls,[])
+  await view.visibility(false)
+  await tick(0)
+  assert.deepEqual(calls,['open','resume','sync','update'])
+  calls.length=0
+  await tick(89999)
+  assert.deepEqual(calls,[])
+  await tick(1)
+  await tick(3600000)
+  view.activity({type:'click'})
+  await tick(0)
+  assert.deepEqual(calls,['close','idle'])
+  await view.resume()
+  await view.resume()
+  await tick(0)
+  assert.deepEqual(calls.slice(2),['open','resume','sync','update'])
 })
 
-test('only local activity extends a visible stream and resume opens one fresh channel',t=>{
-  t.mock.timers.enable({apis:['Date','setTimeout']})
-  const streams=[]
-  let busy=false,pauses=0,drops=0
-  const view=viewConnection(ready=>{
-    const stream=Object.assign(new EventTarget(),{ready,CLOSED:2,readyState:1,
-      close(){this.closed=true}})
-    streams.push(stream)
-    return stream
-  },()=>drops++,{now:Date.now,idle:{busy:()=>busy,pause:()=>pauses++}})
-  const tick=ms=>t.mock.timers.tick(ms)
-  view.visibility(false)
-  tick(170000)
-  view.activity()
-  tick(10000)
-  streams[0].ready()
-  tick(169999)
-  assert.equal(drops,0)
-  busy=true
-  tick(1)
-  assert.equal(pauses,0)
-  busy=false
-  tick(5000)
-  assert.ok(streams[0].closed)
-  assert.deepEqual([drops,pauses],[1,1])
-  view.activity()
-  view.visibility(true)
-  view.resume()
-  view.visibility(false)
-  tick(600000)
-  assert.equal(streams.length,1)
-  view.resume()
-  view.resume()
-  assert.equal(streams.length,2)
-  streams[1].ready()
-  tick(179000)
-  streams[1].readyState=2
-  streams[1].dispatchEvent(new Event('error'))
-  tick(1000)
-  tick(2000)
-  assert.deepEqual([streams.length,drops,pauses],[2,2,2])
-  view.resume()
-  view.leave()
-  tick(180000)
-  assert.deepEqual([streams.length,drops,pauses],[3,3,2])
-})
-
-test('a paused dialog closes before stream renewal even with pointer drift and reconnects',t=>{
-  t.mock.timers.enable({apis:['Date','setTimeout']})
-  const streams=[],sent=[]
-  let drops=0,pauses=0
-  const view=viewConnection(ready=>{
-    const stream=Object.assign(new EventTarget(),{ready,close(){this.closed=true}})
-    streams.push(stream)
-    return stream
-  },()=>drops++,{now:Date.now,idle:{busy:()=>false,pause:()=>pauses++},
-    command:action=>sent.push(action),nearby:()=>sent.push('nearby')})
-  const tick=ms=>t.mock.timers.tick(ms)
-  view.visibility(false)
-  view.playback(true,true)
+test('only active controls and timed scenes need repeated state checks',async t=>{
+  let delay=0
+  const {view,calls,tick}=fixtureView(t,{interval:()=>delay})
+  await view.visibility(false)
+  await tick(0)
+  calls.length=0
+  await tick(4100)
+  for(let i=0;i<20;i++)view.activity({type:'pointermove'})
+  delay=2000
+  await tick(0)
+  await tick(1999)
+  assert.deepEqual(calls,['sync','update'])
+  delay=700
+  await tick(1)
+  delay=0
+  await tick(700)
+  await tick(10000)
+  assert.deepEqual(calls,['sync','update','sync','update','sync','update'])
+  view.refresh()
   view.playback(false)
-  assert.deepEqual(sent,['resume','nearby','pause'])
-  tick(45000)
+  calls.length=0
+  await tick(30000)
   view.activity({type:'pointermove'})
-  streams[0].ready()
-  view.playback(false,true)
-  tick(14999)
-  assert.equal(drops,0)
-  tick(1)
-  assert.equal(streams[0].closed,true)
-  streams[0].dispatchEvent(new Event('error'))
-  tick(2*243000)
-  assert.deepEqual([streams.length,drops,pauses],[1,1,1])
-  view.resume()
-  view.playback(false,true)
-  assert.deepEqual(sent,['resume','nearby','pause'])
-  tick(50000)
-  view.activity({type:'wheel'})
-  tick(50000)
-  assert.equal(drops,1)
+  await tick(30000)
+  assert.deepEqual(calls,['close','idle'])
+})
+
+test('hidden views abort opening and ignore late game responses',async t=>{
+  const opening=Promise.withResolvers(),reply=Promise.withResolvers()
+  let signal
+  const {view,calls,tick}=fixtureView(t,{
+    connect:async s=>{if(!signal){signal=s;return opening.promise}},
+    command:async action=>{if(action==='sync')return reply.promise}
+  })
+  const waiting=view.visibility(false)
+  view.visibility(true)
+  assert.equal(signal.aborted,true)
+  opening.resolve({})
+  await waiting
+  assert.deepEqual(calls,[])
+  await view.visibility(false)
+  await tick(0)
+  view.leave()
+  reply.resolve({})
+  await tick(10000)
+  assert.deepEqual(calls,['close'])
+  await view.visibility(false)
+  await tick(0)
+  await tick(0)
+  assert.deepEqual(calls,['close','update'])
+})
+
+test('refreshes coalesce while a reply is pending and pause invalidates it',async t=>{
+  const reply=Promise.withResolvers()
+  let reads=0
+  const {view,calls,tick}=fixtureView(t,{
+    command:action=>action==='sync'&&(++reads===1?reply.promise:{})
+  })
+  await view.visibility(false)
+  await tick(0)
+  view.playback(false)
   view.playback(true)
-  assert.deepEqual(sent.slice(3),['resume','nearby'])
-  tick(179999)
-  assert.equal(drops,1)
-  tick(1)
-  assert.deepEqual([streams.length,drops,pauses],[2,2,2])
+  for(let i=0;i<20;i++)view.refresh()
+  assert.equal(reads,1)
+  reply.resolve({})
+  await tick(0)
+  await tick(0)
+  assert.equal(reads,2)
+  assert.deepEqual(calls,['open','update'])
+})
+
+test('open retries back off and stop when hidden or exhausted',async t=>{
+  let attempts=0,stopped=0
+  const {view,tick}=fixtureView(t,{connect:async()=>{attempts++;throw Error()},exhausted:()=>stopped++})
+  await view.visibility(false)
+  view.visibility(true)
+  await tick(10000)
+  assert.equal(attempts,1)
+  await view.visibility(false)
+  for(const ms of [2000,4000,8000,16000,32000]){
+    const before=attempts
+    await tick(ms-1)
+    assert.equal(attempts,before)
+    await tick(1)
+    assert.equal(attempts,before+1)
+  }
+  assert.equal(stopped,1)
+})
+
+test('a valid opening with rejected controls also has a bounded retry budget',async t=>{
+  let stopped=0
+  const {view,calls,tick}=fixtureView(t,{
+    command:async action=>{if(action==='sync')throw Error()},
+    exhausted:()=>stopped++
+  })
+  await view.visibility(false)
+  await tick(0)
+  for(const ms of [2000,4000,8000,16000,32000]){
+    await tick(ms)
+    await tick(0)
+  }
+  await tick(60000)
+  assert.equal(stopped,1)
+  assert.equal(calls.filter(action=>action==='open').length,6)
 })
 
 test('portrait frames preserve metadata and reject incomplete or surplus bytes',async()=>{

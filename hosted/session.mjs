@@ -1,65 +1,37 @@
 import {assignmentContent} from '../roster.mjs'
 import {randomUUID} from 'node:crypto'
-import {game} from '../game.mjs'
+import {game,playLease,settleViews} from '../game.mjs'
 import {messageText,usernameText} from '../public/speech.mjs'
-import {admit,allocate,player,renewPaused,sessionLifetime,transaction} from './store.mjs'
+import {admit,allocate,player,sessionLifetime,transaction} from './store.mjs'
 
-const lease=6000,maxTabs=8
+const maxTabs=8
 export function requireState(ok,status=404){
   if(!ok)throw Object.assign(Error('Invalid game request'),{status})
 }
 
-// Postgres owns the clock, tab leases and display receipts. No request has
-// to reach the worker holding the event stream. One row lock per browser.
+// Workers share one locked player row for play time, views and display receipts.
 export function sessions(pool,data,store,guard,clock){
-  return async function transition(owner,sid,channel,action,input,viewId,lastEventId){
-    if(action==='renew'){
-      if(await renewPaused(pool,owner,sid,channel,clock(),lease))return {renewed:true}
-      action='pulse'
-    }
+  return async function transition(owner,sid,channel,action,input,viewId){
     return transaction(pool,async db=>{
       const opening=action==='open'
       if(opening)requireState(await admit(db,store.digest('address',input),owner,clock()),429)
-      const pulse=action==='pulse'
-      const row=await player(db,owner,opening,pulse?channel:null,pulse?input:null)
+      const syncing=action==='sync'
+      const row=await player(db,owner,opening,syncing?channel:null,syncing?input:null)
       const now=clock()
       requireState(row)
       let s=row.session
       if(opening&&(!s||now-s.last>sessionLifetime))
         s={last:now,tabs:{},challenge:randomUUID(),credits:120,updated:now}
       requireState(s&&(opening||s.live.sid===sid&&now-s.last<=sessionLifetime))
-      // EventSource echoes the previous stream's label. Scope it to the
-      // cookie owner's live session. A bare legacy ID cannot identify a tab.
-      let nativeRetry=false
-      if(opening&&lastEventId&&s.live){
-        const label=/^([a-f0-9-]{36})\.([a-f0-9-]{36})\.[a-f0-9-]{36}$/.exec(lastEventId)
-        if(label&&label[1]===s.live.sid){
-          viewId??=label[2]
-          nativeRetry=viewId===label[2]
-        }else nativeRetry=lastEventId===s.live.sid
-        // Decide under the player lock before replacing the first channel.
-        // A new document has no label and can always reload immediately.
-        if(nativeRetry&&viewId&&Object.values(s.tabs).some(tab=>
-          tab.viewId===viewId&&tab.reconnect?.label===lastEventId&&now-tab.reconnect.at<1000))
-          return {overlap:true}
-      }
       const play=game(data,row.id,Number(row.seed),row.progress,undefined,s.live)
       const tabs=Object.values(s.tabs)
       if(s.live?.version!==2)for(const t of tabs)t.events={}
-      const active=tabs.filter(t=>t.visible)
-      const moving=active.filter(t=>t.blowing)
-      const elapsed=group=>Math.max(0,Math.min(now,Math.max(...group.map(t=>t.until)))-s.last)
-      const motor=elapsed(moving)
-      const changes=play.advance(motor,true)
-      Object.assign(changes,play.advance(Math.max(0,elapsed(active)-motor),false))
-      if(changes.transition)for(const t of tabs)t.blowing=false
-      s.last=now
-      for(const [key,t] of Object.entries(s.tabs)){
-        if(t.until<now){
-          t.blowing=t.visible=false
-          // Give late pulses a grace period unless a new stream needs the slot.
-          if(now-t.until>30000||opening&&Object.keys(s.tabs).length>=maxTabs)delete s.tabs[key]
-        }else Object.assign(t.events,changes)
+      settleViews(play,tabs,s.last,now)
+      s.last=Math.max(now,s.last)
+      if(opening){
+        for(const [key,t] of Object.entries(s.tabs)){
+          if(t.viewId===viewId||t.until<now&&Object.keys(s.tabs).length>=maxTabs)delete s.tabs[key]
+        }
       }
       const allocation=()=>row.id?(row.unread?{letter:assignmentContent(data)}:undefined):
         {blown:play.blownMs,goal:data.rules.goal,siteKey:guard.siteKey,challenge:s.challenge,duplicate:s.duplicate}
@@ -67,42 +39,23 @@ export function sessions(pool,data,store,guard,clock){
       const roster=row.roster&&{size:store.order.length,ids:row.roster}
       let result
       if(opening){
-        // A proxy can keep pulsing a replaced document. Retire only that
-        // view under the owner lock, before enforcing the concurrent tab cap.
         viewId??=randomUUID()
-        for(const [key,tab] of Object.entries(s.tabs))if(tab.viewId===viewId)delete s.tabs[key]
         requireState(Object.keys(s.tabs).length<maxTabs,429)
-        s.tabs[channel]={viewId,visible:false,blowing:false,until:now+lease,events:{}}
-        if(nativeRetry){
-          s.tabs[channel].reconnect={label:lastEventId,at:now}
-          // Interaction cancels idle retirement but cannot erase the label.
-          s.tabs[channel].retry={opened:now}
-        }
+        s.tabs[channel]={viewId,visible:false,blowing:false,until:now+playLease,events:{}}
         result={...state(),channel,viewId,message:row.message,username:row.username,total:row.total,roster,registryNotice:data.registryNotice}
       }else{
         const tab=s.tabs[channel]
         requireState(tab,403)
-        if(tab.retry&&!pulse){
-          if(now-tab.retry.opened>12000)delete tab.retry
-          else if(action==='pause'&&!tab.retry.paused)tab.retry.paused=true
-          else if(action!=='nearby'||tab.nearby)delete tab.retry
-        }
+        tab.until=now+playLease
         if(action==='close')delete s.tabs[channel]
-        else if(pulse&&tab.retry?.paused&&tab.nearby&&!tab.visible&&now-tab.retry.opened>=95000){
-          // Retire under the same lock as resume, never on a stale snapshot.
-          delete s.tabs[channel]
-          result={retired:true}
-        }else if(pulse){
-          tab.until=now+lease
+        else if(syncing){
           if(roster)tab.events.roster=roster
           result={total:row.total,nearby:row.nearby,events:tab.events,blown:play.blownMs,message:row.message,username:row.username,
-            id:row.id,visible:tab.visible,renewable:!tab.visible&&Object.keys(s.tabs).length===1,
-            fast:tab.visible&&(tab.blowing||play.busy)}
+            id:row.id,visible:tab.visible,blowing:tab.blowing}
           tab.events={}
         }else if(action==='pause')tab.visible=tab.blowing=false
         else if(action==='resume'){
           tab.visible=true
-          tab.until=now+lease
           tab.events={sync:state()}
         }else if(action==='start'||action==='stop'){
           requireState(tab.visible,409)

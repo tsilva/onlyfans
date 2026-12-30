@@ -108,6 +108,8 @@ test('a fixture build keeps the game, catalogue and artwork off the public CDN',
   const fn=join(output,'functions/game.func')
   assert.equal(await readFile(join(fn,'home.html'),'utf8'),html)
   const config=JSON.parse(await readFile(join(fn,'.vc-config.json')))
+  assert.equal(config.supportsResponseStreaming,undefined)
+  assert.equal(config.maxDuration,60)
   assert.equal(typeof (await import(pathToFileURL(join(fn,config.handler)))).default,'function')
   assert(!(await readdir(fn,{recursive:true})).some(name=>/\.webp$|catalogue\.json$|\.sqlite$|\.env$/.test(name)))
   await assert.rejects(build(options),{code:'EEXIST'})
