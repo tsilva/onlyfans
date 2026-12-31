@@ -47,7 +47,7 @@ h1{margin:auto;width:min(51vw,65dvh);transform:rotate(-1deg);filter:drop-shadow(
 nav{right:var(--margin)}
 #count{font-size:clamp(15px,1.52vw,24px)}
 #count>span{background:var(--ivory);padding:.5em .84em .43em;white-space:nowrap}
-#count:disabled{display:none}
+#count:disabled:has(.fan-count:empty){display:none}
 #count svg{width:.9em}
 .controls :is(button,a){color:inherit;border-radius:50%;width:clamp(39px,4vw,61px);aspect-ratio:1;pointer-events:auto}
 .controls :is(button,a)>span{display:grid;place-items:center;width:100%;height:100%;background:var(--ivory);border-radius:50% 49% 53% 47%;transform:rotate(6deg);transition:transform .15s;pointer-events:none}

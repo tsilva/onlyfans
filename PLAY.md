@@ -4,7 +4,7 @@ With Node.js 24.2 or newer, run `npm ci`, then `npm run dev -- --port auto`. Ope
 
 ## Controls
 
-Hold and drag to aim, or press Space. The camera stays still when the whole crowd fits on screen. For larger crowds, scroll, drag with two fingers or use the arrow keys to move. Press Home to return. Hover over the fan or focus it with Tab to inspect it. Press Escape to dismiss the tooltip. Use the speaker button to mute or unmute sound.
+Hold and drag to aim, or press Space. The camera stays still when the whole crowd fits on screen. For larger crowds, scroll, drag with two fingers or use the arrow keys to move. Faces move around the grille and stand as you scroll or blow. Press Home to return. Hover over the fan or focus it with Tab to inspect it. Press Escape to dismiss the tooltip. Use the speaker button to mute or unmute sound.
 
 Aim at the tagline below the title and hold until the paper peels away. Release early and it sticks back down. Once a new strip lands, release or aim away before blowing it off again. Reduced motion skips the animation.
 
@@ -179,7 +179,15 @@ The server uses its own clock to settle at most six seconds since a view's last 
 
 Hidden pages close their view immediately. A dialog pauses play. Held controls, editing, verification and active transitions defer the idle cutoff. A quiet tab closes its view once at the cutoff. Resume opens a fresh view with the existing owner cookie. To check this, leave Help open for a minute, choose Resume and close Help. The game should retain the dialog and resume gameplay when it closes.
 
-The browser requests up to four base portraits at once for faces drawn in the current frame. When the server advertises batching, two to four base portraits share one private request and one database statement. Each seat still costs one read credit. A single seat, an older server or a sample game uses individual requests. Besides current seats it retains up to 8 MiB of recently used decoded base portraits in page memory, estimated at four bytes per pixel. Changing sessions clears both base and enlarged portraits. No private artwork goes to persistent browser storage or a shared cache.
+A visible page opens its private session while the interface loads. Hidden tabs defer opening until visible. The content security policy authorizes the inline startup script by its exact hash. Session data and portraits stay in private responses.
+
+The optional `X-Opening-View` header sends the shared face number or zero, the grid width and height in seats and a tall-screen flag. The server selects up to eight visible seats, starting with the shared or returning player's face. It can include up to 64 KiB of cached base WebPs before Base64 encoding. Each included portrait costs one read credit. A hosted worker checks its pinned assignments against the current register. A cache miss or a newer assignment uses the usual private portrait route without delaying the snapshot.
+
+The scene module draws available portraits while the rest of the game loads. The animation reuses the same decoded images. Linked faces and owners wait for their labels. Restart the local server after editing artwork to clear its in-memory thumbnail cache.
+
+In a scrolling crowd the browser then fetches and decodes nearby portraits at low priority, favouring the direction of travel. The full debug crowd looks up to two rows or columns ahead. Data Saver disables prefetching when the browser reports it.
+
+Servers that advertise batching can send two to four base portraits per private request. The browser allows up to eight portraits in flight with batching and four otherwise. Each seat costs one read credit. A normal hosted batch uses one database statement. Debug batches never access player data. The page keeps the current neighbourhood plus up to 8 MiB of recent decoded base portraits, estimated at four bytes per pixel. Changing sessions clears both base and enlarged portraits. No private artwork goes to persistent browser storage or a shared cache.
 
 When releasing this protocol change, reload any tab still using the old event stream. On rollback reload tabs again to match the server. Check that the opening request finishes, the motor advances only during play and background tabs stay quiet.
 

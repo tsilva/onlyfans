@@ -1,3 +1,84 @@
+import {initialSeats} from './public/layout.mjs'
+
+// One bounded cache per verified R2 snapshot. Never store responses, player
+// state or session URLs here. Only a verified claim can select a portrait.
+export function artworkReader(catalogue,limit=16*1024*1024){
+  const cache=new Map(),pending=new Map()
+  let size=0
+  const read=async key=>{
+    if(cache.has(key)){
+      const bytes=cache.get(key)
+      cache.delete(key)
+      cache.set(key,bytes)
+      return bytes
+    }
+    if(pending.has(key))return pending.get(key)
+    const loading=catalogue.read(key)
+    pending.set(key,loading)
+    try{
+      const bytes=await loading
+      if(bytes.length<=limit){
+        while(size+bytes.length>limit){
+          const oldest=cache.keys().next().value
+          size-=cache.get(oldest).length
+          cache.delete(oldest)
+        }
+        cache.set(key,bytes)
+        size+=bytes.length
+      }
+      return bytes
+    }finally{pending.delete(key)}
+  }
+  read.cached=key=>cache.get(key)
+  return read
+}
+
+// Only include already resident thumbnails. Never wait for storage on open,
+// hold a transaction across an artwork read, or exceed the normal seat budget.
+export function openingPortraits(view,state,session,data,lookup,cached){
+  const match=/^(\d{1,10}),(10|[3-9]),(10|[3-9]),([01])$/.exec(view)
+  if(!match||!state.total)return
+  const [focus,cols,rows,tall]=match.slice(1).map(Number)
+  const target=focus&&focus<=state.total?focus:state.id||1
+  const ids=initialSeats(state.total,target,[cols,rows,tall])
+  const images=[]
+  // Refill before spending, just like a separate content request. Do not
+  // let a long idle period restore the same credit a second time.
+  const stamp=Math.max(session.last,session.updated)
+  let credits=Math.min(120,session.credits+(stamp-session.updated)/50)
+  let left=64*1024
+  for(const id of ids){
+    if(credits<1)break
+    const face=lookup(id)
+    const bytes=face&&cached(face.src)
+    if(!bytes||bytes.length>left)continue
+    images.push({id,flip:!!face.flip,decoration:face.decoration?JSON.parse(decorationContent(data,id)):null,
+      webp:bytes.toString('base64')})
+    left-=bytes.length
+    credits--
+  }
+  if(images.length){
+    session.updated=stamp
+    session.credits=credits
+  }
+  return {ids,images}
+}
+
+// A batch contains two to four distinct seats in the requested order.
+export function portraitIds(action){
+  if(!/^portraits\/[1-9]\d{0,9}(?:,[1-9]\d{0,9}){1,3}$/.test(action))return
+  const ids=action.slice(10).split(',').map(Number)
+  if(new Set(ids).size===ids.length&&ids.every(id=>id<=2147483647))return ids
+}
+export function portraitFrame(face,bytes,metadata=''){
+  const decoration=Buffer.from(metadata)
+  const header=Buffer.alloc(7)
+  header[0]=face.flip?1:0
+  header.writeUInt16BE(decoration.length,1)
+  header.writeUInt32BE(bytes.length,3)
+  return [header,decoration,bytes]
+}
+
 // The URL uses the visitor's discovery number, independent of catalogue
 // indices and the number of people in the register.
 export const collectionRoute=/^collection\/([1-9]\d{0,8})(\/rotor)?$/

@@ -1,11 +1,12 @@
+import {gamePage,openingHash} from './opening.mjs'
 import http from 'node:http'
 import {randomUUID} from 'node:crypto'
 import fs from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {isIPv4} from 'node:net'
 import {openCrowd} from './crowd.mjs'
-import {characterProfile,checkNotices,decorationContent,helpContent,assignmentContent,inboxRoute,inboxContent,mailFor,
-  collectionRoute,collectionArt,collectionCards,discoveryOrder} from './roster.mjs'
+import {artworkReader,openingPortraits,characterProfile,checkNotices,decorationContent,helpContent,assignmentContent,inboxRoute,inboxContent,mailFor,
+  collectionRoute,collectionArt,collectionCards,discoveryOrder,portraitIds,portraitFrame} from './roster.mjs'
 import {localCatalogue} from './catalogue.mjs'
 import {screenReader} from './screens.mjs'
 import {game,playLease,settleViews} from './game.mjs'
@@ -37,15 +38,29 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
   const {data}=catalogue
   checkNotices(data)
   const crowd=debug?null:openCrowd(dir,data.portraits,data.roster)
+  const preloads=[...routes].filter(name=>name.endsWith('.mjs')&&!['world.mjs','layout.mjs','resolution.mjs'].includes(name))
+    .map(name=>'<link rel="modulepreload" href="/'+name+'">').join('\n')
+  const home=gamePage(fs.readFileSync(root+'public/index.html','utf8')).replace('</head>',preloads+'\n</head>')
   const screen=screenReader(data,key=>catalogue.read(key),cookie=>crowd?.assigned(cookie),
     (cookie,item,last)=>crowd.interact(cookie,item,last),
     (cookie,item,step)=>crowd.milestone(cookie,item,step),
-    debug?undefined:fs.readFileSync(root+'public/index.html','utf8'))
+    debug?undefined:home)
   const faces=debug?data.portraits:discoveryOrder(data.portraits,data.roster)
   const inspect=debugReader(data,faces,key=>catalogue.read(key),clock)
+  const thumbnails=artworkReader(catalogue)
   const sessions=new Map(),visitors=new Map(),limits=new Map()
   const cookieName=sample?'sampleFan':'fan'
-  const cookiePattern=new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)')
+  const cookiePattern=new RegExp('^'+cookieName+'=([a-f0-9]{64})$')
+  function visitorCookie(header){
+    // Local sample servers share a host across ports. A stale, narrower
+    // path can precede the game cookie set at the root on every opening.
+    const pairs=header.split(/;\s*/)
+    if(sample)pairs.reverse()
+    for(const pair of pairs){
+      const match=cookiePattern.exec(pair)
+      if(match)return match[1]
+    }
+  }
   function checkpoint(s){
     if(!s.preview&&s.dirty){
       if(s.play.id)crowd.saveProgress(s.play.id,s.play.snapshot())
@@ -92,7 +107,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Referrer-Policy','no-referrer')
     res.setHeader('Cross-Origin-Resource-Policy','same-origin')
-    const challengePolicy=guard?.siteKey?"script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; ":""
+    const challengePolicy="script-src 'self' "+openingHash+(guard?.siteKey?" https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; ":"; ")
     res.setHeader('Content-Security-Policy',challengePolicy+"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
     const host=server.address().address+':'+server.address().port
     if(debug&&server.address().address!=='127.0.0.1')return finish(403)
@@ -105,12 +120,16 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
       res.setHeader('Location','/?debug=1')
       return finish(302)
     }
+    if(debug&&get&&file==='index.html'){
+      res.setHeader('Content-Type',mime.html)
+      return res.end(home)
+    }
     if(get&&path==='/neoprint.js'){
       res.setHeader('Content-Type',mime.js)
       return fs.createReadStream(fileURLToPath(import.meta.resolve('@neoprintjs/core')))
         .on('error',()=>res.headersSent?res.destroy():finish(404)).pipe(res)
     }
-    if(get&&routes.has(file)&&(debug||file!=='index.html')){
+    if(get&&routes.has(file)&&file!=='index.html'){
       res.setHeader('Content-Type',mime[file.split('.').pop()])
       const stream=fs.createReadStream(root+'public/'+file)
       stream.on('error',()=>res.headersSent?res.destroy():finish(404))
@@ -118,7 +137,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
     }
     const now=clock()
     const address=req.socket.remoteAddress
-    const cookie=req.headers.cookie?.match(cookiePattern)?.[1]
+    const cookie=visitorCookie(req.headers.cookie??'')
     try{
       if(await screen(req,res,cookie))return
       if(path.startsWith(debugPath))return await inspect(req,res,address)
@@ -160,8 +179,11 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
         }
         const channel=randomUUID()
         s.peers.set(channel,{channel,viewId,address,visible:false,blowing:false,events:{},until:now+playLease})
-        return json({...state(s),channel,viewId,total:preview||crowd.total,message:preview?'':crowd.message(s.play.id),
-          username:preview?'':crowd.username(s.play.id),roster:registry(preview),registryNotice:data.registryNotice})
+        const initial={...state(s),channel,viewId,portraitBatch:4,total:preview||crowd.total,message:preview?'':crowd.message(s.play.id),
+          username:preview?'':crowd.username(s.play.id),roster:registry(preview),registryNotice:data.registryNotice}
+        initial.opening=openingPortraits(req.headers['x-opening-view'],initial,s,data,
+          id=>preview?crowd.preview(id):crowd.portrait(id),thumbnails.cached)
+        return json(initial)
       }
       const route=/^\/events\/([0-9a-f-]{36})\/(.+)$/.exec(path)
       const s=route&&sessions.get(route[1])
@@ -308,13 +330,33 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
         const content=inboxContent(mailFor(data,item=>crowd.milestone(s.cookie,item)),s.play.messageOffset,action,s.play.priorityAt)
         return content?json(content):finish(404)
       }
+      // Allow a whole viewport to arrive at once, then pace further reads.
+      function spend(cost){
+        s.credits=Math.min(120,s.credits+Math.max(0,now-s.updated)/50)
+        s.updated=now
+        if(s.credits<cost)return false
+        s.credits-=cost
+        return true
+      }
+      const portrait=id=>s.preview?crowd.preview(id):crowd.portrait(id)
+      const ids=portraitIds(action)
+      if(ids){
+        if(!spend(ids.length))return finish(429)
+        if(ids.some(id=>id>(s.preview||crowd.total)))return finish(404)
+        const frames=await Promise.all(ids.map(async id=>{
+          const face=portrait(id)
+          return portraitFrame(face,await thumbnails(face.src),face.decoration?decorationContent(data,id):'')
+        }))
+        res.setHeader('Content-Type','application/octet-stream')
+        return res.end(Buffer.concat(frames.flat()))
+      }
       const match=/^portrait\/([1-9]\d{0,15})(\/detail|\/profile)?$/.exec(action)
       const collection=action.match(collectionRoute)
       let key,profile
       if(match){
         const id=Number(match[1])
         if(!Number.isSafeInteger(id)||id>(s.preview||crowd.total))return finish(404)
-        const face=s.preview?crowd.preview(id):crowd.portrait(id)
+        const face=portrait(id)
         if(match[2]==='/profile')profile=characterProfile(face)
         else{
           key=match[2]?face.detail:face.src
@@ -324,13 +366,9 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
       }else if(collection)key=collectionArt(data,s.play.collection,collection)
       else if(action.startsWith('media/'))key=s.play.assets.get(action.slice(6))
       if(!key&&!profile)return finish(404)
-      // Allow a whole viewport to arrive at once, then pace further reads.
-      s.credits=Math.min(120,s.credits+Math.max(0,now-s.updated)/50)
-      s.updated=now
-      if(s.credits<1)return finish(429)
-      s.credits--
+      if(!spend(1))return finish(429)
       if(profile)return json(profile)
-      const bytes=await catalogue.read(key)
+      const bytes=match&&!match[2]?await thumbnails(key):await catalogue.read(key)
       res.setHeader('Content-Type','image/webp')
       res.end(bytes)
     }catch{

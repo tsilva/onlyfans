@@ -1,4 +1,6 @@
-import {pixelRatio,portraitCache,detailPath,retainPortraits,portraitRequests,portraitFrames,viewConnection,sessionView} from './public/resolution.mjs'
+import {pixelRatio,portraitCache,detailPath,retainPortraits,nearbyPortraits,portraitRequests,portraitFrames,viewConnection} from './public/resolution.mjs'
+import {sessionView,openingScript} from './opening.mjs'
+import {runInNewContext} from 'node:vm'
 import {fanLoop,fanSampleRate,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,motorRate,airflowFor} from './public/fans.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import test from 'node:test'
@@ -10,10 +12,10 @@ import {promisify} from 'node:util'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {openCrowd} from './crowd.mjs'
-import {discoveryOrder,interleave} from './roster.mjs'
-import {arrange,appliance,overFan,magnify} from './public/layout.mjs'
+import {discoveryOrder,interleave,openingPortraits} from './roster.mjs'
+import {arrange,appliance,overFan,magnify,initialSeats,viewGrid} from './public/layout.mjs'
 import {defaultUsername,usernameText,chatter,messageText,bubblePosition,autosave} from './public/speech.mjs'
-import {move,widgetFlutter,phrasePeel,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion,backdropMotion} from './public/motion.mjs'
+import {move,widgetFlutter,phrasePeel,pushFromPhrase,fanBounds,fanGap,pushFromFan,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion,backdropMotion} from './public/motion.mjs'
 
 import {world,seat,fanAt,edgeDrive,edgeArrow,edgePosition} from './public/world.mjs'
 import {fanSequence} from './game.mjs'
@@ -321,6 +323,51 @@ test('a head bounces diagonally off a phrase corner without sticking',()=>{
   pushFromPhrase(a,box)
   assert.ok(a.vx>0&&a.vy>0)
   assert.ok(Math.abs(Math.hypot(a.x-340,a.y-140)-22)<1e-7)
+})
+
+test('heads slide around the grille and clear the whole foot on both model heights',()=>{
+  for(const tall of [false,true]){
+    const box=fanBounds({x:300,y:200,d:180,model:{tall,axis:.5,grille:'106%'}})
+    for(const [x,y] of [[300,200],[230,140],[375,162],[366,330],[256,200+box.bottom],[300,200+box.bottom]]){
+      const a=head(x,y,56)
+      pushFromFan(a,box,null,false)
+      assert.ok(fanGap(a.x,a.y,box)>=a.d/2)
+      assert.deepEqual([a.homeX,a.homeY,a.vx,a.vy],[x,y,0,0])
+    }
+    const a=head(400,200,56)
+    a.vx=-100;a.vy=30
+    pushFromFan(a,box)
+    assert.equal(a.vx,0)
+    assert.equal(a.vy,30)
+    assert.ok(a.x>box.x+box.r+a.d/2)
+  }
+})
+test('a head scrolling up the centre slides past the base instead of sticking there',()=>{
+  const fan=fanBounds({x:400,y:280,d:200,model:{axis:.5}})
+  const a=head(400,550,90)
+  for(let i=0;i<200;i++){
+    a.y-=2;a.homeY-=2
+    move([a],800,600,null,1/120,i/120,null,fan)
+    assert.ok(fanGap(a.x,a.y,fan)>=a.d/2)
+  }
+  assert.ok(a.y<fan.y)
+})
+test('scrolling and gusts keep a dense crowd clear of the fan and strip',()=>{
+  const fan=fanBounds({x:400,y:280,d:200,model:{axis:.5}})
+  const strip={x:400,y:120,halfW:190,halfH:16,cos:1,sin:0}
+  const crowd=[head(400,195,90),head(410,280,90,2),head(333,415,90,3)]
+  const wind={x:400,y:280,dx:-1,dy:0,power:1}
+  for(let i=0;i<240;i++){
+    for(const a of crowd){
+      const delta=i<120?2:-2
+      a.homeY+=delta;a.y+=delta
+    }
+    move(crowd,800,600,i>90&&i<120?wind:null,1/120,i/120,strip,fan)
+    for(const a of crowd){
+      assert.ok(fanGap(a.x,a.y,fan)>=a.d/2)
+      assert.ok(a.y>=strip.y+strip.halfH+a.d/2||Math.abs(a.x-strip.x)>strip.halfW)
+    }
+  }
 })
 
 test('a moving head transfers momentum to its neighbour',()=>{
@@ -722,6 +769,28 @@ test('portrait requests follow the rendered frame and never queue past available
   assert.deepEqual(portraitRequests(drawn,entries,[2,3],0),[])
   // A fast pan replaced the outstanding demand. Skip unseen and pending seats.
   assert.deepEqual(portraitRequests(new Set([8,2]),entries,[7],2),[8])
+})
+
+test('preload nearby seats in the direction of travel after visible faces',()=>{
+  const seats=[{id:1,x:-80,y:200},{id:2,x:1080,y:200},{id:3,x:500,y:300}]
+  const entries=new Map([[3,{}]])
+  for(const dx of [-50,50]){
+    const nearby=nearbyPortraits(seats,1000,600,200,150,dx,0)
+    assert.deepEqual(portraitRequests(new Set([4]),entries,[2],4,nearby),[4])
+    assert.deepEqual(portraitRequests(new Set(),entries,[],1,nearby),[dx>0?2:1])
+  }
+})
+test('prefetch covers the next row across a seam without loading a large register',()=>{
+  for(const [w,h] of [[1200,800],[390,844]]){
+    const map=world(w,h,1000000,{},[])
+    const camera=map.center(1000000)
+    const nearby=nearbyPortraits(map.visible(camera,2),w,h,map.sx,map.sy,0,1)
+    assert.ok(nearby.size<100)
+    map.pan(camera,0,map.sy*1.5)
+    for(const {id,x,y,d} of map.visible(camera)){
+      if(x+d/2>=0&&x-d/2<=w&&y+d/2>=0&&y-d/2<=h)assert.ok(nearby.has(id))
+    }
+  }
 })
 
 test('reuse recent portraits within a byte budget and dispose them on a session change',()=>{
@@ -1173,6 +1242,136 @@ test('old cookie owners retain messages and progress without adopting any device
   assert.equal(crowd.unread(1),false)
   assert.equal(crowd.visit('0'.repeat(64)).id,0)
   crowd.close()
+})
+
+function launchPage({search='',hash='',hidden=false,total=16,id=3,portraitBatch=4,opening,createImageBitmap}={}){
+  const window=new EventTarget(),document=Object.assign(new EventTarget(),{hidden})
+  Object.assign(window,{innerWidth:1200,innerHeight:868})
+  const calls=[]
+  const state={opening,sid:'sample',channel:'control',viewId:crypto.randomUUID(),id,total,portraitBatch}
+  async function fetch(url,options){
+    calls.push({url,options})
+    return Response.json(state)
+  }
+  runInNewContext(openingScript,{window,document,URLSearchParams,AbortSignal,AbortController,
+    location:{search,hash},fetch,performance,crypto,createImageBitmap,atob,Blob})
+  return {calls,document,preview:window.openGame.preview,open:()=>window.openGame.open(new AbortController().signal)}
+}
+
+test('opening seats stay in the actual viewport at spiral seams and on narrow screens',()=>{
+  for(const [w,h] of [[1200,868],[390,844],[900,390],[320,1200],[2400,500]]){
+    for(const total of [25,26,38,100,101,30000]){
+      const map=world(w,h,total)
+      for(const id of [1,Math.floor(total/2),total]){
+        const visible=new Set(map.visible(map.center(id),0).map(a=>a.id))
+        const ids=initialSeats(total,id,viewGrid(w,h))
+        assert.equal(ids[0],id)
+        assert.equal(ids.length,new Set(ids).size)
+        assert(ids.length>1&&ids.length<=8)
+        assert(ids.every(seat=>visible.has(seat)))
+      }
+    }
+  }
+})
+
+test('opening artwork spends only available credits and never waits on oversized or cold art',()=>{
+  const state={id:1,total:16},s={last:5000,updated:5000,credits:1.5}
+  const lookup=id=>({src:id,flip:id===3})
+  const read=id=>id===1?undefined:Buffer.alloc(id===2?65537:32768)
+  const open=view=>openingPortraits(view,state,s,{},lookup,read)
+  assert.equal(open('1,2,7,1'),undefined)
+  assert.equal(open('1,7,7,1,2'),undefined)
+  const {images}=open('1,7,7,1')
+  assert.deepEqual(images.map(im=>im.id),[3])
+  assert(images[0].flip)
+  assert.equal(s.credits,.5)
+  assert.deepEqual(open('1,7,7,1').images,[])
+  s.last+=10000
+  assert.deepEqual(open('1,7,7,1').images.map(im=>im.id),[3,4])
+  assert.equal(s.updated,s.last)
+  assert.equal(s.credits,118)
+  open('1,7,7,1')
+  assert.equal(s.credits,116)
+})
+
+test('early bitmaps are reused and only missing seats need a request',async()=>{
+  const opening={ids:[3,1,2,4],images:[{id:3,webp:'YQ==',flip:true},{id:2,webp:'Yg=='}]}
+  const decoded=[]
+  const {calls,open}=launchPage({opening,createImageBitmap:async blob=>{
+    decoded.push(await blob.text())
+    return blob
+  }})
+  const {state,batches}=await open()
+  assert.equal(state.opening,undefined)
+  assert.equal(calls[0].options.headers['X-Opening-View'],'0,6,4,0')
+  assert.deepEqual(calls.map(c=>c.url),['/events','/events/sample/portraits/1,4'])
+  assert((await batches[0].decoded.get(3)).flip)
+  assert.equal(await (await batches[0].decoded.get(2)).image.text(),'b')
+  assert.deepEqual(decoded,['a','b'])
+})
+
+test('an abandoned first frame clears the canvas and releases decoded images',async()=>{
+  let cleared=0,closed=0,active
+  const opening={ids:[3],images:[{id:3,webp:'YQ=='}]}
+  const {document,preview}=launchPage({opening,createImageBitmap:async()=>({close:()=>closed++})})
+  await preview((result,focus,valid)=>{
+    active=valid
+    return ()=>cleared++
+  })
+  assert(active())
+  document.hidden=true
+  document.dispatchEvent(new Event('visibilitychange'))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert(!active())
+  assert.equal(cleared,1)
+  assert.equal(closed,1)
+})
+
+test('the head starts one private session and two visible batches before play takes over',async()=>{
+  const {calls,open}=launchPage({hash:'#fan-9'})
+  assert.equal(calls[0].url,'/events')
+  assert.equal(calls[0].options.cache,'no-store')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(calls.map(c=>c.url),['/events','/events/sample/portraits/9,1,2,3','/events/sample/portraits/4,5,6,7'])
+  const {batches,state}=await open()
+  assert.equal(batches.length,2)
+  assert.equal(calls.length,3)
+  await open()
+  assert.equal(calls[3].url,'/events?view='+state.viewId)
+  assert.equal(calls.length,4)
+})
+
+test('early reads respect scrolling, empty crowds, older servers and preview isolation',async()=>{
+  for(const [options,paths] of [
+    [{total:0,id:0},['/events']],
+    [{total:25,hash:'#fan-17'},['/events','/events/sample/portrait/17']],
+    [{total:25,hash:'#fan-99',id:0},['/events','/events/sample/portrait/1']],
+    [{portraitBatch:0},['/events','/events/sample/portrait/3']],
+    [{search:'?preview=5&model=wide',total:5},['/events?preview=5&model=wide','/events/sample/portraits/3,1,2,4','/events/sample/portrait/5']],
+    [{search:'?debug=1&preview=9'},['/events/debug/start','/events/debug/portrait/1']]
+  ]){
+    const {open,calls}=launchPage(options)
+    await open()
+    assert.deepEqual(calls.map(c=>c.url),paths)
+    if(options.search?.includes('debug'))assert(calls.every(c=>c.options.credentials==='omit'))
+  }
+})
+
+test('a hidden page skips early reads and discards an unused opening exactly once',async()=>{
+  assert.equal(launchPage({hidden:true}).calls.length,0)
+  const {document,calls,open}=launchPage()
+  await new Promise(resolve=>setImmediate(resolve))
+  document.hidden=true
+  document.dispatchEvent(new Event('visibilitychange'))
+  document.dispatchEvent(new Event('visibilitychange'))
+  await new Promise(resolve=>setImmediate(resolve))
+  assert(calls[1].options.signal.aborted)
+  assert.equal(calls.length,4)
+  assert.equal(calls[3].url,'/events/sample/close')
+  assert.equal(calls[3].options.headers['X-Play'],'control')
+  document.hidden=false
+  assert.equal((await open()).batches,undefined)
+  assert.match(calls[4].url,/^\/events\?view=/)
 })
 
 test('only reloads reuse the previous view, even when a new tab copies storage',()=>{

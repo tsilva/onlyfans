@@ -1,3 +1,4 @@
+import {styleModel} from './world.mjs'
 import {defaultUsername,letterParagraphs} from './speech.mjs'
 
 const $=selector=>document.querySelector(selector)
@@ -63,16 +64,6 @@ async function fanFile(src,id,label,mine,go){
 
 export function modelSpecs(model){
   return model.rpm+' RPM · '+model.blades+(model.blades===1?' blade':' blades')+' · '+model.finish+' finish'
-}
-export function styleModel(prop,model){
-  prop.classList.toggle('tall',Boolean(model.tall))
-  prop.dataset.finish=model.finish
-  prop.style.setProperty('--motor-top',model.top)
-  prop.style.setProperty('--grille-width',model.grille)
-  prop.style.setProperty('--rotor-width',model.span*100+'%')
-  prop.querySelector('radialGradient').querySelectorAll('stop').forEach((stop,i)=>{
-    stop.setAttribute('stop-color',model.hub[i])
-  })
 }
 function modelArt(base,model,large=false){
   const frame=document.createElement('span'),prop=document.createElement('span')

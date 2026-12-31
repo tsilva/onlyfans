@@ -57,25 +57,32 @@ export async function transaction(pool,work){
   }finally{db.release()}
 }
 
-export async function prepare(pool,data){
-  // Bootstrap missing tables under the allocation lock.
-  const installed="to_regclass('fan_game.usernames') IS NOT NULL AND to_regclass('fan_game.interactions') IS NOT NULL"
-  const snapshot=()=>pool.query(`SELECT salt,slot,portrait,${installed} AS installed
-    FROM fan_game.registry
-    LEFT JOIN fan_game.claims ON slot IS NOT NULL ORDER BY slot`)
-  let result=await snapshot().catch(error=>{
+const installed="to_regclass('fan_game.usernames') IS NOT NULL AND to_regclass('fan_game.interactions') IS NOT NULL"
+
+// Only the read can race the catalogue. Keep schema changes behind validation.
+export async function registrySnapshot(pool){
+  try{
+    const {rows}=await pool.query(`SELECT salt,id,slot,portrait,${installed} AS installed
+      FROM fan_game.registry
+      LEFT JOIN fan_game.claims ON slot IS NOT NULL ORDER BY slot`)
+    return rows
+  }catch(error){
     if(error.code!=='42P01')throw error
-  })
-  if(!result?.rows[0]?.installed){
+    return []
+  }
+}
+
+export async function prepare(pool,data,snapshot){
+  let rows=snapshot??await registrySnapshot(pool)
+  if(!rows[0]?.installed){
     const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8')
     await transaction(pool,async db=>{
       await db.query('SELECT pg_advisory_xact_lock(86421893)')
       if(!(await db.query('SELECT '+installed+' AS installed')).rows[0].installed)
         await db.query(schema)
     })
-    result=await snapshot()
+    rows=await registrySnapshot(pool)
   }
-  const {rows}=result
   const {salt}=rows[0]
   const digest=(kind,value)=>createHmac('sha256',salt).update(kind+'|'+value).digest('hex')
   const byKey=new Map(data.portraits.map(p=>[p.key,p]))
@@ -84,7 +91,8 @@ export async function prepare(pool,data){
     if(slot!==i+1||!byKey.has(portrait))throw Error('Restore the original register')
     return byKey.get(portrait)
   }))
-  return {digest,byKey,order}
+  return {digest,byKey,order,pinned:new Map(pinned.map(({id,slot,portrait})=>
+    [id,{slot,face:byKey.get(portrait)}]))}
 }
 
 export async function admit(db,bucket,owner,now){

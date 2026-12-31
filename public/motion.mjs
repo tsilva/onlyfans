@@ -163,7 +163,40 @@ export function pushFromPhrase(a,box,animate=true){
   a.vx+=ux*impulse;a.vy+=uy*impulse
 }
 
-export function move(heads,w,h,wind,dt,t,phrase){
+export {fanBounds,fanGap} from './layout.mjs'
+
+export function pushFromFan(a,box,phrase,animate=true){
+  const dx=a.x-box.x,dy=a.y-box.y,pad=a.d*.56+2
+  const radius=box.r+pad,floor=box.bottom+pad
+  if(dy<=-radius||dy>=floor||Math.abs(dx)>=radius)return
+  const side=Math.max(dy>=0?box.halfW+pad:0,Math.sqrt(Math.max(0,radius*radius-dy*dy)))
+  if(Math.abs(dx)>=side)return
+  let nx=Math.sign(dx)||(a.id%2?1:-1),ny=0
+  if(floor-dy<side-Math.abs(dx)){
+    // Redirect upward travel along the flat edge so a scrolling column
+    // doesn't pile up underneath the stand.
+    if(animate){
+      a.x+=nx*(floor-dy)
+      if(a.vx*nx<0)a.vx=0
+    }
+    nx=0;ny=1
+    a.y=box.y+floor
+  }else{
+    // Slide around the rim unless the title strip blocks the way above it.
+    const distance=Math.hypot(dx,dy)
+    const top=phrase?phrase.y+phrase.halfH+pad+Math.abs(phrase.sin)*phrase.halfW:-Infinity
+    if(dy<0&&box.y+dy*radius/distance>top){
+      nx=dx/distance;ny=dy/distance
+      a.x=box.x+nx*radius
+      a.y=box.y+ny*radius
+    }else a.x=box.x+nx*side
+  }
+  if(!animate)return
+  const inward=Math.min(0,a.vx*nx+a.vy*ny)
+  a.vx-=nx*inward;a.vy-=ny*inward
+}
+
+export function move(heads,w,h,wind,dt,t,phrase,housing){
   const scale=Math.min(w,h)
   // Keep the far edge reachable even in a very wide or tall window.
   const span=wind?Math.hypot(w*wind.dx,h*wind.dy):scale
@@ -226,6 +259,7 @@ export function move(heads,w,h,wind,dt,t,phrase){
   // Resolve the outer boundary last. A collision can itself cause an exit.
   for(const a of heads){
     if(phrase)pushFromPhrase(a,phrase)
+    if(housing)pushFromFan(a,housing,phrase)
     // The camera also simulates a narrow strip outside the viewport.
     // Don't pin offscreen neighbours to the frame as it scrolls past.
     const pad=Math.max(a.d*.78,scale*.1,-a.homeX,a.homeX-w,-a.homeY,a.homeY-h)

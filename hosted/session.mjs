@@ -11,7 +11,7 @@ export function requireState(ok,status=404){
 
 // Workers share one locked player row for play time, views and display receipts.
 export function sessions(pool,data,store,guard,clock){
-  return async function transition(owner,sid,channel,action,input,viewId){
+  return async function transition(owner,sid,channel,action,input,viewId,openingArt){
     return transaction(pool,async db=>{
       const opening=action==='open'
       if(opening)requireState(await admit(db,store.digest('address',input),owner,clock()),429)
@@ -43,6 +43,7 @@ export function sessions(pool,data,store,guard,clock){
         requireState(Object.keys(s.tabs).length<maxTabs,429)
         s.tabs[channel]={viewId,visible:false,blowing:false,until:now+playLease,events:{}}
         result={...state(),channel,viewId,message:row.message,username:row.username,total:row.total,roster,registryNotice:data.registryNotice}
+        if(openingArt)result.opening=openingArt(result,s)
       }else{
         const tab=s.tabs[channel]
         requireState(tab,403)

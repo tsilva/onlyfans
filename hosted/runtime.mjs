@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises'
 import {readR2,r2} from '../r2.mjs'
 import {turnstile} from '../turnstile.mjs'
 import {createHandler} from './handler.mjs'
+import {registrySnapshot} from './store.mjs'
 
 let ready
 async function start(env){
@@ -11,14 +12,17 @@ async function start(env){
   if(!['postgres:','postgresql:'].includes(url.protocol)||!url.hostname.endsWith('.neon.tech')||
     !url.hostname.includes('-pooler.')||!url.password)throw Error('Pooled Neon database required')
   const guard=turnstile(env)
-  const catalogue=await readR2(r2(env))
-  const home=await readFile(new URL('../home.html',import.meta.url),'utf8')
   // Set explicit TLS options instead of accepting arbitrary URI parameters.
   url.search=''
   const pool=new Pool({connectionString:url.href,ssl:{rejectUnauthorized:true},max:3,
     idleTimeoutMillis:10000,connectionTimeoutMillis:5000,allowExitOnIdle:true})
   pool.on('error',()=>console.error('Database connection interrupted'))
-  try{return await createHandler({pool,catalogue,guard,home,hostname:env.TURNSTILE_HOSTNAME})}
+  try{
+    const [catalogue,snapshot,home]=await Promise.all([
+      readR2(r2(env)),registrySnapshot(pool),readFile(new URL('../home.html',import.meta.url),'utf8')
+    ])
+    return await createHandler({pool,catalogue,snapshot,guard,home,hostname:env.TURNSTILE_HOSTNAME})
+  }
   catch(error){await pool.end();throw error}
 }
 

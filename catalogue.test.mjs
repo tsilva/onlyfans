@@ -13,6 +13,7 @@ import {sync} from './scripts/sync-catalogue.mjs'
 import {game,checkModels} from './game.mjs'
 import {characterProfile,checkNotices,checkProfiles,inboxContent,letterBody,collectionCards} from './roster.mjs'
 import {letterParagraphs} from './public/speech.mjs'
+import {portraitFrames} from './public/resolution.mjs'
 import {fileInspector,privateText} from './scripts/check-private.mjs'
 import {protection,turnstile} from './turnstile.mjs'
 
@@ -1225,7 +1226,7 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
   }
   const {state,base,cookie}=await connect()
   assert.equal(state.id,0)
-  assert.deepEqual(Object.keys(state).sort(),['allocation','bannerId','channel','id','message','messageCount','messageOffset','model','phrase','registryNotice','roster','sid','total','ui','username','viewId'])
+  assert.deepEqual(Object.keys(state).sort(),['allocation','bannerId','channel','id','message','messageCount','messageOffset','model','phrase','portraitBatch','registryNotice','roster','sid','total','ui','username','viewId'])
   assert.deepEqual(state.roster,{size:sample.data.portraits.length,ids:[]})
   assert.equal(state.message,'')
   assert.equal(state.registryNotice,sample.data.registryNotice)
@@ -1389,7 +1390,20 @@ test('debug pages use only read-only preview routes and never open the register'
   const initial=await response.json()
   assert.equal(initial.size,sample.data.portraits.length)
   assert.equal(initial.number,1)
-  assert.deepEqual(Object.keys(initial).sort(),['model','number','size','ui'])
+  assert.deepEqual(Object.keys(initial).sort(),['model','number','portraitBatch','size','ui'])
+  assert.equal(initial.portraitBatch,4)
+  const packet=await read('portraits/2,1')
+  assert.equal(packet.headers.get('content-type'),'application/octet-stream')
+  assert.equal(packet.headers.get('set-cookie'),null)
+  const frames=portraitFrames(await packet.arrayBuffer(),2)
+  for(const [index,id] of [2,1].entries()){
+    const single=await read('portrait/'+id)
+    assert.equal(frames[index].flip,single.headers.has('X-Flip'))
+    assert.equal(frames[index].decoration,null)
+    assert.deepEqual(await frames[index].blob.arrayBuffer(),await single.arrayBuffer())
+  }
+  for(const path of ['1','1,1','1,0','1,2,3,4,5','1,'+(initial.size+1)])
+    assert.equal((await read('portraits/'+path)).status,404)
   for(let id=1;id<=initial.size;id++){
     for(const suffix of ['','/detail','/profile'])
       assert.equal((await read('portrait/'+id+suffix)).status,200)
@@ -1418,7 +1432,8 @@ test('debug pages use only read-only preview routes and never open the register'
   await restart()
   assert.deepEqual(await (await read('start')).json(),initial)
   assert.equal(existsSync(join(dir,'claims.sqlite')),false)
-  for(let i=1;i<120;i++)assert.equal((await read('start')).status,200)
+  assert.equal((await read('portraits/1,2')).status,200)
+  for(let i=3;i<120;i++)assert.equal((await read('start')).status,200)
   assert.equal((await read('start')).status,429)
   advance(50)
   assert.equal((await read('start')).status,200)
@@ -1436,6 +1451,59 @@ test('ordinary sessions and sample previews cannot turn on debug fans',async t=>
       assert.equal((await get(tab.base+action,{method:'POST',headers})).status,405)
     await tab.close()
   }
+})
+
+test('a stale sample cookie before the root cookie does not break resume or reload',async t=>{
+  const {connect,get}=await serve(t,true)
+  const {state,cookie,base}=await connect('',{},true)
+  const headers={cookie:'sampleFan='+'a'.repeat(64)+'; '+cookie,'X-Play':state.channel}
+  assert.equal((await get(base+'resume',{method:'POST',headers})).status,204)
+  assert.equal((await get(state.model.src,{headers})).status,200)
+  const reload=await connect('?view='+state.viewId,headers)
+  assert.equal(reload.state.sid,state.sid)
+})
+
+test('the private opening reuses warm thumbnails without publishing them in HTML',async t=>{
+  const {connect,get}=await serve(t,true)
+  const headers={'X-Opening-View':'5,6,4,0'}
+  const {base,state}=await connect('?preview=16',headers)
+  assert.deepEqual(state.opening.ids,[5,1,2,3,4,6,7,8])
+  assert.deepEqual(state.opening.images,[])
+  const packet=await get(base+'portraits/5,1,2,3')
+  const frames=portraitFrames(await packet.arrayBuffer(),4)
+  const warm=await connect('?preview=16',headers)
+  const html=await (await get('/')).text()
+  for(const [index,id] of [5,1,2,3].entries()){
+    const image=warm.state.opening.images.find(i=>i.id===id)
+    assert.equal(image.webp,Buffer.from(await frames[index].blob.arrayBuffer()).toString('base64'))
+    assert.equal(image.flip,frames[index].flip)
+    assert.deepEqual(image.decoration,frames[index].decoration)
+    assert(!html.includes(image.webp))
+  }
+  assert.equal((await connect('?preview=16')).state.opening,undefined)
+  assert.equal((await connect('',headers)).state.opening,undefined)
+})
+
+test('local opening batches match individual portraits and spend one credit per seat',async t=>{
+  const {connect,get}=await serve(t,true)
+  const {state,base}=await connect('?preview=100')
+  assert.equal(state.portraitBatch,4)
+  const group=()=>get(base+'portraits/100,2,1,3')
+  const reply=await group()
+  assert.match(reply.headers.get('cache-control'),/no-store/)
+  const frames=portraitFrames(await reply.arrayBuffer(),4)
+  for(const [index,id] of [100,2,1,3].entries()){
+    const single=await get(base+'portrait/'+id)
+    assert.equal(frames[index].flip,single.headers.has('x-flip'))
+    assert.deepEqual(frames[index].decoration,JSON.parse(single.headers.get('x-decoration')))
+    assert.deepEqual(await frames[index].blob.arrayBuffer(),await single.arrayBuffer())
+  }
+  assert.equal((await get(base+'portraits/2,2')).status,404)
+  assert.equal((await get(base+'portraits/101,1')).status,404)
+  for(let i=0;i<27;i++)assert.equal((await group()).status,200)
+  assert.equal((await group()).status,429)
+  const normal=await connect()
+  assert.equal((await get(normal.base+'portraits/1,2')).status,404)
 })
 
 test('sample previews do not issue a cookie or consume claims',async t=>{

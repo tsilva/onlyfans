@@ -1,8 +1,8 @@
-import {applicationState,applying,progress,present,roster,presenterFile,mailbox,modelSpecs,styleModel} from './allocation.mjs'
-import {world,edgeDrive,edgeArrow,edgePosition} from './world.mjs'
-import {appliance,overFan,noise,clamp,magnify} from './layout.mjs'
-import {move,widgetFlutter,phrasePeel,pushFromPhrase,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion,backdropMotion} from './motion.mjs'
-import {pixelRatio,portraitCache,retainPortraits,portraitRequests,portraitFrames,viewConnection,sessionView} from './resolution.mjs'
+import {applicationState,applying,progress,present,roster,presenterFile,mailbox,modelSpecs} from './allocation.mjs'
+import {world,edgeDrive,edgeArrow,edgePosition,stageLayout,drawCutout,showCount,fitCanvas,styleModel,loadFanArt,placeFan} from './world.mjs'
+import {overFan,noise,clamp,magnify,portraitLimit} from './layout.mjs'
+import {move,widgetFlutter,phrasePeel,pushFromPhrase,fanBounds,pushFromFan,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion,backdropMotion} from './motion.mjs'
+import {pixelRatio,portraitCache,retainPortraits,nearbyPortraits,portraitRequests,readPortraits,decodePortrait,viewConnection} from './resolution.mjs'
 import {facePop,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,airflowFor} from './fans.mjs'
 import {defaultUsername,numberedUsername,usernameLimit,usernameText,messageLimit,messageText,bubblePosition,chatter,autosave,letterParagraphs} from './speech.mjs'
 
@@ -32,10 +32,8 @@ let W,H,heads=[],total=0,myId=0
 let held=false,speed=0,aim={x:0,y:0},gust=0,last=0,hover=0,tapped=0
 const sharedNumber=()=>Number(location.hash.match(/^#fan-(\d+)$/)?.[1])||0
 let focusId=sharedNumber()
-const params=new URLSearchParams(location.search)
-const requested=Number(params.get('preview'))
-const previewCount=Number.isSafeInteger(requested)&&requested>0?requested:0
-const debug=params.has('debug')&&['','1','true'].includes(params.get('debug'))
+const {debug,previewCount,tab,open:openView}=window.openGame
+delete window.openGame
 const preview=debug||Boolean(previewCount)
 let modelNumber=1,discoveredModels=1,allModels=false
 let pointingUntil=0,tracking=false
@@ -197,10 +195,7 @@ function sizeCanvas(){
   const density=window.devicePixelRatio
   stageRatio=pixelRatio(density,W,H)
   zoomRatio=pixelRatio(density)
-  canvas.width=Math.ceil(W*stageRatio)
-  canvas.height=Math.ceil(H*stageRatio)
-  ink.setTransform(canvas.width/W,0,0,canvas.height/H,0,0)
-  ink.imageSmoothingQuality='high'
+  fitCanvas(canvas,ink,W,H,stageRatio)
 }
 // Moving a window between screens need not change its CSS dimensions.
 function watchDensity(){
@@ -237,20 +232,6 @@ function updateFanTip(){
   const hidden=!inspecting||tipDismissed||held||fan.busy>0||!editor.hidden||!visible()
   if(fanTip.hidden!==hidden)fanTip.hidden=hidden
 }
-function loadFanArt(image,art,fallback){
-  image.onerror=()=>{
-    if(image.srcset&&image.currentSrc.endsWith(art.detail)){
-      // Preserve the model if only its large file was unavailable.
-      image.removeAttribute('srcset')
-    }else{
-      image.onerror=null
-      fallback?.()
-    }
-  }
-  image.sizes=art.sizes
-  image.srcset=art.srcset
-  image.src=art.src
-}
 function fitModel(model){
   clearTimeout(fan.retry)
   fan.model=model
@@ -268,16 +249,9 @@ function fitModel(model){
   loadFanArt(fan.rotor,model.rotor,retry)
   loadFanArt(prop.firstElementChild,model,retry)
 }
-for(let angle=0;angle<360;angle+=15){
-  const spoke=$('#wire').cloneNode(true)
-  spoke.removeAttribute('id')
-  spoke.setAttribute('transform','rotate('+angle+')')
-  $('#spokes').append(spoke)
-}
 function positionFan(){
-  const top=fan.y-fan.d*fan.model.axis
-  Object.assign(fan.el.style,{top:top+'px',left:fan.x-fan.d/2+'px',width:fan.d+'px'})
-  fan.el.hidden=false
+  fan.bounds=fanBounds(fan)
+  placeFan(fan.el,fan,fan.model)
 }
 const drive=edgeDrive()
 const sky=$('.sky'),home=$('#home')
@@ -310,21 +284,16 @@ function blowBackdrop(wind,dt,now){
   }
 }
 let map,camera,byId=new Map(),travelled=false,skyX=0,skyY=0
-// Keep at most four base portraits in flight. Re-evaluate the current view
-// each frame so a fast pan never queues the entire route.
-let pending=0,movingUntil=0,homePan
+// Re-evaluate demand every frame so a fast pan never queues the entire route.
+let pending=0,movingUntil=0,homePan,nearby
 const drawn=new Set()
-async function loadPortrait(id,signal){
-  const response=await fetch(base+'portrait/'+id,{signal})
-  if(!response.ok)throw Error()
-  return {
-    flip:response.headers.has('X-Flip'),
-    decoration:JSON.parse(response.headers.get('X-Decoration')),
-    image:await createImageBitmap(await response.blob())
-  }
+async function loadPortrait(id,signal,priority,early){
+  const response=(await early)??await fetch(base+'portrait/'+id,{signal,priority})
+  const [frame]=await readPortraits(response,1)
+  return decodePortrait(frame)
 }
 let batchEnabled=false
-async function requestPortraits(ids){
+async function requestPortraits(ids,priority,{response:early,decoded}={}){
   if(!ids.length)return
   const path=base,group=new AbortController()
   pending+=ids.length
@@ -337,27 +306,27 @@ async function requestPortraits(ids){
     if(entries.every(e=>!e.controller||e.controller.signal.aborted))group.abort()
   },{once:true})
   const frames=async()=>{
-    if(ids.length===1||!batchEnabled)return
-    const response=await fetch(path+'portraits/'+ids.join(','),{signal:group.signal})
+    if(decoded||ids.length===1||!batchEnabled)return
+    const response=(await early)??await fetch(path+'portraits/'+ids.join(','),{signal:group.signal,priority})
     // An older rollback may still be serving this session.
     if(response.status===404){
       if(base===path)batchEnabled=false
       return
     }
-    if(!response.ok)throw Error()
-    return portraitFrames(await response.arrayBuffer(),ids.length)
+    return readPortraits(response,ids.length)
   }
   const packet=frames()
   await Promise.all(entries.map(async(entry,i)=>{
     const id=ids[i],signal=entry.controller.signal
     try{
       const data=await packet
-      if(signal.aborted||path!==base)return
-      let face
-      if(data){
-        const {flip,decoration,blob}=data[i]
-        face={flip,decoration,image:await createImageBitmap(blob)}
-      }else face=await loadPortrait(id,signal)
+      let face=await decoded?.get(id)
+      if(signal.aborted||path!==base){
+        face?.image.close()
+        return
+      }
+      if(data)face=await decodePortrait(data[i])
+      else if(!face)face=await loadPortrait(id,signal,priority,ids.length===1?early:null)
       if(portraits.get(id)===entry)Object.assign(entry,face)
       else face.image.close()
     }catch{
@@ -370,9 +339,10 @@ async function requestPortraits(ids){
     }
   }))
 }
-function refreshHeads(reset=false){
+function refreshHeads(reset=false,dx=0,dy=0){
   const next=new Map()
-  for(const {id,x,y,d} of map.visible(camera)){
+  const seats=map.visible(camera)
+  for(const {id,x,y,d} of seats){
     let a=byId.get(id)
     // Move the spring anchor and the physical head together. Discard old
     // impulses when a seat wraps around or we jump to a distant neighbourhood.
@@ -389,7 +359,11 @@ function refreshHeads(reset=false){
   byId=next
   heads=[...next.values()]
   listenNearby()
-  retainPortraits(portraits,next)
+  // The simulation already covers one extra row. In the all-faces preview
+  // prepare a second row without adding physics or subscriptions for it.
+  nearby=map.small||navigator.connection?.saveData?null:
+    nearbyPortraits(debug&&total===registry.size?map.visible(camera,2):seats,W,H,map.sx,map.sy,dx,dy)
+  retainPortraits(portraits,nearby??next)
 }
 function pointAt(id){
   focusId=id
@@ -414,7 +388,7 @@ function travel(dx,dy){
   travelled=true
   movingUntil=performance.now()+140
   tapped=hover=pointingUntil=0
-  refreshHeads()
+  refreshHeads(false,dx,dy)
   if(!quietMotion.matches){
     skyX+=dx/W;skyY+=dy/H
     sky.style.translate=-2*Math.sin(skyX)+'% '+(-1.3*Math.sin(skyY))+'%'
@@ -431,12 +405,8 @@ function layout(){
   measurePhrase()
   widgets=[...document.querySelectorAll('.controls :is(button,a):not([hidden])')]
     .map(el=>({el,paper:el.firstElementChild,box:el.getBoundingClientRect()}))
-  const blocks=[titleBox,$('.fan-tools').getBoundingClientRect(),$('nav').getBoundingClientRect()]
-  // During a resize the header can briefly exceed the whole stage.
-  // Reserve space for the motor so its clipping radius stays positive.
-  const bottom=Math.min(H*.8,$('header').getBoundingClientRect().bottom+7)
-  blocks[0]={left:blocks[0].left-4,right:blocks[0].right+4,top:0,bottom}
-  Object.assign(fan,appliance(W,H,bottom))
+  const {blocks,motor}=stageLayout(W,H,titleBox)
+  Object.assign(fan,motor)
   positionFan()
   const previous=map
   map=world(W,H,total,fan,blocks)
@@ -451,9 +421,11 @@ function layout(){
 function population(count){
   if(count===total&&map||!Number.isSafeInteger(count)||count<0)return
   total=count
-  const formatted=count.toLocaleString('en-US',{minimumIntegerDigits:3})+' fans'
-  $('.fan-count').textContent=count>=100000&&innerWidth<1100?
-    count.toLocaleString('en-US',{notation:'compact'})+' fans':formatted
+  if(count<=2){
+    loadPicture('eye')
+    loadPicture('hat')
+  }
+  const formatted=showCount(count)
   $('#count').disabled=false
   $('#count').setAttribute('aria-label',formatted+' · Open fan registry')
   $('#count').title='Open fan registry'
@@ -707,40 +679,10 @@ function cutout(img,x,y,w,a=0,pen=ink){
   pen.drawImage(img,-w/2,-h/2,w,h)
   pen.restore()
 }
-function drawOverlay(pen,id,x,y,d,{offset,scale,color,shapes,points,inner}){
-  if(!offset)return
-  pen.save()
-  pen.translate(x+d*offset[0],y+d*offset[1])
-  pen.scale(d*scale,d*scale)
-  pen.fillStyle=color
-  pen.strokeStyle='#352216';pen.lineWidth=.065
-  pen.beginPath()
-  for(const path of shapes){
-    pen.moveTo(path[0],path[1])
-    for(let i=2;i<path.length;i+=2)pen.lineTo(path[i],path[i+1])
-    pen.closePath()
-  }
-  pen.fill();pen.stroke()
-  pen.beginPath()
-  for(let i=0;i<points*2;i++){
-    const angle=Math.PI*i/points,r=i%2?inner:1
-    pen.lineTo(r*Math.cos(angle),r*Math.sin(angle))
-  }
-  pen.closePath();pen.fill();pen.stroke()
-  pen.fillStyle='#ffedb9'
-  pen.beginPath();pen.arc(0,0,.73,0,Math.PI*2);pen.fill();pen.stroke()
-  pen.fillStyle='#312017';pen.font='bold 0.62px Georgia'
-  pen.textAlign='center';pen.textBaseline='middle'
-  pen.fillText(String(id),0,.05,1.28)
-  pen.restore()
-}
-// Tuck cutouts behind the fixed paper and motor as the camera passes.
+// Tuck cutouts behind the fixed paper as the camera passes.
 // Use the physical position for hit testing even while a portrait is enlarged.
 function clearance(a){
-  const dx=Math.abs(a.x-fan.x),dy=a.y-fan.y
-  let gap=Math.min(Math.hypot(dx,dy)-fan.d*.49,
-    Math.max(dx-fan.d*.27,-dy,dy-fan.d*.85),
-    Math.max(titleBox.left-a.x,a.x-titleBox.right,a.y-titleBox.bottom))
+  let gap=Math.max(titleBox.left-a.x,a.x-titleBox.right,a.y-titleBox.bottom)
   for(const {box} of widgets){
     gap=Math.min(gap,Math.max(box.left-a.x,a.x-box.right,box.top-a.y,a.y-box.bottom))
   }
@@ -758,26 +700,14 @@ function drawHead(h,now,pen=ink){
   if(!sprite)return
   if(h.arrival===null)h.arrival=now
   const arrival=clamp((now-(h.arrival??-2000))/680,0,1)
-  const scale=(pen===detail?1:h.room)*(arrival<1?1-Math.pow(1-arrival,3)*Math.cos(arrival*9):1)
-  if(!scale)return
+  let scale=(pen===detail?1:h.room)*(arrival<1?1-Math.pow(1-arrival,3)*Math.cos(arrival*9):1)
+  if(pen===ink)scale=Math.min(scale,portraitLimit(x,y,d,sprite,fan.bounds))
+  if(scale<=0)return
   const side=h.homeX<W*.5?1:-1
   const wave=quietMotion.matches?0:Math.sin(Math.floor(now/85)*.12+h.id*3.1)
   const turn=h.skew*.41+wave*.054+(quietMotion.matches?0:h.angle)
-  pen.save()
-  pen.translate(x,y)
-  pen.rotate(turn);pen.scale(side*scale,scale)
-  paintPortrait(pen,sprite,d,face.flip)
+  drawCutout(pen,h.id,x,y,d,turn,side,scale,face,sprite)
   h.painted=true
-  pen.restore()
-  if(face.decoration&&scale>0){
-    drawOverlay(pen,h.id,x,y,d*scale,face.decoration)
-  }
-}
-function paintPortrait(pen,sprite,d,flip){
-  const ratio=Math.min(d/sprite.width,d/sprite.height)
-  const w=sprite.width*ratio,b=sprite.height*ratio
-  if(flip)pen.scale(-1,1)
-  pen.drawImage(sprite,-w/2,-b/2,w,b)
 }
 // Lift the selected face above the grille without moving the wind or crowd.
 function showPortrait(a,now){
@@ -1427,26 +1357,20 @@ function animate(now){
   if(wind)draught(wind,now/1000)
   if(heads.length<=2)scenery(wind,dt,now)
   for(const a of heads)a.d+=(a.targetD-a.d)*Math.min(1,dt*9)
+  const strip=flight?null:phrase
   if(!quietMotion.matches||wind){
-    const steps=Math.ceil(dt*90)
-    for(let i=0;i<steps;i++)move(heads,W,H,wind,dt/steps,now/1000,flight?null:phrase)
+    const steps=Math.max(1,Math.ceil(dt*90))
+    for(let i=0;i<steps;i++)move(heads,W,H,wind,dt/steps,now/1000,strip,fan.bounds)
   }else for(const a of heads){
     a.x=a.homeX;a.y=a.homeY
-    if(!flight)pushFromPhrase(a,phrase,false)
+    if(strip)pushFromPhrase(a,strip,false)
+    pushFromFan(a,fan.bounds,strip,false)
   }
   for(const a of heads)a.room=clearance(a)
   if(tapped&&now>tapped){tapped=0;hover=0}
   if(tracking&&!held&&now>=movingUntil)hover=pick(aim.x,aim.y)
   updateFanTip()
   const selected=!editor.hidden?myId:held?0:hover
-  // The cutouts pass behind the appliance. Keep the grille transparent
-  // to the sky without making faces on either side look translucent.
-  ink.save()
-  ink.beginPath()
-  ink.rect(0,0,W,H)
-  ink.moveTo(fan.x+fan.d*.486,fan.y)
-  ink.arc(fan.x,fan.y,fan.d*.486,0,Math.PI*2)
-  ink.clip('evenodd')
   const ease=quietMotion.matches?1:1-Math.exp(-dt*20)
   for(const a of heads){
     const target=Number(a.id===selected)
@@ -1470,10 +1394,22 @@ function animate(now){
   }
   const mine=byId.get(myId)
   if(mine&&selected!==myId)drawHead(mine,now)
-  ink.restore()
   showPortrait(byId.get(selected),now)
-  if(drawn.size&&pending<4&&!document.hidden){
-    requestPortraits(portraitRequests(drawn,portraits,[selected,focusId,myId],4-pending))
+  // Fill both visible batches in the same frame. Keep one free for visible
+  // seats when looking ahead, and never mix nearby seats into a visible batch.
+  const limit=batchEnabled&&drawn.size?8:4
+  if((drawn.size||nearby)&&!document.hidden){
+    while(pending<limit){
+      // Avoid fragmenting the next batch as individual bitmaps decode.
+      if(batchEnabled&&limit-pending<4)break
+      const slots=Math.min(4,limit-pending)
+      const ids=portraitRequests(drawn,portraits,[selected,focusId,myId],slots,nearby)
+      if(!ids.length){
+        if(!drawn.size)nearby=null
+        break
+      }
+      requestPortraits(ids,drawn.size?'high':'low')
+    }
   }
   large.trim(now)
   const focus=byId.get(focusId)
@@ -1513,13 +1449,15 @@ async function debugData(route){
 }
 async function startDebug(){
   try{
-    const state=await debugData('start')
+    const {state,batches}=await openView(new AbortController().signal)
     base='/events/debug/'
+    batchEnabled=state.portraitBatch===4
     myId=1
     registry={size:state.size,ids:[1]}
     setInterface(state)
     $('#mail').hidden=true
     banner.textContent='Debug · C add character · N next fan · F all faces · M all models'
+    for(const batch of batches??[])requestPortraits(batch.ids,'high',batch)
     fitModel(state.model)
     population(1)
     requestAnimationFrame(animate)
@@ -1551,26 +1489,9 @@ function debugKey(key){
   }else goHome()
 }
 function start(){
-  loadPicture('eye')
-  loadPicture('hat')
-  if(focusId)loadPicture('hand')
   if(debug)return startDebug()
-  const query=new URLSearchParams()
-  if(previewCount){
-    query.set('preview',previewCount)
-    if(params.has('model'))query.set('model',params.get('model'))
-  }
-  let storage
-  try{storage=window.sessionStorage}catch{/* Disabled by the browser. */}
-  const tab=previewCount?null:sessionView(performance.getEntriesByType('navigation')[0]?.type==='reload',storage)
   const resume=$('#idle button'),status=$('#idle p'),pausedText=status.textContent
-  connection=viewConnection(async signal=>{
-    const response=await fetch(tab?tab.url():'/events?'+query,{
-      headers:{Accept:'application/json'},cache:'no-store',
-      signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])})
-    if(!response.ok||!response.headers.get('content-type')?.startsWith('application/json'))throw Error()
-    return response.json()
-  },()=>{
+  connection=viewConnection(openView,()=>{
     if(channel){
       fetch(base+'close',{method:'POST',headers:{'X-Play':channel},keepalive:true,
         signal:AbortSignal.timeout(5000)}).catch(()=>{})
@@ -1578,10 +1499,9 @@ function start(){
     channel=undefined
     clearTimeout(listenTimer)
   },{
-    joined(state){
-      tab?.remember(state.viewId)
+    joined({state,batches}){
       if(idle.open)idle.close()
-      join(state)
+      join(state,batches)
     },
     interval:()=>fan.busy?700:speed?2000:applying()?4000:0,
     update:applyUpdates,
@@ -1619,7 +1539,7 @@ function start(){
   syncConnection()
   requestAnimationFrame(animate)
 }
-function join(state){
+function join(state,batches){
   $('#receipt').hidden=true
   if(state.id!==myId){
     writer?.dispose()
@@ -1646,6 +1566,8 @@ function join(state){
     retainPortraits(portraits,byId,0)
     large.clear()
   }
+  for(const batch of batches??[])requestPortraits(batch.ids,'high',batch)
+  if(!map)banner.textContent=state.phrase
   syncFan(state,true)
   updateOwner(state)
   setInterface(state)

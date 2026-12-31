@@ -1,5 +1,5 @@
 import {presentModel} from './game.mjs'
-import {characterProfile,collectionCards,helpContent} from './roster.mjs'
+import {characterProfile,collectionCards,helpContent,portraitIds,portraitFrame} from './roster.mjs'
 
 export const debugPath='/events/debug/'
 
@@ -11,7 +11,7 @@ export function debugReader(data,playable,artwork,clock){
   const models=data.models
   const indices=Array.from(models.keys())
   const limits=new Map()
-  function allow(address){
+  function allow(address,cost){
     const now=clock()
     let bucket=limits.get(address)
     if(!bucket){
@@ -21,8 +21,8 @@ export function debugReader(data,playable,artwork,clock){
     }
     bucket.credits=Math.min(120,bucket.credits+Math.max(0,now-bucket.at)/50)
     bucket.at=now
-    if(bucket.credits<1)return false
-    bucket.credits--
+    if(bucket.credits<cost)return false
+    bucket.credits-=cost
     return true
   }
   function show(number){
@@ -40,11 +40,19 @@ export function debugReader(data,playable,artwork,clock){
       res.end(JSON.stringify(value))
     }
     if(req.method!=='GET')return finish(405)
-    if(!allow(address))return finish(429)
     const action=req.url.slice(debugPath.length)
+    const ids=portraitIds(action)
+    if(!allow(address,ids?.length??1))return finish(429)
+    if(ids){
+      const batch=ids.map(id=>faces[id-1])
+      if(batch.some(face=>!face))return finish(404)
+      const frames=await Promise.all(batch.map(async face=>portraitFrame(face,await artwork(face.src))))
+      res.setHeader('Content-Type','application/octet-stream')
+      return res.end(Buffer.concat(frames.flat()))
+    }
     if(action==='start'){
       const {office,stamp,dismiss,share}=data.ui
-      return json({size:faces.length,ui:{office,stamp,dismiss,share},...show(1)})
+      return json({size:faces.length,portraitBatch:4,ui:{office,stamp,dismiss,share},...show(1)})
     }
     if(action==='help')return json(helpContent(data))
     const next=/^next\/([1-9]\d{0,8})$/.exec(action)

@@ -3,8 +3,8 @@ import {screenReader} from '../screens.mjs'
 import {sessions,requireState} from './session.mjs'
 import {prepare,readContent} from './store.mjs'
 import {debugPath,debugReader} from '../debug.mjs'
-import {characterProfile,checkNotices,decorationContent,helpContent,inboxRoute,inboxContent,mailFor,
-  collectionRoute,collectionArt,collectionCards} from '../roster.mjs'
+import {artworkReader,openingPortraits,characterProfile,checkNotices,decorationContent,helpContent,inboxRoute,inboxContent,mailFor,
+  collectionRoute,collectionArt,collectionCards,portraitIds,portraitFrame} from '../roster.mjs'
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 async function body(req,limit){
@@ -21,42 +21,11 @@ async function body(req,limit){
   catch{requireState(false,400)}
 }
 
-// One bounded cache per verified R2 snapshot. Never store responses, player
-// state or session URLs here. Normal sessions still go through readContent.
-export function artworkReader(catalogue,limit=16*1024*1024){
-  const cache=new Map(),pending=new Map()
-  let size=0
-  return async key=>{
-    if(cache.has(key)){
-      const bytes=cache.get(key)
-      cache.delete(key)
-      cache.set(key,bytes)
-      return bytes
-    }
-    if(pending.has(key))return pending.get(key)
-    const loading=catalogue.read(key)
-    pending.set(key,loading)
-    try{
-      const bytes=await loading
-      if(bytes.length<=limit){
-        while(size+bytes.length>limit){
-          const oldest=cache.keys().next().value
-          size-=cache.get(oldest).length
-          cache.delete(oldest)
-        }
-        cache.set(key,bytes)
-        size+=bytes.length
-      }
-      return bytes
-    }finally{pending.delete(key)}
-  }
-}
-
-export async function createHandler({pool,catalogue,guard,hostname,home,clock=Date.now}){
+export async function createHandler({pool,catalogue,guard,hostname,home,clock=Date.now,snapshot}){
   const {data}=catalogue
   checkNotices(data)
   const artwork=artworkReader(catalogue)
-  const store=await prepare(pool,data)
+  const store=await prepare(pool,data,snapshot)
   const screen=screenReader(data,artwork,async cookie=>{
     const {rows}=await pool.query('SELECT id,portrait FROM fan_game.claims WHERE owner=$1',[store.digest('owner',cookie)])
     const face=store.byKey.get(rows[0]?.portrait)
@@ -100,7 +69,12 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
       const owner=store.digest('owner',value)
       const update=(...args)=>transition(owner,...args)
       if(opening){
-        const state=await update(null,randomUUID(),'open',address,viewId)
+        const view=req.headers['x-opening-view']
+        const state=await update(null,randomUUID(),'open',address,viewId,(state,session)=>
+          openingPortraits(view,state,session,data,id=>{
+            const pinned=store.pinned.get(id)
+            if(pinned&&state.roster.ids[pinned.slot-1]===id)return pinned.face
+          },artwork.cached))
         res.setHeader('Set-Cookie','__Host-fan='+value+'; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax')
         return json({...state,portraitBatch:4})
       }
@@ -141,10 +115,8 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
       requireState(get,405)
       // Bound the query and charge one credit per requested seat, including misses.
       if(action.startsWith('portraits/')){
-        const list=action.slice(10)
-        requireState(/^[1-9]\d{0,9}(?:,[1-9]\d{0,9}){1,3}$/.test(list))
-        const ids=list.split(',').map(Number)
-        requireState(new Set(ids).size===ids.length&&ids.every(id=>id<=2147483647))
+        const ids=portraitIds(action)
+        requireState(ids)
         const result=await readContent(pool,owner,sid,clock(),{portraits:ids})
         requireState(result)
         requireState(result.allowed,429)
@@ -154,12 +126,7 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
           const face=store.byKey.get(row?.portrait)
           requireState(face)
           const bytes=await artwork(face.src)
-          const decoration=Buffer.from(row.slot===null?decorationContent(data,id):'')
-          const header=Buffer.alloc(7)
-          header[0]=face.flip?1:0
-          header.writeUInt16BE(decoration.length,1)
-          header.writeUInt32BE(bytes.length,3)
-          return [header,decoration,bytes]
+          return portraitFrame(face,bytes,row.slot===null?decorationContent(data,id):'')
         }))
         res.setHeader('Content-Type','application/octet-stream')
         return res.end(Buffer.concat(images.flat()))

@@ -1,3 +1,4 @@
+import {gamePage,openingHash} from '../opening.mjs'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {cp,lstat,mkdir,readFile,realpath,writeFile} from 'node:fs/promises'
@@ -52,13 +53,13 @@ export async function build({output,publication,cdn,release,sentry}){
   await put(join(publication,'publication.json'),manifest)
   // Discover the static module graph alongside play.js. The fingerprinting
   // library remains a dynamic import, only after the player earns a face.
-  const modules=client.filter(name=>name.endsWith('.mjs'))
+  const modules=client.filter(name=>name.endsWith('.mjs')&&!['world.mjs','layout.mjs','resolution.mjs'].includes(name))
     .map(name=>'<link rel="modulepreload" href="/'+name+'">').join('\n')
   function asset(name){
     assert(files.has(name),'Unregistered interface asset')
     return cdn+'/'+prefix+name
   }
-  const html=(await read('public/index.html')).toString()
+  const html=gamePage((await read('public/index.html')).toString())
     .replace('<html ','<html data-dpl-id="'+release+'" ')
     .replace('<head>','<head>\n<meta name="release" content="'+release+'">\n<link rel="preconnect" href="'+cdn+'" crossorigin>')
     .replace('</head>',modules+'\n</head>')
@@ -87,7 +88,7 @@ export async function build({output,publication,cdn,release,sentry}){
   const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',
     'X-Content-Type-Options':'nosniff','Link':links.join(', '),
     'Content-Security-Policy':"default-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'; "+
-      "script-src 'self' "+cdn+' '+challenge+tags+analytics+"; frame-src "+challenge+"; img-src 'self' data: blob: "+cdn+metrics+
+      "script-src 'self' "+openingHash+' '+cdn+' '+challenge+tags+analytics+"; frame-src "+challenge+"; img-src 'self' data: blob: "+cdn+metrics+
       "; connect-src 'self' "+challenge+metrics+"; style-src 'self' 'unsafe-inline' "+cdn}
   await put(join(output,'config.json'),JSON.stringify({version:3,routes:[
     {src:'^/(?:index[.]html)?$',has:[{type:'cookie',key:'__Host-variant'}],headers,dest:'/game'},

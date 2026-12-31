@@ -8,8 +8,9 @@ import {once} from 'node:events'
 import http from 'node:http'
 import {Pool} from 'pg'
 import {localCatalogue} from '../catalogue.mjs'
-import {artworkReader,createHandler} from './handler.mjs'
-import {prepare,readContent} from './store.mjs'
+import {createHandler} from './handler.mjs'
+import {artworkReader} from '../roster.mjs'
+import {prepare,readContent,registrySnapshot} from './store.mjs'
 import {portraitFrames} from '../public/resolution.mjs'
 import {sessions} from './session.mjs'
 
@@ -250,7 +251,7 @@ test('disposable PostgreSQL register across workers',async t=>{
         requiresFace:true,dialogues:[{action:'Proofread',area:[50,0,50,50],lines:['A missing comma.']},
           {action:'Inspect',area:[0,50,50,50],lines:['Proof.'],conversation:{id:'sheet',speaker:'Press',
             outline:[[0,0],[4,0],[0,4]],exchanges:[{question:'Ink?',reply:'Red.'},{reply:'Blue.'}]}}]}}))
-      const handle=await createHandler({pool,guard,hostname,home:'<head></head>',
+      const handle=await createHandler({pool,guard,hostname,home:'<head></head>',snapshot:await registrySnapshot(pool),
         catalogue:{...sample,data:{...data,screens}},clock:()=>now})
       const server=http.createServer((req,res)=>requests.push(handle(req,res)))
       server.listen(0,'127.0.0.1')
@@ -320,7 +321,16 @@ test('disposable PostgreSQL register across workers',async t=>{
       const profile=await get('portrait/1/profile')
       assert.equal(profile.headers['cache-control'],'private, no-store')
       assert.deepEqual(JSON.parse(await read(profile)),portrait[0].profile)
-      assert.equal((await get('portrait/1')).statusCode,200)
+      const firstPortrait=await get('portrait/1')
+      assert.equal(firstPortrait.statusCode,200)
+      const firstBytes=await read(firstPortrait)
+      const warm=await opening(await request(1,'/events',{headers:{cookie,'X-Opening-View':'0,6,4,0'}}))
+      assert.deepEqual(warm.opening.ids,[1])
+      assert.equal(warm.opening.images.length,1)
+      assert.deepEqual(Buffer.from(warm.opening.images[0].webp,'base64'),firstBytes)
+      assert.equal(warm.opening.images[0].flip,Boolean(firstPortrait.headers['x-flip']))
+      assert.equal((await request(1,'/events/'+warm.sid+'/close',{method:'POST',
+        headers:{cookie,'X-Play':warm.channel}})).statusCode,204)
       assert.equal((await get('verified')).statusCode,404)
       const art=await request(1,state.model.src,{headers})
       assert.equal(art.statusCode,200)
@@ -457,12 +467,18 @@ test('disposable PostgreSQL register across workers',async t=>{
       }
       const initial=JSON.parse(await debug(0,'start'))
       assert.equal(initial.size,stores[0].order.length)
+      assert.equal(initial.portraitBatch,4)
       assert.equal(initial.sid,undefined)
       assert.equal(initial.channel,undefined)
       assert.equal(initial.allocation,undefined)
       assert.equal(JSON.parse(await debug(1,'next/1',{headers})).number,2)
       assert.equal(JSON.parse(await debug(0,'roster/all',{headers})).collection.length,data.models.length)
       const sorted=stores[0].order.toSorted((a,b)=>a.index-b.index)
+      const batch=await debug(1,'portraits/2,1',{headers})
+      const previews=portraitFrames(Uint8Array.from(batch).buffer,2)
+      for(const [index,face] of [sorted[1],sorted[0]].entries()){
+        assert.deepEqual(Buffer.from(await previews[index].blob.arrayBuffer()),await sample.read(face.src))
+      }
       for(const [index,face] of sorted.entries()){
         const path='portrait/'+(index+1)
         assert.deepEqual(await debug(1,path,{headers}),await sample.read(face.src))

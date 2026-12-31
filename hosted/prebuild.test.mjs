@@ -46,7 +46,9 @@ test('a fixture build keeps the game, catalogue and artwork off the public CDN',
   assert(!/(?:src|href)="\//.test(html))
   for(const [,url] of html.matchAll(/(?:src|href)="(https:\/\/assets[.]example[.]org\/[^"]+)"/g))assert(urls.has(url))
   const modules=Array.from(html.matchAll(/rel="modulepreload" href="([^"]+)"/g),m=>m[1])
-  assert.deepEqual(modules.sort(),[...urls].filter(url=>url.endsWith('.mjs')).sort())
+  const stage=html.match(/<script type="module" src="([^"]+\/world.mjs)"/)[1]
+  assert(html.indexOf(stage)<html.indexOf('/play.js'))
+  assert.deepEqual([...modules,stage].sort(),[...urls].filter(url=>url.endsWith('.mjs')).sort())
   assert(!html.includes('/neoprint.js'))
   assert.match(html,/<img src="[^"]+\/title.webp"[^>]+fetchpriority="high"/)
   assert.match(html,/<button id="count"[^>]+aria-label="Open fan registry"/)
@@ -61,6 +63,15 @@ test('a fixture build keeps the game, catalogue and artwork off the public CDN',
   assert.equal(personal.headers['Cache-Control'],'private, no-store')
   assert.equal(personal.headers['Cloudflare-CDN-Cache-Control'],undefined)
   const {headers}=routes[1]
+  const inline=html.match(/<script>([^]*?)<\/script>/)[1]
+  assert(html.indexOf(inline)<html.indexOf('rel="stylesheet"'))
+  assert(html.indexOf(inline)<html.indexOf('type="module"'))
+  const hashSource="'sha256-"+createHash('sha256').update(inline).digest('base64')+"'"
+  for(const route of routes.slice(0,3)){
+    const scripts=route.headers['Content-Security-Policy'].split(';').find(part=>part.includes('script-src'))
+    assert(scripts.includes(hashSource))
+    assert(!scripts.includes("'unsafe-inline'"))
+  }
   assert.equal(routes[1].src,'^/$')
   assert.equal(headers['Cache-Control'],'public, max-age=0, must-revalidate')
   assert.equal(headers['Cloudflare-CDN-Cache-Control'],'public, max-age=86400')

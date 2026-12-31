@@ -79,3 +79,80 @@ export function arrange(w,h,n,fan,blocks){
   }
   return places
 }
+
+// A square spiral grows outwards without changing any existing coordinates.
+// Both directions take constant time, including a direct jump to a shared fan.
+export function seat(id){
+  if(id===1)return {x:0,y:0}
+  const r=Math.ceil((Math.sqrt(id)-1)/2)
+  const k=(2*r+1)**2-id
+  if(k<2*r)return {x:r-k,y:-r}
+  if(k<4*r)return {x:-r,y:k-3*r}
+  if(k<6*r)return {x:k-5*r,y:r}
+  return {x:r,y:7*r-k}
+}
+export function fanAt(x,y){
+  const r=Math.max(Math.abs(x),Math.abs(y))
+  const k=y===-r?r-x:x===-r?3*r+y:y===r?5*r+x:7*r-y
+  return (2*r+1)**2-k
+}
+// The opening script uses this same grid before the full scene is ready.
+export function viewGrid(w,h){
+  const pitch=Math.sqrt(w*h/25)
+  const cells=length=>Math.max(3,Math.min(Math.round(length/pitch),10))
+  return [cells(w),cells(h),Number(h>w*1.18)]
+}
+
+export function grid(total,[width,height,tall]){
+  const small=total<=24
+  const side=small?1:Math.ceil(Math.sqrt(total))
+  const low=-Math.floor((side-1)/2)
+  const cols=Math.min(width,side-1),rows=Math.min(height,side-1)
+  const normalize=n=>n-side*Math.floor((n-low)/side)
+  function center(id){
+    if(small)return {x:0,y:0}
+    const p=seat(id||1)
+    // Keep the requested face clear of the motor, or below it on a phone.
+    const column=Math.floor(cols*.26-.5)
+    const row=tall?Math.floor(rows*.8):Math.floor(rows*.5)
+    return {x:p.x+cols/2-column-.5,y:p.y+rows/2-row-.5}
+  }
+  return {small,side,cols,rows,normalize,center}
+}
+
+export function initialSeats(total,id,view){
+  const ids=[id]
+  const {small,cols,rows,normalize,center}=grid(total,view)
+  if(small){
+    for(let i=1;i<=total&&ids.length<8;i++)if(i!==id)ids.push(i)
+  }else{
+    // Start on both flanks, away from the title, controls and motor.
+    const camera=center(id)
+    const left=Math.round(camera.x-cols/2+.5),top=Math.round(camera.y-rows/2+.5)
+    for(let inset=0;inset<cols/2;inset++){
+      for(let y=1;y<rows;y++)for(const x of [inset,cols-1-inset]){
+        const next=fanAt(normalize(left+x),normalize(top+y))
+        if(next<=total&&!ids.includes(next))ids.push(next)
+        if(ids.length===8)return ids
+      }
+    }
+  }
+  return ids
+}
+
+// Keep the full housing clear, including the wider foot below the grille.
+export function fanBounds({x,y,d,model}){
+  return {x,y,r:d*Math.max(.52,parseFloat(model.grille)/200||0),
+    halfW:d*.41,bottom:d*((model.tall?1.5:4/3)-model.axis)}
+}
+
+export function fanGap(x,y,box){
+  const dx=Math.abs(x-box.x),dy=y-box.y
+  return Math.min(Math.hypot(dx,dy)-box.r,Math.max(dx-box.halfW,-dy,dy-box.bottom))
+}
+
+// Keep the whole bitmap outside the housing even as a portrait rotates.
+export function portraitLimit(x,y,d,sprite,bounds){
+  const radius=d*.5*Math.hypot(sprite.width,sprite.height)/Math.max(sprite.width,sprite.height)
+  return fanGap(x,y,bounds)/radius
+}

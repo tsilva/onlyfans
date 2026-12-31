@@ -70,36 +70,23 @@ export function retainPortraits(entries,seats,limit=8*1024*1024){
   }
 }
 
-// Only request faces that survived clipping and occlusion this frame.
-// Discard unstarted work when the camera moves.
-export function portraitRequests(drawn,entries,priority,slots){
-  const ids=[]
-  for(const id of [...priority,...drawn]){
-    if(ids.length>=slots)break
-    if(drawn.has(id)&&!entries.has(id)&&!ids.includes(id))ids.push(id)
-  }
-  return ids
+// Rank neighbouring seats by distance to the viewport, looking one seat
+// ahead in the direction of travel. Never walk the full register.
+export function nearbyPortraits(seats,w,h,sx,sy,dx,dy){
+  const speed=Math.hypot(dx,dy)||1
+  const x=w/2+sx*dx/speed,y=h/2+sy*dy/speed
+  const distance=a=>Math.max(0,Math.abs(a.x-x)-w/2)/sx+Math.max(0,Math.abs(a.y-y)-h/2)/sy
+  return new Set(seats.sort((a,b)=>distance(a)-distance(b)).map(a=>a.id))
 }
 
-// Only reloads inherit the previous document's public view label. A new
-// tab may receive a copy of sessionStorage, but must get its own label.
-// This is never the owner cookie, session ID or channel used for commands.
-export function sessionView(reload,storage){
-  const key='fan-view'
-  let id
-  function remember(viewId){
-    id=viewId
-    try{if(id)storage?.setItem(key,id)}catch{/* Reuse in this document only. */}
+// Keep speculative work out of a visible batch so it can't delay painting.
+export function portraitRequests(drawn,entries,priority,slots,nearby){
+  const ids=[],candidates=drawn.size?[...priority,...drawn]:nearby??[]
+  for(const id of candidates){
+    if(ids.length>=slots)break
+    if((!drawn.size||drawn.has(id))&&!entries.has(id)&&!ids.includes(id))ids.push(id)
   }
-  try{
-    if(reload){
-      const saved=storage?.getItem(key)
-      // A hard reload can interrupt even the first session response.
-      if(saved&&/^[a-f0-9-]{36}$/.test(saved))id=saved
-      else if(storage&&crypto.randomUUID)remember(crypto.randomUUID())
-    }else storage?.removeItem(key)
-  }catch{/* Storage may be disabled. */}
-  return {url:()=>id?'/events?view='+id:'/events',remember}
+  return ids
 }
 
 // Only a held control or a running animation needs another timed reply.
@@ -247,6 +234,18 @@ export function viewConnection(connect,drop,{
     },
     leave(){hidden=true;stopChecking();close()}
   }
+}
+
+// Opening and interactive reads share the same single-image and batch formats.
+export async function readPortraits(response,count){
+  if(!response?.ok)throw Error('Missing artwork')
+  if(count>1)return portraitFrames(await response.arrayBuffer(),count)
+  return [{blob:await response.blob(),flip:response.headers.has('X-Flip'),
+    decoration:JSON.parse(response.headers.get('X-Decoration'))}]
+}
+
+export async function decodePortrait({blob,flip,decoration}){
+  return {image:await createImageBitmap(blob),flip,decoration}
 }
 
 // Each frame carries a flip flag, two big-endian sizes, optional JSON and a WebP.
