@@ -1470,6 +1470,47 @@ test('only active controls and timed scenes need repeated state checks',async t=
   assert.deepEqual(calls,['close','idle'])
 })
 
+test('command replies replace a scheduled check and fall back only for older servers',async t=>{
+  let delay=2000
+  const {view,calls,tick}=fixtureView(t,{interval:()=>delay})
+  await view.visibility(false)
+  await tick(0)
+  calls.length=0
+  delay=0
+  view.commandReply()({})
+  await tick(5000)
+  assert.deepEqual(calls,['update'])
+  view.commandReply()()
+  await tick(0)
+  assert.deepEqual(calls,['update','sync','update'])
+  delay=700
+  view.commandReply()({})
+  await tick(699)
+  assert.equal(calls.at(-2),'update')
+  await tick(1)
+  assert.deepEqual(calls.slice(-3),['update','sync','update'])
+})
+
+test('paused and replaced views discard late command replies',async t=>{
+  const {view,calls,tick}=fixtureView(t)
+  await view.visibility(false)
+  await tick(0)
+  const beforePause=view.commandReply()
+  view.playback(false)
+  assert.equal(view.commandReply(),undefined)
+  view.playback(true)
+  await tick(0)
+  const beforeClose=view.commandReply()
+  await view.visibility(true)
+  await view.visibility(false)
+  await tick(0)
+  calls.length=0
+  beforePause({})
+  beforeClose({})
+  await tick(5000)
+  assert.deepEqual(calls,[])
+})
+
 test('hidden views abort opening and ignore late game responses',async t=>{
   const opening=Promise.withResolvers(),reply=Promise.withResolvers()
   let signal

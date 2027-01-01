@@ -114,7 +114,7 @@ export async function admit(db,bucket,owner,now){
   return result.rows[0].hits<=12
 }
 
-export async function player(db,owner,create,syncChannel,lastCount){
+export async function player(db,owner,create,selectNearby,lastCount){
   if(create)await db.query('INSERT INTO fan_game.players(owner,seed) VALUES ($1,$2) ON CONFLICT DO NOTHING',
     [owner,randomBytes(4).readUInt32LE()])
   // Wait for this player's previous transition before reading their claim.
@@ -122,8 +122,8 @@ export async function player(db,owner,create,syncChannel,lastCount){
     (SELECT json_object_agg(item,step) FROM fan_game.interactions WHERE owner=$1) AS steps
     FROM fan_game.players WHERE owner=$1 FOR UPDATE`,[owner])).rows[0]
   if(!row)return
-  if(create||syncChannel){
-    const ids=row.session?.tabs[syncChannel]?.nearby??[]
+  if(create||selectNearby){
+    const ids=selectNearby?.(row.session)??[]
     // Take the register and count from the same snapshot. Unchanged counts
     // only need the indexed count, even for a large register.
     const {rows:[current]}=await db.query(`SELECT total,

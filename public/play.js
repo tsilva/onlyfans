@@ -864,20 +864,31 @@ function updateOwner(state){
 }
 let connection,channel,queue=Promise.resolve(),presenterTimer,view=0
 // Serialize visibility, display receipts and motor transitions for this tab.
-function command(action){
+function command(action,body){
   const current=channel
   if(!current)return
   queue=queue.then(async()=>{
     if(channel!==current)return
     const headers={'X-Play':current}
-    if(action==='sync')headers['X-Population']=String(total)
+    const nearby=action==='nearby'
+    const reply=nearby||action==='stop'?connection.commandReply():undefined
+    if(nearby&&!reply)return
+    if(action==='sync'||reply)headers['X-Population']=String(total)
     const response=await fetch(base+action,{
-      method:'POST',headers,keepalive:action!=='sync',signal:AbortSignal.timeout(5000)
+      method:'POST',headers,body,keepalive:action!=='sync'&&!nearby,signal:AbortSignal.timeout(5000)
     })
+    if(nearby&&response.status===429){
+      if(channel===current)connection.refresh()
+      return
+    }
     if(!response.ok)throw Error()
     if(channel!==current)return
     if(action==='start')connection.refresh(2000)
-    if(action==='stop')connection.refresh()
+    if(reply){
+      const data=response.status===200?await response.json():undefined
+      reply(data)
+      return true
+    }
     if(response.status===200)return response.json()
     if(action.startsWith('read/'))return true
   }).catch(()=>{
@@ -1154,15 +1165,8 @@ function listenNearby(){
     const current=channel
     listenPending=true
     try{
-      const response=await fetch(base+'nearby',{
-        method:'POST',headers:{'X-Play':current},body:ids,signal:AbortSignal.timeout(5000)
-      })
-      if(response.ok&&current===channel){
-        listening=ids
-        connection.refresh()
-      }
-    }catch{/* Retry the current neighbourhood after a connection loss. */}
-    finally{
+      if(await command('nearby',ids)&&current===channel)listening=ids
+    }finally{
       listenPending=false
       if(current!==channel||ids!==[...byId.keys()].join(','))listenNearby()
     }

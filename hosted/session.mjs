@@ -15,8 +15,23 @@ export function sessions(pool,data,store,guard,clock){
     return transaction(pool,async db=>{
       const opening=action==='open'
       if(opening)requireState(await admit(db,store.digest('address',input),owner,clock()),429)
-      const syncing=action==='sync'
-      const row=await player(db,owner,opening,syncing?channel:null,syncing?input:null)
+      const combined=(action==='nearby'||action==='stop')&&input?.population!==undefined
+      const syncing=action==='sync'||combined
+      let ids
+      if(action==='nearby'){
+        ids=(combined?input.text:input).split(',').map(Number)
+        requireState(ids.length<=144&&ids.every(id=>Number.isSafeInteger(id)&&id>0&&id<=2147483647),400)
+      }
+      // Choose the new viewport under the lock, before querying any messages.
+      function selectNearby(s){
+        const now=clock()
+        requireState(s&&s.live.sid===sid&&now-s.last<=sessionLifetime)
+        const tab=s.tabs[channel]
+        requireState(tab,403)
+        if(ids)requireState(!(tab.readAt>now),429)
+        return ids??tab.nearby
+      }
+      const row=await player(db,owner,opening,syncing?selectNearby:null,combined?input.population:syncing?input:null)
       const now=clock()
       requireState(row)
       let s=row.session
@@ -49,13 +64,7 @@ export function sessions(pool,data,store,guard,clock){
         requireState(tab,403)
         tab.until=now+playLease
         if(action==='close')delete s.tabs[channel]
-        else if(syncing){
-          if(roster)tab.events.roster=roster
-          if(row.id&&data.screens?.some(s=>s.program?.mail))tab.events.mailbox=play.mailbox()
-          result={total:row.total,nearby:row.nearby,events:tab.events,blown:play.blownMs,message:row.message,username:row.username,
-            id:row.id,visible:tab.visible,blowing:tab.blowing}
-          tab.events={}
-        }else if(action==='pause')tab.visible=tab.blowing=false
+        else if(action==='pause')tab.visible=tab.blowing=false
         else if(action==='resume'){
           tab.visible=true
           tab.events={sync:state()}
@@ -70,8 +79,6 @@ export function sessions(pool,data,store,guard,clock){
           requireState(tab.visible,409)
           play.shown(action.slice(6))
         }else if(action==='nearby'){
-          const ids=input.split(',').map(Number)
-          requireState(ids.length<=144&&ids.every(id=>Number.isSafeInteger(id)&&id>0&&id<=2147483647),400)
           requireState(!(tab.readAt>now),429)
           tab.readAt=now+100
           tab.nearby=ids
@@ -128,7 +135,14 @@ export function sessions(pool,data,store,guard,clock){
             for(const t of Object.values(s.tabs))t.events.ownership={id,allocation:allocation(),total}
             result={id}
           }
-        }else requireState(false)
+        }else requireState(action==='sync')
+        if(syncing){
+          if(roster)tab.events.roster=roster
+          if(row.id&&data.screens?.some(s=>s.program?.mail))tab.events.mailbox=play.mailbox()
+          result={total:row.total,nearby:row.nearby,events:tab.events,blown:play.blownMs,message:row.message,username:row.username,
+            id:row.id,visible:tab.visible,blowing:tab.blowing}
+          tab.events={}
+        }
       }
       s.live=play.liveSession()
       const progress=play.snapshot()

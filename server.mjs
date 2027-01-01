@@ -82,6 +82,15 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
     const ids=preview?Array.from({length:Math.min(preview,size)},(_,i)=>i+1):crowd.roster()
     return {size,ids}
   }
+  function snapshot(s,peer,count){
+    const events=peer.events,total=s.preview||crowd.total
+    peer.events={}
+    if(s.play.id&&data.screens?.some(s=>s.program?.mail))events.mailbox=s.play.mailbox()
+    if(Number(count)!==total)events.roster=registry(s.preview)
+    return {events,total,visible:peer.visible,blowing:peer.blowing,blown:s.play.blownMs,id:s.play.id,
+      message:s.preview?'':crowd.message(s.play.id),username:s.preview?'':crowd.username(s.play.id),
+      nearby:peer.nearby?crowd.messages(peer.nearby):[]}
+  }
   function advance(s,now){
     if(settleViews(s.play,[...s.peers.values()],s.last,now)){
       s.dirty=true
@@ -189,6 +198,8 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
       const s=route&&sessions.get(route[1])
       if(!s||!s.preview&&(!cookie||cookie!==s.cookie)||query!==undefined)return finish(404)
       const action=route[2]
+      const count=req.headers['x-population']
+      const combined=count!==undefined&&(action==='stop'||action==='nearby')
       if(req.method==='POST'){
         const peer=s.peers.get(req.headers['x-play'])
         if(!peer)return finish(403)
@@ -208,19 +219,14 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
           s.peers.delete(peer.channel)
           return finish(204)
         }
-        if(action==='sync'){
-          if(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)!==0)return finish(400)
-          const count=req.headers['x-population']
+        if(action==='sync'||combined){
+          if(action!=='nearby'&&(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)!==0))return finish(400)
           if(count!==undefined&&(!/^\d{1,10}$/.test(count)||Number(count)>2147483647))return finish(400)
-          advance(s,now)
-          peer.until=now+playLease
-          const events=peer.events,total=s.preview||crowd.total
-          peer.events={}
-          if(s.play.id&&data.screens?.some(s=>s.program?.mail))events.mailbox=s.play.mailbox()
-          if(Number(count)!==total)events.roster=registry(s.preview)
-          return json({events,total,visible:peer.visible,blowing:peer.blowing,blown:s.play.blownMs,id:s.play.id,
-            message:s.preview?'':crowd.message(s.play.id),username:s.preview?'':crowd.username(s.play.id),
-            nearby:peer.nearby?crowd.messages(peer.nearby):[]})
+          if(action==='sync'){
+            advance(s,now)
+            peer.until=now+playLease
+            return json(snapshot(s,peer,count))
+          }
         }
       }
       if(req.method==='POST'&&action==='claim'){
@@ -281,10 +287,16 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
         if(action==='nearby'){
           // A viewport spans at most ten rows and columns plus a one-seat border.
           const ids=body.split(',').map(Number)
-          if(ids.length>144||ids.some(id=>!Number.isSafeInteger(id)||id<1))return finish(400)
+          if(ids.length>144||ids.some(id=>!Number.isSafeInteger(id)||id<1||id>2147483647))return finish(400)
           if(clock()<peer.nextRead)return finish(429)
           peer.nextRead=clock()+100
           peer.nearby=ids
+          if(combined){
+            const at=clock()
+            advance(s,at)
+            peer.until=at+playLease
+            return json(snapshot(s,peer,count))
+          }
         }else{
           const id=s.play.id,rename=action==='username'
           const value=rename?usernameText(body,id):messageText(body)
@@ -326,6 +338,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
         }else{
           peer.blowing=action==='start'&&!s.play.busy
           if(action==='stop'&&!s.play.id)checkpoint(s)
+          if(combined)return json(snapshot(s,peer,count))
         }
         return finish(204)
       }

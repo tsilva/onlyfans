@@ -115,6 +115,22 @@ export function viewConnection(connect,drop,{
     due=at
     timer=schedule(read,ms)
   }
+  // The command queue calls this at dispatch, after earlier replies have settled.
+  function commandReply(){
+    const current=active,reading=generation
+    if(!current?.ready||!playing||hidden||paused)return
+    if(!pending)clearUpdate()
+    return data=>{
+      if(active!==current||reading!==generation||!playing||hidden||paused)return
+      if(!data)return refresh() // A previous release acknowledges with 204.
+      last=now()
+      update(data)
+      retryDelay=2000
+      const delay=interval()
+      if(delay&&!pending)refresh(delay)
+      return true
+    }
+  }
   async function read(){
     timer=undefined
     const current=active,reading=generation
@@ -201,7 +217,7 @@ export function viewConnection(connect,drop,{
     }
   }
   return {
-    activity,refresh,failed,
+    activity,refresh,failed,commandReply,
     playback(visible,opening=false){
       if(playing!==visible){
         playing=visible

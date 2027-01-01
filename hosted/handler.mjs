@@ -84,11 +84,13 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
       if(req.method==='POST'){
         const channel=req.headers['x-play']
         requireState(uuid.test(channel),403)
-        if(action==='sync'){
-          requireState(!req.headers['transfer-encoding']&&Number(req.headers['content-length']??0)===0,400)
-          const count=req.headers['x-population']
+        const count=req.headers['x-population']
+        if(action==='sync'||count!==undefined&&(action==='stop'||action==='nearby')){
           requireState(count===undefined||/^\d{1,10}$/.test(count)&&Number(count)<=2147483647,400)
-          return json(await update(sid,channel,'sync',count===undefined?null:Number(count)))
+          if(action!=='nearby')requireState(!req.headers['transfer-encoding']&&Number(req.headers['content-length']??0)===0,400)
+          const population=count===undefined?null:Number(count)
+          const input=action==='sync'?population:{population,text:action==='nearby'?await body(req,3000):undefined}
+          return json(await update(sid,channel,action,input))
         }
         if(action==='device'){
           const device=await body(req,32)
