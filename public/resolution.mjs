@@ -72,13 +72,13 @@ export function retainPortraits(entries,seats,limit=8*1024*1024){
 
 // Rank neighbouring seats by distance to the viewport, looking one seat
 // ahead in the direction of travel. Never walk the full register.
-export function nearbyPortraits(seats,w,h,sx,sy,dx,dy,registry){
-  const speed=Math.hypot(dx,dy)||1
+export function nearbyPortraits(seats,w,h,sx,sy,dx,dy){
+  // The draw loop supplies visible seats. Only movement warrants lookahead.
+  const speed=Math.hypot(dx,dy)
+  if(!speed)return null
   const x=w/2+sx*dx/speed,y=h/2+sy*dy/speed
   const distance=a=>Math.max(0,Math.abs(a.x-x)-w/2)/sx+Math.max(0,Math.abs(a.y-y)-h/2)/sy
-  // After visible demand, warm the first two unlocked rows on arrival.
-  // Panning continues to prioritise the direction of travel.
-  const ids=new Set(registry?.slice(0,8).filter(Boolean))
+  const ids=new Set()
   for(const seat of seats.sort((a,b)=>distance(a)-distance(b)))ids.add(seat.id)
   return ids
 }

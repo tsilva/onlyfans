@@ -362,8 +362,7 @@ function refreshHeads(reset=false,dx=0,dy=0){
   // The simulation already covers one extra row. In the all-faces preview
   // prepare a second row without adding physics or subscriptions for it.
   nearby=map.small||navigator.connection?.saveData?null:
-    nearbyPortraits(debug&&total===registry.size?map.visible(camera,2):seats,W,H,map.sx,map.sy,dx,dy,
-      dx||dy?undefined:registry?.ids)
+    nearbyPortraits(debug&&total===registry.size?map.visible(camera,2):seats,W,H,map.sx,map.sy,dx,dy)
   trimPortraits()
 }
 function pointAt(id){
