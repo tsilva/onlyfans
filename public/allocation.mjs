@@ -30,6 +30,7 @@ file.onclose=()=>{
   reading?.abort()
   find.onclick=null
   file.querySelector('.model-art')?.remove()
+  file.querySelector('canvas')?.remove()
   mug.hidden=false
   mug.removeAttribute('src')
   fileName.textContent=identity.textContent=bio.textContent=''
@@ -39,7 +40,7 @@ export function presenterFile(profile,src){
   fillFile(profile)
   openFile(src,profile.label??'')
 }
-async function fanFile(src,id,label,mine,go){
+async function fanFile(src,id,label,mine,go,canvas){
   reading?.abort()
   find.hidden=false
   find.textContent=mine?'Edit name & message':'Find in crowd'
@@ -49,7 +50,11 @@ async function fanFile(src,id,label,mine,go){
     go(id)
   }
   fillFile({name:label,identity:'Retrieving file…',bio:''})
-  openFile(src,label,mine)
+  const picture=document.createElement('canvas')
+  picture.dataset.fan=id
+  picture.width=picture.height=1
+  if(canvas.width>1)copyFace(picture,canvas)
+  openFile(picture,label,mine)
   reading=new AbortController()
   const {signal}=reading
   try{
@@ -126,14 +131,56 @@ function observeArt(img,src){
   img.dataset.src=src
   lazy.observe(img)
 }
+
+// The crowd already owns decoded portraits and in-flight requests. Keep
+// canvas backing stores only for the rows in and just outside the viewport.
+const cards=new Map()
+let visibleCards
+function copyFace(canvas,image){
+  canvas.width=image.width
+  canvas.height=image.height
+  canvas.getContext('2d').drawImage(image,0,0)
+}
+const cardObserver=new IntersectionObserver(entries=>{
+  for(const {target,isIntersecting} of entries){
+    if(!target.isConnected)continue
+    const id=Number(target.dataset.fan)
+    if(isIntersecting)cards.set(id,target)
+    else if(cards.get(id)===target){
+      cards.delete(id)
+      target.width=target.height=1
+    }
+  }
+  visibleCards=undefined
+},{root:sheets,rootMargin:globalThis.navigator?.connection?.saveData?'0px':'140px 0px'})
+function clearSheets(){
+  lazy.disconnect()
+  cardObserver.disconnect()
+  cards.clear()
+  visibleCards=undefined
+  sheets.replaceChildren()
+}
+export function registryPortraits(portraits){
+  if(!visibleCards)visibleCards=new Set(cards.keys())
+  for(const [id,canvas] of cards){
+    if(canvas.width>1)continue
+    const image=portraits.get(id)?.image
+    if(!image)continue
+    copyFace(canvas,image)
+    if(file.open){
+      const picture=file.querySelector('canvas')
+      if(picture?.dataset.fan===String(id))copyFace(picture,image)
+    }
+  }
+  return visibleCards
+}
 // The opening snapshot supplies the slot order before the count becomes clickable.
 export function roster(base,mine,{size,ids},handle,go,collection=[]){
   const message=$('.recruit>span')
   message.hidden=!message.textContent||ids.length===size
   if(sheets.dataset.base!==base){
     sheets.dataset.base=base
-    lazy.disconnect()
-    sheets.replaceChildren()
+    clearSheets()
   }
   while(sheets.childElementCount>size+collection.length)sheets.lastElementChild.remove()
   const slots=Array.from({length:size},(_,i)=>{
@@ -151,12 +198,19 @@ export function roster(base,mine,{size,ids},handle,go,collection=[]){
     const button=document.createElement('button'),label=document.createElement('small')
     if(id){
       button.dataset.fan=id
-      const img=new Image()
-      img.alt=''
-      button.append(img)
-      observeArt(img,base+'portrait/'+id)
+      const canvas=document.createElement('canvas')
+      canvas.dataset.fan=id
+      canvas.width=canvas.height=1
+      canvas.setAttribute('aria-hidden','true')
+      button.append(canvas)
+      // Start the first two rows without waiting for layout and intersection.
+      if(i<8){
+        cards.set(id,canvas)
+        visibleCards=undefined
+      }
+      cardObserver.observe(canvas)
       button.classList.toggle('mine',mine===id)
-      button.onclick=()=>fanFile(img.dataset.src,id,handle(id),button.classList.contains('mine'),go)
+      button.onclick=()=>fanFile(base+'portrait/'+id,id,handle(id),button.classList.contains('mine'),go,canvas)
       button.setAttribute('aria-haspopup','dialog')
       button.setAttribute('aria-label',description)
       label.textContent=caption
@@ -176,13 +230,20 @@ export function roster(base,mine,{size,ids},handle,go,collection=[]){
   for(const [i,slot] of slots.entries()){
     const old=sheets.children[i]
     if(!old)sheets.append(slot)
-    else if(old!==slot)old.replaceWith(slot)
+    else if(old!==slot){
+      if(old.dataset.fan){
+        cardObserver.unobserve(old.firstElementChild)
+        const id=Number(old.dataset.fan)
+        if(cards.get(id)===old.firstElementChild)cards.delete(id)
+        visibleCards=undefined
+      }
+      old.replaceWith(slot)
+    }
   }
 }
 register.onclose=()=>{
   if(register.open)return
-  lazy.disconnect()
-  sheets.replaceChildren()
+  clearSheets()
 }
 $('#roster .dismiss').onclick=$('#roster .close').onclick=()=>register.close()
 $('#assignment .dismiss').onclick=()=>notice.close()
@@ -363,6 +424,35 @@ function cancel(){
   attempt=null
   retry.hidden=true
 }
+async function checkDevice(view,identify){
+  const check=view.check=new AbortController()
+  const {signal}=check
+  // Keep the game playable even when the browser stalls collecting a fingerprint.
+  const timeout=setTimeout(()=>{
+    check.abort()
+    finish()
+  },5000)
+  function finish(){
+    clearTimeout(timeout)
+    if(session!==view||!view.check)return
+    view.check=null
+    progress(view.blown)
+  }
+  try{
+    const device=await identify()
+    if(signal.aborted)return
+    view.device=device
+    const response=await fetch(view.base+'device',{
+      method:'POST',headers:{'X-Play':view.channel},body:device,signal
+    })
+    if(response.ok){
+      const {duplicate}=await response.json()
+      if(!signal.aborted)view.duplicate=duplicate===true
+    }
+  }catch{
+    // The verified claim still enforces uniqueness if the early lookup fails.
+  }finally{finish()}
+}
 async function claim(){
   cancel()
   const current=attempt=new AbortController()
@@ -370,7 +460,7 @@ async function claim(){
   status.textContent='Checking your application…'
   const timeout=setTimeout(()=>current.abort(),120000)
   try{
-    const [device,token]=await Promise.all([deviceId(),tokenFor(session.info,signal)])
+    const [device,token]=await Promise.all([session.device??deviceId(),tokenFor(session.info,signal)])
     const response=await fetch(session.base+'claim',{
       method:'POST',headers:{'X-Play':session.channel},body:JSON.stringify({device,token}),signal
     })
@@ -386,19 +476,26 @@ async function claim(){
 retry.onclick=claim
 export function progress(blown){
   if(!session?.info?.goal)return
+  session.blown=blown
+  if(session.check)return
+  application.hidden=false
   meter.value=blown
-  meter.hidden=blown>=meter.max
-  if(session.info.duplicate){
+  meter.hidden=session.duplicate||blown>=meter.max
+  if(session.duplicate){
     status.textContent='This device already has a face. Use the original browser to manage it, or keep playing here.'
   }else if(!meter.hidden){
     const seconds=Math.ceil((meter.max-blown)/1000)
     status.textContent=blown?seconds+'s until we check your application':'One face per device. Blow for '+seconds+'s to apply.'
   }else if(!attempt&&!document.hidden)claim()
 }
-export function applicationState(base,channel,info,refresh){
-  if(session?.channel!==channel||!info?.goal||info.duplicate)cancel()
-  session={base,channel,info,refresh}
-  application.hidden=!info?.goal
+export function applicationState(base,channel,info,refresh,identify=deviceId){
+  if(!session||session.channel!==channel||!info?.goal||info.duplicate){
+    session?.check?.abort()
+    cancel()
+    session={base,channel,info,refresh,duplicate:info?.duplicate,blown:info?.blown}
+    application.hidden=true
+    if(info?.goal&&!info.duplicate)checkDevice(session,identify)
+  }else session.info=info
   if(info?.goal){
     meter.max=info.goal
     progress(info.blown)

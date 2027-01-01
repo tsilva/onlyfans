@@ -394,7 +394,7 @@ dialog .stamp{white-space:pre-line}
 @media(max-height:499px){
   #profile{padding:1em}
   .file-body{gap:1em;padding:.5em 0}
-  .file-body .mug>img,.file-body .model-art{width:min(20vw,22dvh)}
+  .file-body .mug>:is(img,canvas),.file-body .model-art{width:min(20vw,22dvh)}
   #file-name{font-size:1.55em}
 }
 .sheets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5em;min-height:min(7em,49dvh);max-height:49dvh;overflow:auto;overscroll-behavior:contain;padding:.35em .25em;margin:0 0 .85em;align-content:start}
@@ -402,7 +402,8 @@ dialog .stamp{white-space:pre-line}
 .sheets button:disabled{background:#a78a5421;cursor:default;box-shadow:none;border-style:dashed;color:#6b553b}
 .sheets button.mine,#profile .mug.mine{background:#ffce48;border-color:var(--ink)}
 .sheets button:enabled:hover{rotate:-3deg;background:white}
-.sheets button>:is(img,svg){aspect-ratio:1;object-fit:contain}
+.sheets button>:is(canvas,svg){aspect-ratio:1;object-fit:contain}
+.sheets canvas,.mug canvas{display:block;width:100%;pointer-events:none}
 .sheets button>svg{opacity:.7}
 .model-art{display:grid;place-items:center;aspect-ratio:1}
 .model-art .prop{width:70%}
@@ -415,7 +416,7 @@ dialog .stamp{white-space:pre-line}
 #profile .mug{max-width:100%}
 #assignment{width:min(86vw,24em)}
 .mug{background:var(--ivory);border:1px solid #7d44225c;box-shadow:2px 3px 1px #68472850;width:fit-content;margin:1em auto;rotate:4deg;padding:.3em .6em}
-.mug>img{width:min(9em,25dvh);aspect-ratio:1;object-fit:contain;filter:var(--shadow)}
+.mug>:is(img,canvas){width:min(9em,25dvh);aspect-ratio:1;object-fit:contain;filter:var(--shadow)}
 .mug strong{display:block;padding:.36em 0 .1em}
 #assignment .body{text-wrap:pretty}
 #assignment .body p{text-align:center}

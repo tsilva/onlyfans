@@ -47,7 +47,9 @@ On reload, the browser reuses a random view label from session storage. The serv
 
 ### Duplicate and bot checks
 
-During verification the browser loads the locally served Neoprint module. Only its `crossBrowserId` goes to the game server, alongside a Turnstile response. The server stores a domain-separated, salted device digest for each successful new assignment. A matching digest prevents a second unlock indefinitely. The visitor can still play and browse the roster. Older claims have no device record. Fingerprints can change, collide or be spoofed. A matching fingerprint never restores a player.
+When the game opens without a recognized owner cookie, the browser loads Neoprint and sends only its `crossBrowserId` to the game server for a duplicate check. The countdown stays hidden during the check. A match displays the existing-face notice and skips the application. The visitor can still play and browse the roster. Owners and previews skip this check.
+
+If the lookup fails or takes more than five seconds, the usual application flow remains available. A claim requires both a device ID and a Turnstile response. The server checks uniqueness again at assignment and stores a domain-separated, salted device digest for each successful new assignment. A matching digest prevents a second unlock indefinitely. Older claims have no device record. Fingerprints can change, collide or be spoofed. A matching fingerprint never restores a player.
 
 For private catalogues, configure a managed Cloudflare Turnstile widget for the serving hostname. Supply these settings through the approved environment before startup.
 
@@ -73,15 +75,23 @@ Only sample mode supports numeric `?preview=` links. The [temporary debug mode](
 
 Use the [fictional sample](sample/catalogue.json) and [validator](catalogue.mjs) for the data format. Keep real text, artwork, audio, rules, ordering and authoring notes private. The server interprets the catalogue. Browser responses must explicitly select currently authorized fields. Never serialize whole catalogue records or prefetch future content.
 
-Keep letter paragraphs as plain text in `lines`. Assignment letters, inbox messages and notes can include an optional `emphasis` object with `bold`, `italic` and `underline` arrays. Each entry must match an exact phrase once within the letter, without overlapping another phrase. Include the whole `{id}` placeholder when styling a number. The sample inbox shows all three styles.
+Keep letter paragraphs as plain text in `lines`. Assignment letters, inbox messages and notes can include an optional `emphasis` object with `bold`, `italic` and `underline` arrays. Each entry must match an exact phrase once within the letter, without overlapping another phrase. Include the whole placeholder when styling it. The sample inbox shows all three styles.
+
+In notes, `{id}` inserts the number at issue time. Use `{username|Patron}` for the current public handle, including the leading `@`. The game uses the generated handle when no custom name is set and the text after `|` before a number is assigned.
 
 An optional `priorityLetter` uses the same format as an inbox entry. It occupies the first unread position when a visitor encounters it. Keep it in place once published. Append subsequent letters to `inbox`.
 
+To withdraw an ordinary inbox letter, remove the entry and add its original one-based position to `retiredMail`. List positions in increasing order, counting earlier withdrawals but excluding priority and earned mail. Never reuse a retired position. Release reader support before publishing withdrawals. Saved receipts keep their original numbers while the inbox and unread badge omit the withdrawn entries.
+
 Use `/typesetter` in the sample to try a standalone text screen. Type `proof` and press Enter. Up and Down recall input, Ctrl+C cancels a line, and `exit` returns to the game. This standalone sample keeps input in the page. Text screens never execute operating system commands. Each `screens` entry defines one page at a unique lowercase path. Include only presentable text in its banner, boot lines and replies. The server serves each page on demand, outside the shared HTML cache.
 
-An assigned screen may define a private `program` with a unique `id`, a list of `modes` and ordered `rules`. Only command names are available for completion. The server checks each submitted line against the assigned player’s saved progress and returns the selected output and current prompt. The server stores only the greatest milestone reached. A fresh page opens in mode zero. Masked input stays out of command history. Ctrl+C cancels it.
+An assigned screen may define a private `program` with a unique `id`, a list of `modes` and ordered `rules`. The server checks each submitted line against the assigned player’s saved progress and returns the selected output and current prompt. The server stores only the greatest milestone reached. A fresh page opens in mode zero. Masked input stays out of command history. Ctrl+C cancels it.
+
+Tab completes the word at the cursor. With multiple matches it fills their common prefix or lists the choices. Shift+Tab moves focus. Built-ins and public command names are available by default. Set `complete` to true only on rules whose inputs may be suggested at the current prompt and milestone. Masked prompts never offer completions.
 
 Each mode sets a `prompt` and a minimum milestone `from`. Masked modes also set `masked` and a `failure` message. Each rule maps a list of exact inputs in `on` to `text`. Matching ignores case and repeated spaces. Optionally require a `mode` or minimum milestone `from`, set a new milestone `step`, select the `next` mode, or set a line delay `pace` in milliseconds. Only explicitly scoped rules apply to masked input. Keep all private values and progression rules out of the public interface.
+
+An optional `typing` object sets a literal `prefix` and an `interval` of 1 to 1000 milliseconds. Matching lines show the prefix immediately and type the rest with slight variations in speed. Other lines print whole. Press Enter or click the display to finish a reply. Reduced motion skips the animation and pauses.
 
 Set `invalidArguments` on a bare command’s rule to explain unrecognized arguments. Exact matches take priority. The error appears only when the command is available in the current unmasked mode and leaves the mode and milestone unchanged.
 
@@ -93,7 +103,7 @@ One program may append ordered letters to the inbox with `mail`. Each entry has 
 
 Define an `idle` effect with `period` in milliseconds, `effectMp3` and optional `motion`. The primary target replaces this effect with a `sequence` containing a temporary WebP `image`, optional `motion`, `effectMp3`, `lines`, a `close` label and `closeMp3`. Each line uses `text`, a `mirror` flag for the player portrait and an optional `speaker`. Escape or finishing the sequence restores the original art. Audio may require a gesture. A tab remembers its sound setting across screens.
 
-To require an interaction before displaying the text, add a `scene` with a private WebP `src`, descriptive `alt`, an accessible `action` label and an `area` of `[left, top, width, height]` in percentages of the artwork. Clicking or activating that area loads the screen. An optional `scene.frame` references a private WebP surround delivered with that response. Use a nine-slice layout matching the inset and corner proportions in `screen.html`. Keep the center dark and free of lettering so live text stays legible. Back, Escape or `exit` returns to the image and keeps the session until you leave the page.
+To require an interaction before displaying the text, add a `scene` with a private WebP `src`, descriptive `alt`, an accessible `action` label and an `area` of `[left, top, width, height]` in percentages of the artwork. Clicking or activating that area loads the screen. An optional `scene.frame` references a private WebP surround delivered with that response. Use a nine-slice layout matching the inset and corner proportions in `screen.html`. Keep the center dark and free of lettering so live text stays legible. The power switch blanks the display and restores the session when switched on. The sound switch mutes local and incoming keystrokes. Escape or `exit` returns to the image and keeps the session until you leave the page.
 
 Set `scene.requiresFace` to true for an assigned player view. Direct links use the existing browser cookie, even without an open game tab. Visitors without an assignment return home. The server checks artwork and actions separately. Personal scenes can define `dialogues`, each with an `area`, an `action` and nonempty `lines`. Targets brighten on hover, keyboard focus or touch. Activating one requests the selected response and player portrait. Use Tab and Enter to select a target, advance with a click or Enter, and dismiss with Escape. The speaker button on text screens toggles keyboard and scene sounds.
 
@@ -185,9 +195,9 @@ The optional `X-Opening-View` header sends the shared face number or zero, the g
 
 The scene module draws available portraits while the rest of the game loads. The animation reuses the same decoded images. Linked faces and owners wait for their labels. Restart the local server after editing artwork to clear its in-memory thumbnail cache.
 
-In a scrolling crowd the browser then fetches and decodes nearby portraits at low priority, favouring the direction of travel. The full debug crowd looks up to two rows or columns ahead. Data Saver disables prefetching when the browser reports it.
+In a scrolling crowd the browser then fetches nearby portraits at low priority. At rest it gives the first two registry rows priority over other offscreen seats. While scrolling it favours the direction of travel. The full debug crowd looks up to two rows or columns ahead. Data Saver disables background prefetching when the browser reports it.
 
-Servers that advertise batching can send two to four base portraits per private request. The browser allows up to eight portraits in flight with batching and four otherwise. Each seat costs one read credit. A normal hosted batch uses one database statement. Debug batches never access player data. The page keeps the current neighbourhood plus up to 8 MiB of recent decoded base portraits, estimated at four bytes per pixel. Changing sessions clears both base and enlarged portraits. No private artwork goes to persistent browser storage or a shared cache.
+Servers that advertise batching can send two to four base portraits per private request. The browser normally allows up to eight portraits in flight with batching and four otherwise. Opening the registry can start up to two additional batches while crowd requests finish. Cards and profiles reuse the crowd’s decoded portraits and pending requests. Only cards in or near the visible rows keep canvas copies. Each fetched seat costs one read credit. A normal hosted batch uses one database statement. Debug batches never access player data. The page keeps the current neighbourhood plus up to 8 MiB of recent decoded base portraits, estimated at four bytes per pixel. Changing sessions clears both base and enlarged portraits. No private artwork goes to persistent browser storage or a shared cache.
 
 When releasing this protocol change, reload any tab still using the old event stream. On rollback reload tabs again to match the server. Check that the opening request finishes, the motor advances only during play and background tabs stay quiet.
 

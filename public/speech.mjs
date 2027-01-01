@@ -3,10 +3,14 @@ import {clamp} from './layout.mjs'
 export const messageLimit=40
 export const usernameLimit=16
 export const defaultUsername=id=>'fan'+String(id).padStart(3,'0')
+export const displayHandle=(id,name)=>'@'+(name||defaultUsername(id))
 
 // Keep letter text selectable and literal, including any angle brackets.
-export function letterParagraphs({lines=[],emphasis={}},id){
-  const fill=text=>id===undefined?text:text.replaceAll('{id}',id)
+export function letterParagraphs({lines=[],emphasis={}},id,username){
+  const fill=text=>text.replace(/\{id\}|\{username(?:\|([^{}]+))?\}/g,(token,fallback)=>{
+    if(token==='{id}')return id??token
+    return id?displayHandle(id,username):fallback??''
+  })
   return lines.map(line=>{
     const p=document.createElement('p'),marks=[]
     for(const [style,tag] of [['bold','strong'],['italic','em'],['underline','u']]){

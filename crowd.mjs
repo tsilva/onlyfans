@@ -203,6 +203,7 @@ export function openCrowd(dir,portraits,schedule){
     roster(){return revealed.all().map(row=>row.id)},
     unread(id){return Boolean(unread.get(id)?.unread)},
     acknowledge(id){acknowledge.run(id)},
+    hasDevice(device){return Boolean(used.get(fingerprint('device:'+device)))},
     // A cookie is the only credential. In particular, never adopt an old IP
     // claim or return the owner of a matching device to a different browser.
     visit(cookie){

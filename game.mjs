@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {characterProfile,letterBody,mailFor} from './roster.mjs'
+import {characterProfile,letterBody,mailFor,mailPosition} from './roster.mjs'
 
 const step=0x6d2b79f5
 
@@ -195,11 +195,12 @@ export function game(data,id,seed,saved={},first,live,progress){
     get priorityAt(){return priorityAt},
     get messageOffset(){return messageOffset},
     // The badge counts the whole queue. Subjects and bodies still unlock in order.
-    mailbox(){return {messageCount:messageCount(),messageOffset}},
+    mailbox(){return {messageCount:messageCount(),messageOffset:mailPosition(data,messageOffset,priorityAt)}},
     // Receipts are one-based. A retry or a second tab must never skip a letter.
     readMessage(number){
-      if(!Number.isSafeInteger(number)||number<1||number>messageCount()||number>messageOffset+1)return false
-      messageOffset=Math.max(messageOffset,number)
+      if(!Number.isSafeInteger(number)||number<1||number>messageCount()||
+        number>mailPosition(data,messageOffset,priorityAt)+1)return false
+      messageOffset=Math.max(messageOffset,mailPosition(data,number,priorityAt,true))
       return true
     },
     assign(number){id=number},

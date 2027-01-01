@@ -192,6 +192,17 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
       if(req.method==='POST'){
         const peer=s.peers.get(req.headers['x-play'])
         if(!peer)return finish(403)
+        if(action==='device'){
+          if(s.preview||s.play.id)return finish(403)
+          if(Number(req.headers['content-length'])!==32)return finish(400)
+          let device=''
+          for await(const chunk of req)device+=chunk
+          if(!/^[a-f0-9]{32}$/.test(device))return finish(400)
+          if(!s.peers.has(peer.channel)||s.play.id)return finish(403)
+          if(peer.checkedDevice)return finish(429)
+          peer.checkedDevice=true
+          return json({duplicate:crowd.hasDevice(device)})
+        }
         if(action==='close'){
           advance(s,now)
           s.peers.delete(peer.channel)

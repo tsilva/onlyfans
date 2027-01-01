@@ -90,6 +90,11 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
           requireState(count===undefined||/^\d{1,10}$/.test(count)&&Number(count)<=2147483647,400)
           return json(await update(sid,channel,'sync',count===undefined?null:Number(count)))
         }
+        if(action==='device'){
+          const device=await body(req,32)
+          requireState(/^[a-f0-9]{32}$/.test(device),400)
+          return json(await update(sid,channel,'device',device))
+        }
         if(action==='claim'){
           const raw=await body(req,2500)
           let input

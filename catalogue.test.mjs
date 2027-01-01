@@ -48,11 +48,15 @@ test('letter emphasis is scoped to the current letter and must match unambiguous
   }
 })
 
-test('letters render ordered emphasis and keep other text literal',t=>{
+function mockLetterDocument(t){
   globalThis.document={createElement:tag=>({
     tag,children:[],append(...parts){this.children.push(...parts)}
   })}
   t.after(()=>delete globalThis.document)
+}
+
+test('letters render ordered emphasis and keep other text literal',t=>{
+  mockLetterDocument(t)
   const lines=['<b> #{id}, green tea.','Plain text.']
   const emphasis={underline:['tea'],bold:['#{id}'],italic:['green']}
   const [first,second]=letterParagraphs({lines,emphasis},42)
@@ -60,6 +64,24 @@ test('letters render ordered emphasis and keep other text literal',t=>{
   assert.deepEqual(first.children.map(part=>typeof part==='string'?part:[part.tag,part.textContent]),
     ['<b> ',['strong','#42'],', ',['em','green'],' ',['u','tea'],'.'])
   assert.deepEqual(second.children,[lines[1]])
+})
+
+test('a saved note uses the current display handle and preserves styled placeholders',t=>{
+  mockLetterDocument(t)
+  const label='Attn {username|Patron}'
+  const note=letterBody({lines:[label,'Seat {id}'],emphasis:{bold:[label]}},42)
+  const render=(id,name)=>{
+    const [first,second]=letterParagraphs(note,id,name)
+    const mark=first.children[1]
+    assert.equal(mark.tag,'strong')
+    assert.deepEqual(second.children,['Seat 42'])
+    return mark.textContent
+  }
+  assert.equal(render(42,'Teapot'),'Attn @Teapot')
+  assert.equal(render(42,'Saucer'),'Attn @Saucer')
+  assert.equal(render(42,''),'Attn @fan042')
+  assert.equal(render(0),'Attn Patron')
+  assert.throws(()=>letterBody({lines:[label],emphasis:{bold:['Patron']}}),/Invalid letter emphasis/)
 })
 
 test('the local content check rejects copied catalogue text without quoting it',()=>{
@@ -686,6 +708,39 @@ test('priority mail follows existing receipts and retains its position on reload
   assert.throws(()=>checkNotices({priorityLetter:{}}),/inbox message/)
 })
 
+test('retiring letters keeps saved receipts on the same side of priority and earned mail',()=>{
+  const [first,second]=sample.data.inbox
+  const priorityLetter={subject:'Proof ready',sender:'Print shop',lines:['Check the ink.']}
+  const data={...sample.data,inbox:[second],retiredMail:[1],priorityLetter}
+  checkNotices(data)
+  for(const retiredMail of [[0],[3],[1,1],[2,1],['1'],null])
+    assert.throws(()=>checkNotices({...data,retiredMail}),/retired mail/)
+  for(const priorityAt of [0,1]){
+    for(let offset=0;offset<=3;offset++){
+      if(offset<priorityAt)continue
+      const play=game(data,1,7,{priorityAt,messageOffset:offset})
+      const read=Number(offset>priorityAt)+Number(offset===3)
+      assert.deepEqual(play.mailbox(),{messageCount:2,messageOffset:read})
+      const content=path=>inboxContent(data,play.messageOffset,path,play.priorityAt)
+      assert.deepEqual(content('inbox/1'),priorityLetter)
+      assert.equal(content('inbox/2')?.subject,read?second.subject:undefined)
+      assert.equal(play.readMessage(2),read>0)
+      assert.ok(play.readMessage(1))
+      assert.ok(play.readMessage(2))
+      assert.equal(play.snapshot().messageOffset,3)
+      assert.equal(game(data,1,7,play.snapshot()).state().messageOffset,2)
+    }
+  }
+  const earned={...sample.data,inbox:[],retiredMail:[1,2],screens:[{program:{
+    id:'press',mail:[{from:1,letter:first},{from:2,letter:second}]}}]}
+  const returning=game(earned,1,7,{messageOffset:2},undefined,undefined,()=>2)
+  assert.deepEqual(returning.mailbox(),{messageCount:2,messageOffset:0})
+  assert.equal(returning.readMessage(2),false)
+  assert.ok(returning.readMessage(1))
+  assert.equal(returning.snapshot().messageOffset,3)
+  assert.equal(returning.mailbox().messageOffset,1)
+})
+
 test('standalone screens expose only the requested text and never open a session',async t=>{
   const [entry]=sample.data.screens
   const draft='Unpublished press notes'
@@ -701,6 +756,10 @@ test('standalone screens expose only the requested text and never open a session
   assert.match(page.headers.get('cache-control'),/no-store/)
   const html=await page.text()
   const nonce=html.match(/<script nonce="([^"]+)">/)[1]
+  assert.match(html,/id="power" aria-label="Power" aria-pressed="true"/)
+  assert.match(html,/id="sound" aria-label="Sound effects" aria-pressed="true"/)
+  assert.ok(!html.includes('id="leave"'))
+  new Function(html.split('<script nonce="'+nonce+'">')[1].split('</script>')[0])
   assert.ok(page.headers.get('content-security-policy').includes("script-src 'nonce-"+nonce+"'"))
   assert.ok(html.includes(entry.banner))
   assert.ok(!html.includes(special)&&!html.includes(draft))
@@ -819,6 +878,42 @@ test('personal scenes require an assignment and return one selected response at 
     assert.equal(reply.portrait,Buffer.from(portrait).toString('base64'))
     assert.equal(reply.replies,undefined)
   }
+})
+
+test('text screens expose only enabled completions and format only the selected reply',async t=>{
+  const [entry]=sample.data.screens
+  const scene={src:sample.data.portraits[0].src,action:'Mix',area:[0,0,50,50],alt:'Palette',requiresFace:true}
+  const typing={prefix:'Press B: ',interval:70}
+  const rule={on:['roll blue'],from:1,complete:true,text:'Press B: Cyan.',typing}
+  const config=changes=>({...sample.data,screens:[{...entry,scene,program:{id:'printing',
+    modes:[{from:0,prompt:'Ink?'},{from:1,prompt:'Code?',masked:true,failure:'Dry.'}],
+    rules:[{on:['roll red'],complete:true,text:'Red.',step:1},{...rule,...changes},
+      {on:['reserve'],next:1,from:1,text:''},{on:['stamp'],mode:1,text:'Done.'}]}}]})
+  for(const changes of [{typing:null},{typing:{...typing,interval:0}},{typing:{...typing,interval:1001}},
+    {typing:{...typing,prefix:'Missing'}},{complete:'yes'},{mode:1}])
+    assert.throws(()=>validate(config(changes)),/Invalid screen/)
+  const data=config({})
+  validate(data)
+  const {connect,get}=await serve(t,false,{...sample,data})
+  const player=await connect('',{},true)
+  await player.post('resume')
+  await player.post('start')
+  await player.playFor(unlockMs)
+  await player.post('stop')
+  assert.equal((await player.claim('f'.repeat(32))).status,200)
+  await player.close()
+  const read=async(line,mode=0)=>(await get(entry.path,{method:'POST',
+    headers:{cookie:player.cookie,'X-Interact':line?'input':'1'},body:line&&JSON.stringify({line,mode})})).json()
+  const initial=await read()
+  assert.deepEqual(initial.suggestions,['roll red'])
+  assert.ok(!JSON.stringify(initial).includes('Cyan.'))
+  assert.equal((await read('roll blue')).typing,undefined)
+  const available=['roll red','roll blue']
+  assert.deepEqual((await read('roll red')).suggestions,available)
+  assert.deepEqual((await read()).suggestions,available)
+  assert.deepEqual((await read('ROLL  BLUE')).typing,typing)
+  assert.equal((await read('reserve')).suggestions,undefined)
+  assert.deepEqual((await read('stamp',1)).suggestions,available)
 })
 
 test('interactive text validates each selection and retains only earned progress',async t=>{
@@ -1071,6 +1166,127 @@ test('a session cannot retrieve a pending item early or replay a receipt',async 
   tab=await connect('',headers)
   assert.equal(tab.state.transition.event,undefined)
   assert.equal((await get(note.sprite,{headers})).status,404)
+})
+
+test('registry cards paint cached and in-flight faces once and discard offscreen canvases',async t=>{
+  const nodes=new Map(),painted=[]
+  const element=()=>({
+    dataset:{},children:[],classList:{toggle(){}},isConnected:true,
+    append(child){this.children.push(child)},replaceChildren(){this.children=[]},
+    setAttribute(){},getContext(){return {drawImage:image=>painted.push(image)}}
+  })
+  const querySelector=key=>{
+    if(!nodes.has(key))nodes.set(key,element())
+    return nodes.get(key)
+  }
+  let observe
+  globalThis.document={querySelector,createElement:element}
+  globalThis.IntersectionObserver=class {
+    constructor(update,{rootMargin}){if(rootMargin)observe=update}
+    observe(){}
+    disconnect(){}
+  }
+  t.after(()=>{
+    delete globalThis.document
+    delete globalThis.IntersectionObserver
+  })
+  const {roster,registryPortraits}=await import('./public/allocation.mjs?grid')
+  const ids=[8,3,7,9,4,5,6,1,2]
+  roster('/sample/',0,{size:ids.length,ids},String,()=>{})
+  const first={width:48,height:64},second={width:32,height:48}
+  const cache=new Map([[8,{image:first}],[3,{}],[2,{image:second}]])
+  assert.deepEqual([...registryPortraits(cache)],ids.slice(0,8))
+  assert.deepEqual(painted,[first])
+  cache.get(3).image=second
+  registryPortraits(cache)
+  registryPortraits(cache)
+  assert.deepEqual(painted,[first,second])
+  const cards=querySelector('.sheets').children.map(button=>button.children[0])
+  observe([{target:cards[0],isIntersecting:false},{target:cards[8],isIntersecting:true}])
+  assert.deepEqual([...registryPortraits(cache)],ids.slice(1))
+  assert.equal(cards[0].width,1)
+  assert.equal(cards[8].width,second.width)
+  querySelector('#roster').onclose()
+  assert.equal(registryPortraits(cache).size,0)
+})
+
+test('the application waits for one device check, skips duplicates and ignores stale replies',async t=>{
+  const nodes=new Map(),requests=[]
+  const $=selector=>{
+    if(!nodes.has(selector))nodes.set(selector,{})
+    return nodes.get(selector)
+  }
+  globalThis.document={querySelector:$}
+  globalThis.IntersectionObserver=class {}
+  t.after(()=>{
+    delete globalThis.document
+    delete globalThis.IntersectionObserver
+  })
+  const {applicationState,progress}=await import('./public/allocation.mjs?application')
+  const ticket=$('#application'),meter=$('.ticket progress'),status=$('.ticket span')
+  const device='a'.repeat(32)
+  const turn=()=>new Promise(resolve=>setImmediate(resolve))
+  const open=(channel,info={goal:10000,blown:0})=>applicationState('/',channel,info,()=>{},async()=>device)
+  t.mock.method(globalThis,'fetch',(path,options)=>new Promise(resolve=>{
+    requests.push({path,options,reply:duplicate=>resolve({ok:true,json:async()=>({duplicate})})})
+  }))
+  open('owner',{letter:{}})
+  open('preview',null)
+  open('known',{goal:10000,blown:0,duplicate:true})
+  await turn()
+  assert.equal(requests.length,0)
+  assert.equal(meter.hidden,true)
+  open('match')
+  open('match')
+  progress(3000)
+  await turn()
+  assert.equal(ticket.hidden,true)
+  assert.equal(requests.length,1)
+  assert.equal(requests[0].path,'/device')
+  assert.equal(requests[0].options.body,device)
+  assert.equal(requests[0].options.headers['X-Play'],'match')
+  requests[0].reply(true)
+  await turn()
+  open('match')
+  progress(10000)
+  assert.equal(ticket.hidden,false)
+  assert.equal(meter.hidden,true)
+  assert.match(status.textContent,/already has a face/)
+  assert.equal(requests.length,1)
+  open('stale')
+  await turn()
+  open('new')
+  await turn()
+  assert.equal(requests[1].options.signal.aborted,true)
+  requests[1].reply(true)
+  progress(3000)
+  requests[2].reply(false)
+  await turn()
+  assert.equal(ticket.hidden,false)
+  assert.equal(meter.hidden,false)
+  assert.match(status.textContent,/^7s /)
+  progress(10000)
+  await turn()
+  assert.equal(requests[3].path,'/claim')
+  assert.equal(JSON.parse(requests[3].options.body).device,device)
+  requests[3].reply(false)
+  await turn()
+  applicationState('/','offline',{goal:10000,blown:4000},()=>{},async()=>{throw Error()})
+  await turn()
+  assert.equal(ticket.hidden,false)
+  assert.match(status.textContent,/^6s /)
+  t.mock.timers.enable({apis:['setTimeout']})
+  open('slow')
+  await turn()
+  t.mock.timers.tick(4999)
+  assert.equal(ticket.hidden,true)
+  t.mock.timers.tick(1)
+  assert.equal(ticket.hidden,false)
+  assert.equal(requests[4].options.signal.aborted,true)
+  requests[4].reply(true)
+  await turn()
+  assert.equal(meter.hidden,false)
+  assert.match(status.textContent,/Blow for 10s/)
 })
 
 test('mail stays closed on arrival and only a displayed unread letter reduces the badge',async t=>{
@@ -1775,6 +1991,36 @@ test('the configured cumulative input qualifies, including after a restart',asyn
   await owner.post('acknowledge')
   await owner.close()
   assert.equal((await connect('',headers)).state.allocation,undefined)
+})
+
+test('opening device lookup is private, limited to one per view and never grants a face',async t=>{
+  const {connect,get,restart}=await serve(t,true)
+  const device='a'.repeat(32)
+  const check=(tab,body,channel=tab.state.channel)=>get(tab.base+'device',{
+    method:'POST',headers:{cookie:tab.cookie??'','X-Play':channel},body
+  })
+  const owner=await connect('',{},true)
+  assert.equal((await check(owner,device,'bad-channel')).status,403)
+  assert.equal((await check(owner,'z'.repeat(32))).status,400)
+  assert.deepEqual(await (await check(owner,device)).json(),{duplicate:false})
+  assert.equal((await check(owner,device)).status,429)
+  assert.equal((await owner.claim(device)).status,409)
+  await owner.post('resume')
+  await owner.post('start')
+  await owner.playFor(unlockMs)
+  await owner.post('stop')
+  assert.deepEqual(await (await owner.claim(device)).json(),{id:1})
+  assert.equal((await check(owner,device)).status,403)
+  await restart()
+  const guest=await connect('',{},true)
+  const response=await check(guest,device)
+  assert.match(response.headers.get('cache-control'),/no-store/)
+  assert.deepEqual(await response.json(),{duplicate:true})
+  const state=await guest.post('sync')
+  assert.equal(state.id,0)
+  assert.equal(state.blown,0)
+  assert.equal(state.total,1)
+  assert.equal((await check(await connect('?preview=1',{},true),device)).status,403)
 })
 
 test('simultaneous duplicate claims never share ownership and other devices on the same IP qualify',async t=>{

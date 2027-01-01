@@ -325,6 +325,10 @@ test('disposable PostgreSQL register across workers',async t=>{
       assert.equal(firstPortrait.statusCode,200)
       const firstBytes=await read(firstPortrait)
       const warm=await opening(await request(1,'/events',{headers:{cookie,'X-Opening-View':'0,6,4,0'}}))
+      const lookup=await request(0,'/events/'+warm.sid+'/device',{method:'POST',
+        headers:{cookie,'X-Play':warm.channel},body:device})
+      assert.match(lookup.headers['cache-control'],/no-store/)
+      assert.deepEqual(JSON.parse(await read(lookup)),{duplicate:true})
       assert.deepEqual(warm.opening.ids,[1])
       assert.equal(warm.opening.images.length,1)
       assert.deepEqual(Buffer.from(warm.opening.images[0].webp,'base64'),firstBytes)
@@ -339,6 +343,11 @@ test('disposable PostgreSQL register across workers',async t=>{
       assert.equal((await get('media/'+randomUUID())).statusCode,404)
       assert.equal((await request(1,'/events/'+state.sid+'/verified',{method:'POST',headers})).statusCode,404)
       const post=(path,body='')=>request(1,'/events/'+state.sid+'/'+path,{headers,method:'POST',body})
+      assert.equal((await post('device','invalid')).statusCode,400)
+      assert.equal((await post('device',device+'a')).statusCode,413)
+      assert.deepEqual(JSON.parse(await read(await post('device','b'.repeat(32)))),{duplicate:false})
+      assert.equal((await post('device',device)).statusCode,429)
+      assert.equal((await post('message','wrong owner')).statusCode,403)
       assert.equal(state.messageCount,data.inbox.length)
       assert.deepEqual(JSON.parse(await read(await get('inbox'))),[data.inbox[0].subject])
       assert.equal((await get('inbox/2')).statusCode,404)
@@ -357,6 +366,7 @@ test('disposable PostgreSQL register across workers',async t=>{
       assert.equal((await claim('wrong')).statusCode,422)
       now+=2000
       assert.deepEqual(JSON.parse(await read(await claim('ok'))),{id:2})
+      assert.equal((await post('device',device)).statusCode,403)
       const navigation={...link,cookie}
       const page=await request(0,screen.path,{headers:navigation})
       assert.equal(page.statusCode,200)

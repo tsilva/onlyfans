@@ -159,7 +159,10 @@ function validProgram(p){
       lines(r?.on)&&typeof r.text==='string'&&(r.mode===undefined||mode(r.mode))&&
       (r.invalidArguments===undefined||text(r.invalidArguments))&&
       (r.next===undefined||mode(r.next))&&rank(r.from??0)&&rank(r.step??0)&&
-      (r.pace===undefined||rank(r.pace)&&r.pace<=2000))
+      (r.pace===undefined||rank(r.pace)&&r.pace<=2000)&&
+      (r.complete===undefined||typeof r.complete==='boolean'&&(!r.complete||!p.modes[r.mode??0].masked))&&
+      (r.typing===undefined||positive(r.typing?.interval)&&r.typing.interval<=1000&&
+        text(r.typing.prefix)&&r.text.split('\n').some(line=>line.startsWith(r.typing.prefix))))
 }
 
 function checkScreens({screens=[]}){

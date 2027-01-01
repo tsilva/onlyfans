@@ -120,8 +120,9 @@ export function letterBody({lines,emphasis},id){
       const i=lines.findIndex(line=>line.includes(phrase))
       if(i<0)invalid()
       const start=lines[i].indexOf(phrase),end=start+phrase.length
-      for(const {index} of lines[i].matchAll(/\{id\}/g)){
-        if(start<index+4&&end>index&&(start>index||end<index+4))invalid()
+      for(const {0:token,index} of lines[i].matchAll(/\{(?:id|username(?:\|[^{}]+)?)\}/g)){
+        const limit=index+token.length
+        if(start<limit&&end>index&&(start>index||end<limit))invalid()
       }
       if(lines[i].lastIndexOf(phrase)!==start||lines.some((line,j)=>j!==i&&line.includes(phrase))||
         spans[i].some(([a,b])=>start<b&&end>a))invalid()
@@ -132,12 +133,14 @@ export function letterBody({lines,emphasis},id){
   return body
 }
 
-export function checkNotices({assignment,registryNotice,inbox=[],priorityLetter,notes=[],screens=[]}){
+export function checkNotices({assignment,registryNotice,inbox=[],retiredMail=[],priorityLetter,notes=[],screens=[]}){
   const valid=value=>typeof value==='string'&&value.trim()
   if(assignment!==undefined&&(!Array.isArray(assignment?.lines)||!assignment.lines.length||
     !assignment.lines.every(valid)||![assignment.title,assignment.stamp,assignment.dismiss].every(valid)))throw Error('Invalid assignment letter')
   if(registryNotice!==undefined&&!valid(registryNotice))throw Error('Invalid registry notice')
   if(!Array.isArray(inbox))throw Error('Invalid inbox message')
+  if(!Array.isArray(retiredMail)||retiredMail.some((n,i)=>!Number.isSafeInteger(n)||
+    n<=(retiredMail[i-1]??0)||n>inbox.length+retiredMail.length))throw Error('Invalid retired mail position')
   for(const s of screens)if(s.program?.mail)inbox=[...inbox,...s.program.mail.map(m=>m.letter)]
   if(priorityLetter!==undefined)inbox=[priorityLetter,...inbox]
   if(!inbox.every(item=>valid(item?.subject)&&
@@ -158,8 +161,24 @@ export function mailFor(data,progress){
 }
 
 export const inboxRoute=/^inbox(?:\/[1-9]\d{0,15})?$/
-export function inboxContent({inbox=[],priorityLetter},offset,action,priorityAt=offset){
-  if(priorityLetter)inbox=inbox.toSpliced(priorityAt,0,priorityLetter)
+// Stored receipts count original slots. Priority mail was inserted after a
+// player-specific number of slots, so it can shift a retired one to the right.
+export function mailPosition({retiredMail=[]},number,priorityAt,restore=false){
+  let result=number
+  for(const slot of retiredMail){
+    const position=priorityAt<slot?slot+1:slot
+    if(position>(restore?result:number))break
+    result+=restore?1:-1
+  }
+  return result
+}
+export function inboxContent(data,offset,action,priorityAt){
+  let {inbox=[],priorityLetter}=data
+  if(priorityLetter){
+    priorityAt??=offset
+    inbox=inbox.toSpliced(mailPosition(data,priorityAt),0,priorityLetter)
+  }
+  offset=mailPosition(data,offset,priorityAt)
   if(action==='inbox')return inbox.slice(0,offset+1).map(item=>item.subject)
   const index=Number(action.slice(6))-1
   if(index>offset||!inbox[index])return

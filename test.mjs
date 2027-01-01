@@ -780,6 +780,16 @@ test('preload nearby seats in the direction of travel after visible faces',()=>{
     assert.deepEqual(portraitRequests(new Set(),entries,[],1,nearby),[dx>0?2:1])
   }
 })
+test('registry warmup is bounded and shares decoded and pending crowd requests',()=>{
+  const entries=new Map([[11,{image:{}}],[12,{controller:{}}]])
+  const ids=Array.from({length:1000},(_,i)=>i+11)
+  const nearby=nearbyPortraits([{id:2,x:0,y:0},{id:13,x:10,y:10}],100,100,20,20,0,0,ids)
+  assert.deepEqual([...nearby],[11,12,13,14,15,16,17,18,2])
+  assert.deepEqual(portraitRequests(new Set([3]),entries,[],4,nearby),[3])
+  assert.deepEqual(portraitRequests(new Set(),entries,[],4,nearby),[13,14,15,16])
+  assert.deepEqual(portraitRequests(new Set(ids),entries,[],4),[13,14,15,16])
+})
+
 test('prefetch covers the next row across a seam without loading a large register',()=>{
   for(const [w,h] of [[1200,800],[390,844]]){
     const map=world(w,h,1000000,{},[])

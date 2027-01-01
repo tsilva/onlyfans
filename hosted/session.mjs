@@ -102,6 +102,12 @@ export function sessions(pool,data,store,guard,clock){
         }else if(action==='acknowledge'){
           requireState(row.id,403)
           await db.query('UPDATE fan_game.claims SET unread=false WHERE owner=$1',[owner])
+        }else if(action==='device'){
+          requireState(!row.id,403)
+          requireState(!tab.checkedDevice,429)
+          tab.checkedDevice=true
+          const match=await db.query('SELECT 1 FROM fan_game.claims WHERE device=$1',[store.digest('device',input)])
+          result={duplicate:match.rowCount>0}
         }else if(action==='claim'||action==='verified'){
           requireState(!s.duplicate,403)
           if(row.id)return {id:row.id}

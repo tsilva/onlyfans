@@ -24,6 +24,18 @@ async function readInput(req){
   }catch{}
 }
 
+// Suggest only explicitly listed inputs usable at this prompt. Never expose
+// other rules, masked answers or their conditions to the browser.
+function suggestions({modes,rules},mode,step){
+  if(modes[mode].masked||!rules.some(r=>r.complete))return
+  const choices=new Set()
+  for(const rule of rules){
+    if(!rule.complete||(rule.mode??mode)!==mode||(rule.from??0)>step)continue
+    for(const value of rule.on)choices.add(normalize(value))
+  }
+  return [...choices]
+}
+
 async function run(program,display,input,progress){
   let step=await progress(program.id)
   const {modes,rules}=program
@@ -43,7 +55,9 @@ async function run(program,display,input,progress){
   const fallback=Object.hasOwn(display.replies,name)?display.replies[name]:name+': '+display.unknown
   const text=rule?.text??error??(modes[mode].masked?modes[mode].failure:fallback)
   const link=program.views?.find(v=>v.step<=step&&rule?.text.includes(v.path))?.path
-  return {step,result:{text,link,mode:next,prompt:modes[next].prompt,masked:!!modes[next].masked,pace:rule?.pace}}
+  const typing=rule?.typing
+  return {step,result:{text,link,mode:next,prompt:modes[next].prompt,masked:!!modes[next].masked,pace:rule?.pace,
+    typing:typing&&{prefix:typing.prefix,interval:typing.interval},suggestions:suggestions(program,next,step)}}
 }
 
 function stageFor(scene,slot,step){
@@ -231,6 +245,10 @@ export function screenReader(data,artwork,assigned,advance,progress,home){
         payload={...display,frame:frame?await encode(frame):undefined}
         if(program){
           payload.commands=Object.keys(display.replies)
+          if(program.rules.some(r=>r.complete)){
+            const current=scene.stages?step:await progress(cookie,program.id)
+            payload.suggestions=suggestions(program,0,current)
+          }
           delete payload.replies
           delete payload.unknown
         }

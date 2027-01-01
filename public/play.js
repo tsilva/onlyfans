@@ -1,10 +1,10 @@
-import {applicationState,applying,progress,present,roster,presenterFile,mailbox,modelSpecs} from './allocation.mjs'
+import {applicationState,applying,progress,present,roster,registryPortraits,presenterFile,mailbox,modelSpecs} from './allocation.mjs'
 import {world,edgeDrive,edgeArrow,edgePosition,stageLayout,drawCutout,showCount,fitCanvas,styleModel,loadFanArt,placeFan} from './world.mjs'
 import {overFan,noise,clamp,magnify,portraitLimit} from './layout.mjs'
 import {move,widgetFlutter,phrasePeel,pushFromPhrase,fanBounds,pushFromFan,fanWind,windStrength,windRadius,windOffset,markerMotion,cutoutMotion,backdropMotion} from './motion.mjs'
 import {pixelRatio,portraitCache,retainPortraits,nearbyPortraits,portraitRequests,readPortraits,decodePortrait,viewConnection} from './resolution.mjs'
 import {facePop,fanPlayer,presenterPlayer,markerPlayer,toneMs,runningDegreesPerSecond,airflowFor} from './fans.mjs'
-import {defaultUsername,numberedUsername,usernameLimit,usernameText,messageLimit,messageText,bubblePosition,chatter,autosave,letterParagraphs} from './speech.mjs'
+import {defaultUsername,displayHandle,numberedUsername,usernameLimit,usernameText,messageLimit,messageText,bubblePosition,chatter,autosave,letterParagraphs} from './speech.mjs'
 
 const $=s=>document.querySelector(s)
 // Keep withdrawal available to visitors who opted in before the prompt was retired.
@@ -362,8 +362,9 @@ function refreshHeads(reset=false,dx=0,dy=0){
   // The simulation already covers one extra row. In the all-faces preview
   // prepare a second row without adding physics or subscriptions for it.
   nearby=map.small||navigator.connection?.saveData?null:
-    nearbyPortraits(debug&&total===registry.size?map.visible(camera,2):seats,W,H,map.sx,map.sy,dx,dy)
-  retainPortraits(portraits,nearby??next)
+    nearbyPortraits(debug&&total===registry.size?map.visible(camera,2):seats,W,H,map.sx,map.sy,dx,dy,
+      dx||dy?undefined:registry?.ids)
+  trimPortraits()
 }
 function pointAt(id){
   focusId=id
@@ -696,7 +697,8 @@ function drawHead(h,now,pen=ink){
   const pixels=Math.ceil(d*(pen===detail?zoomRatio:stageRatio*h.room))
   const face=portraits.get(h.id)
   if(!face)drawn.add(h.id)
-  const sprite=now<movingUntil&&pen===ink?face?.image:large.pick(h.id,face?.image,pixels,now)
+  const useBase=register.open||now<movingUntil&&pen===ink
+  const sprite=useBase?face?.image:large.pick(h.id,face?.image,pixels,now)
   if(!sprite)return
   if(h.arrival===null)h.arrival=now
   const arrival=clamp((now-(h.arrival??-2000))/680,0,1)
@@ -796,9 +798,13 @@ const register=$('#roster'),assignment=$('#assignment')
 const profile=$('#profile'),idle=$('#idle')
 const inbox=$('#inbox'),mail=mailbox(visibility,command)
 const visible=()=>!document.hidden&&!idle.open&&!dialog.open&&!register.open&&!assignment.open&&!profile.open&&!inbox.open
-let registry,registerNames,collection
+let registry,registerNames,collection,cardSeats
+function trimPortraits(){
+  const seats=nearby??byId
+  retainPortraits(portraits,cardSeats?{has:id=>seats.has(id)||cardSeats.has(id)}:seats)
+}
 function handle(id){
-  return '@'+(usernames.get(id)||defaultUsername(id))
+  return displayHandle(id,usernames.get(id))
 }
 function refreshRoster(){
   roster(base,myId,registry,id=>id===myId||!registerNames?handle(id):
@@ -817,6 +823,7 @@ $('#count').onclick=()=>openRegister()
 async function openRegister(showModels=false){
   refreshRoster()
   register.showModal()
+  loadPortraits(undefined,true)
   visibility()
   await loadRegister()
   if(showModels&&register.open)$('#roster [data-model]')?.scrollIntoView({block:'start'})
@@ -835,7 +842,12 @@ async function loadRegister(){
     }
   }catch{/* The last known slots are still usable offline. */}
 }
-register.addEventListener('close',()=>{registerNames=collection=undefined;visibility()})
+register.addEventListener('close',()=>{
+  if(register.open)return
+  registerNames=collection=cardSeats=undefined
+  trimPortraits()
+  visibility()
+})
 assignment.addEventListener('close',()=>{
   command('acknowledge')
   goHome()
@@ -1091,7 +1103,7 @@ function showTransition({ticket,effect,note,event,wait,spanMs}){
   }
   configurePanel(note)
   $('.letterhead').textContent=note.heading
-  $('.letter .body').replaceChildren(...letterParagraphs(note))
+  $('.letter .body').replaceChildren(...letterParagraphs(note,myId,usernames.get(myId)))
   if(!visible())return
   letter.hidden=false
   shown(ticket)
@@ -1321,6 +1333,33 @@ function replaceFan(model){
   positionFan()
   if(!quietMotion.matches)fan.el.animate([{translate:'0 -100vh',rotate:'11deg'},{translate:'0 0',rotate:'0deg'}],{duration:480,easing:'steps(8)'})
 }
+function loadPortraits(selected,opening=false){
+  if(document.hidden)return
+  if(register.open){
+    const seats=registryPortraits(portraits)
+    if(cardSeats!==seats){
+      cardSeats=seats
+      trimPortraits()
+    }
+  }
+  // Give the open registry both request slots before loading more of the
+  // scene behind it. The shared map also deduplicates pending crowd reads.
+  const wanted=register.open?cardSeats:drawn
+  // A click can land while both crowd batches are still in flight. Start
+  // the first two rows now instead of waiting for unrelated faces.
+  const limit=batchEnabled&&wanted.size?8+(opening?Math.min(pending,8):0):4
+  if(!wanted.size&&(register.open||!nearby))return
+  while(pending<limit){
+    if(batchEnabled&&limit-pending<4)break
+    const slots=Math.min(4,limit-pending)
+    const ids=portraitRequests(wanted,portraits,register.open?[]:[selected,focusId,myId],slots,nearby)
+    if(!ids.length){
+      if(!wanted.size)nearby=null
+      break
+    }
+    requestPortraits(ids,wanted.size?'high':'low')
+  }
+}
 let heading=0
 function animate(now){
   const elapsed=Math.max(0,(now-last)/1000)
@@ -1395,22 +1434,7 @@ function animate(now){
   const mine=byId.get(myId)
   if(mine&&selected!==myId)drawHead(mine,now)
   showPortrait(byId.get(selected),now)
-  // Fill both visible batches in the same frame. Keep one free for visible
-  // seats when looking ahead, and never mix nearby seats into a visible batch.
-  const limit=batchEnabled&&drawn.size?8:4
-  if((drawn.size||nearby)&&!document.hidden){
-    while(pending<limit){
-      // Avoid fragmenting the next batch as individual bitmaps decode.
-      if(batchEnabled&&limit-pending<4)break
-      const slots=Math.min(4,limit-pending)
-      const ids=portraitRequests(drawn,portraits,[selected,focusId,myId],slots,nearby)
-      if(!ids.length){
-        if(!drawn.size)nearby=null
-        break
-      }
-      requestPortraits(ids,drawn.size?'high':'low')
-    }
-  }
+  loadPortraits(selected)
   large.trim(now)
   const focus=byId.get(focusId)
   if(focus?.painted&&now<pointingUntil&&!held){
@@ -1497,6 +1521,7 @@ function start(){
         signal:AbortSignal.timeout(5000)}).catch(()=>{})
     }
     channel=undefined
+    applicationState()
     clearTimeout(listenTimer)
   },{
     joined({state,batches}){
@@ -1559,7 +1584,6 @@ function join(state,batches){
   const path='/events/'+state.sid+'/'
   if(base!==path){
     base=path
-    myId=state.id
     total=0
     map=null
     byId.clear()
@@ -1568,8 +1592,8 @@ function join(state,batches){
   }
   for(const batch of batches??[])requestPortraits(batch.ids,'high',batch)
   if(!map)banner.textContent=state.phrase
-  syncFan(state,true)
   updateOwner(state)
+  syncFan(state,true)
   setInterface(state)
   registry=state.roster
   if(register.open){
@@ -1588,7 +1612,6 @@ function applyUpdates({id,message,username,events,total,blown,nearby,blowing}){
     updateOwner(state)
     mail.sync(base,state)
     showPhrase(state)
-    syncFan(state)
   }
   if(events.mailbox)mail.advance(events.mailbox)
   if(events.roster){
@@ -1614,6 +1637,7 @@ function applyUpdates({id,message,username,events,total,blown,nearby,blowing}){
     }
   }
   if(visible()){
+    if(events.sync)syncFan(events.sync)
     if(events.transition)showTransition(events.transition)
     if(events.ready)replaceFan(events.ready)
     if(events.phrase)replacePhrase(events.phrase)
