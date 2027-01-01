@@ -420,6 +420,11 @@ dialog .stamp{white-space:pre-line}
 .mug .model-art{width:min(9em,25dvh,28vw)}
 .mug img[hidden]{display:none}
 .sheets small{display:block;font:inherit;font-size:.81em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sheets [data-model]>b{position:absolute;top:.3em;left:.3em;padding:.1em .3em;background:var(--ink);color:var(--ivory);font-size:.76em;rotate:-4deg}
+.sheets .finder{border-top:1px dashed #81643877;padding-top:.28em;margin-top:.32em;color:var(--wax)}
+.sheets time{display:block;font:normal .8em/1.35 Georgia,serif}
+#profile:has(.model-art) #file-bio{white-space:pre-line;border-top:1px dashed #816438;padding-top:.7em;color:var(--wax)}
+#profile:has(.model-art) #file-bio:empty{display:none}
 .sheets button{min-width:0}
 .file-body figcaption{overflow-wrap:anywhere}
 #profile .mug{max-width:100%}

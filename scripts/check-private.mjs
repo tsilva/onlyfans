@@ -14,6 +14,7 @@ export function privateText(data,files){
   }
   for(const field of ['phrases','assignment','registryNotice','inbox','priorityLetter','notes','help','ui','panel'])collect(data[field])
   collect(data.screens)
+  for(const m of data.milestones??[])collect([m.id,m.legacy?.item])
   collect(data.registryNotice?.split('\n'))
   for(const p of data.portraits)collect([p.profile,p.key])
   for(const m of data.models)collect(m.displayName)

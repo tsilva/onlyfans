@@ -1,7 +1,8 @@
+import {prepareStory} from '../milestones.mjs'
 import {randomBytes,randomUUID} from 'node:crypto'
 import {screenReader} from '../screens.mjs'
 import {sessions,requireState} from './session.mjs'
-import {prepare,readContent} from './store.mjs'
+import {prepare,storyProgress,readContent} from './store.mjs'
 import {debugPath,debugReader} from '../debug.mjs'
 import {artworkReader,openingPortraits,characterProfile,checkNotices,decorationContent,helpContent,inboxRoute,inboxContent,mailFor,
   collectionRoute,collectionArt,collectionCards,portraitIds,portraitFrame} from '../roster.mjs'
@@ -23,7 +24,7 @@ async function body(req,limit){
 }
 
 export async function createHandler({pool,catalogue,guard,hostname,home,clock=Date.now,snapshot}){
-  const {data}=catalogue
+  const data=prepareStory(catalogue.data)
   checkNotices(data)
   const artwork=artworkReader(catalogue)
   const store=await prepare(pool,data,snapshot)
@@ -31,19 +32,7 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
     const {rows}=await pool.query('SELECT id,portrait FROM fan_game.claims WHERE owner=$1',[store.cookies.resolve(cookie)])
     const face=store.byKey.get(rows[0]?.portrait)
     return face&&{...face,id:rows[0].id}
-  },async(cookie,item,last)=>{
-    const {rows}=await pool.query(`INSERT INTO fan_game.interactions AS i(owner,item,step) VALUES($1,$2,0)
-      ON CONFLICT(owner,item) DO UPDATE SET step=least(i.step+1,$3) RETURNING step`,
-      [store.cookies.resolve(cookie),item,last])
-    return rows[0].step
-  },async(cookie,item,step)=>{
-    const key=[store.cookies.resolve(cookie),item]
-    const {rows}=step===undefined
-      ?await pool.query('SELECT step FROM fan_game.interactions WHERE owner=$1 AND item=$2',key)
-      :await pool.query(`INSERT INTO fan_game.interactions AS i(owner,item,step) VALUES($1,$2,$3)
-        ON CONFLICT(owner,item) DO UPDATE SET step=greatest(i.step,excluded.step) RETURNING step`,[...key,step])
-    return rows[0]?.step??0
-  },home)
+  },(cookie,choose)=>storyProgress(pool,store.cookies.resolve(cookie),data.shared,clock,choose),home)
   const inspect=debugReader(data,store.order,artwork,clock)
   const transition=sessions(pool,data,store,guard,clock)
   return async(req,res)=>{
@@ -152,20 +141,20 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
       requireState(media||portrait||collection||action==='roster'||action==='help'||inboxRoute.test(action))
       if(portrait)requireState(Number(portrait[1])<=2147483647)
       const content=await readContent(pool,owner,sid,clock(),{
-        media:media?action.slice(6):null,portrait:portrait?.[1],roster:action==='roster',collection,inbox:inboxRoute.test(action)
+        media:media?action.slice(6):null,portrait:portrait?.[1],roster:action==='roster',collection:collection?.[1],inbox:inboxRoute.test(action)
       })
       requireState(content)
       requireState(content.allowed,429)
       let key=content.media
       if(action==='help')return json(helpContent(data))
       if(inboxRoute.test(action)){
-        const value=inboxContent(mailFor(data,item=>content.steps?.[item]),content.messageOffset??0,action,content.priorityAt??undefined)
+        const value=inboxContent(mailFor(data,()=>new Set(content.flags)),content.messageOffset??0,action,content.priorityAt??undefined)
         requireState(value)
         return json(value)
       }
       if(action==='roster')return json({size:store.order.length,ids:content.ids,usernames:content.usernames??{},
         collection:collectionCards(data,content.collection??[])})
-      if(collection)key=collectionArt(data,content.collection,collection)
+      if(collection)key=collectionArt(data,content.model,collection)
       if(portrait){
         const row=content.face
         const face=store.byKey.get(row?.portrait)

@@ -1,3 +1,4 @@
+import {prepareStory} from '../milestones.mjs'
 import {checkArt,localCatalogue} from '../catalogue.mjs'
 import {checkPrivate} from './check-private.mjs'
 import {checkModels} from '../game.mjs'
@@ -16,6 +17,7 @@ try{
     console.log('Read-only verification passed')
   }else{
     const catalogue=await localCatalogue('.local/catalogue')
+    prepareStory(catalogue.data)
     checkNotices(catalogue.data)
     checkProfiles(catalogue.data)
     checkModels(catalogue.data)

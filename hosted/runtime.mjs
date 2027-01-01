@@ -5,6 +5,32 @@ import {turnstile} from '../turnstile.mjs'
 import {createHandler} from './handler.mjs'
 import {registrySnapshot} from './store.mjs'
 
+// Warm workers check for authoring updates on demand. Share one refresh,
+// keep the current handler on failure and never put a timer in the background.
+export function storyHandler(current,handle,load,build,clock=Date.now){
+  let due=clock()+60000,pending
+  async function refresh(){
+    try{
+      const next=await load(current)
+      if(next!==current){
+        const replacement=await build(next)
+        handle=replacement
+        current=next
+      }
+    }catch{
+      console.error('Catalogue refresh failed')
+    }finally{
+      due=clock()+60000
+      pending=undefined
+    }
+  }
+  return async(req,res)=>{
+    const opening=/^\/events(?:\?|$)/.test(req.url)
+    if(!opening&&clock()>=due)await (pending??=refresh())
+    return handle(req,res)
+  }
+}
+
 let ready
 async function start(env){
   if(env.VERCEL_ENV!=='production')throw Error('Production bindings required')
@@ -18,10 +44,12 @@ async function start(env){
     idleTimeoutMillis:10000,connectionTimeoutMillis:5000,allowExitOnIdle:true})
   pool.on('error',()=>console.error('Database connection interrupted'))
   try{
+    const store=r2(env)
     const [catalogue,snapshot,home]=await Promise.all([
-      readR2(r2(env)),registrySnapshot(pool),readFile(new URL('../home.html',import.meta.url),'utf8')
+      readR2(store),registrySnapshot(pool),readFile(new URL('../home.html',import.meta.url),'utf8')
     ])
-    return await createHandler({pool,catalogue,snapshot,guard,home,hostname:env.TURNSTILE_HOSTNAME})
+    const build=(next,registry)=>createHandler({pool,catalogue:next,snapshot:registry,guard,home,hostname:env.TURNSTILE_HOSTNAME})
+    return storyHandler(catalogue,await build(catalogue,snapshot),previous=>readR2(store,undefined,previous),build)
   }
   catch(error){await pool.end();throw error}
 }

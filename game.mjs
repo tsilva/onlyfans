@@ -26,7 +26,8 @@ export function* fanSequence(models,seed,first,previous,size=models.length){
     size=models.length
     // At a round boundary, keep the last machine out of the first draw.
     const choices=remaining.length===1?remaining:remaining.filter(model=>model!==previous)
-    const start=first??choices[randomIndex(choices.length)]
+    const draw=choices[randomIndex(choices.length)]
+    const start=first??draw
     first=undefined
     remaining.splice(remaining.indexOf(start),1)
     yield start
@@ -39,19 +40,14 @@ export function* fanSequence(models,seed,first,previous,size=models.length){
 
 // A draw consumes one random number. Jump to the current round and
 // replay only its prefix. Keep its original size when the catalogue grows.
-function deck(items,seed,saved={},first,history){
+function deck(items,seed,saved={},first){
   let {offset=0,start=0,size=items.length,boundary}=saved
   if(size>items.length){
     start=offset
     size=items.length
   }
-  const sequence=fanSequence(items,seed+Math.imul(start,step),first,items[boundary],size)
-  // Old saves retain the last draw before this round and its exact prefix.
-  if(history&&items[boundary])history.add(boundary)
-  for(let i=start;i<offset;i++){
-    const item=sequence.next().value
-    history?.add(items.indexOf(item))
-  }
+  const sequence=fanSequence(items,seed+Math.imul(start,step),start===0?first:undefined,items[boundary],size)
+  for(let i=start;i<offset;i++)sequence.next()
   let current=sequence.next().value,upcoming=sequence.next().value
   return {
     get value(){return current},
@@ -64,7 +60,11 @@ function deck(items,seed,saved={},first,history){
       current=upcoming
       upcoming=sequence.next().value
     },
-    position(){return {offset,start,size,boundary}}
+    position(){
+      const position={offset,start,size,boundary}
+      if(start===0&&first)position.first=items.indexOf(first)
+      return position
+    }
   }
 }
 
@@ -80,9 +80,9 @@ export function game(data,id,seed,saved={},first,live,progress){
   const {models,events,notes,rules,phrases}=data
   const route=rules.wait-rules.delay
   const spanMs=Math.ceil(route/rules.rate)
-  const collection=new Set(saved.collection)
-  const fans=deck(models,seed,saved.fans,first,saved.collection?null:collection)
-  collection.add(models.indexOf(fans.value))
+  // Old saves used a random first draw. Replay it until that round ends.
+  const starter=saved.fans?models[saved.fans.first]:first??models[0]
+  const fans=deck(models,seed,saved.fans,starter)
   const lines=deck(rules.opening&&phrases.length>1?phrases.slice(1):phrases,seed^0x74616773,saved.lines)
   const noticeSeed=seed^0x6e6f7465
   let notices=saved.notices&&deck(notes,noticeSeed,saved.notices)
@@ -128,7 +128,8 @@ export function game(data,id,seed,saved={},first,live,progress){
   }
   // Keep handles stable across workers. An earlier protocol could cache
   // unreleased media in a session, so only restore this protocol's handles.
-  const resume=live?.version===2
+  // An idle legacy session with no save may still have artwork for a random starter.
+  const resume=live?.version===2&&(!live.collection||Boolean(saved.fans))
   if(resume){
     bannerId=live.bannerId
     bannerShown=live.bannerShown
@@ -192,6 +193,7 @@ export function game(data,id,seed,saved={},first,live,progress){
     sid,
     get id(){return id},
     get blownMs(){return blownMs},
+    get activeMs(){return activeMs},
     get priorityAt(){return priorityAt},
     get messageOffset(){return messageOffset},
     // The badge counts the whole queue. Subjects and bodies still unlock in order.
@@ -205,10 +207,10 @@ export function game(data,id,seed,saved={},first,live,progress){
     },
     assign(number){id=number},
     get assets(){return assets},
-    get collection(){return [...collection]},
+    get modelIndex(){return models.indexOf(fans.value)},
     get busy(){return Boolean(transition)},
     liveSession(){
-      return {version:2,sid,bannerId,bannerShown,model,transition,assets:[...assets],collection:this.collection}
+      return {version:2,sid,bannerId,bannerShown,model,transition,assets:[...assets]}
     },
     state(){
       const {office,stamp,dismiss,share}=data.ui
@@ -217,7 +219,7 @@ export function game(data,id,seed,saved={},first,live,progress){
     snapshot(){
       return compatible({blownMs,activeMs,elapsed,cycles,intro,wait,panelShown,cueShown,messageOffset,priorityAt,
         positions:Object.fromEntries([...pools].map(([key,pool])=>[key,pool.position()])),
-        fans:fans.position(),collection:this.collection,lines:lines.position(),notices:notices?.position(),seen:[...seen]})
+        fans:fans.position(),lines:lines.position(),notices:notices?.position(),seen:[...seen]})
     },
     shown(ticket){
       if(ticket===bannerId){bannerShown=true;return false}
@@ -254,7 +256,6 @@ export function game(data,id,seed,saved={},first,live,progress){
         wait=panelShown?Math.max(0,wait-rules.rate*ms):Math.max(route,wait-ms)
         if(!wait){
           if(rules.rotate)fans.next()
-          collection.add(models.indexOf(fans.value))
           notices?.next()
           assets=new Map()
           model=presentModel(fans.value,art)
@@ -299,5 +300,5 @@ export function settleViews(play,tabs,last,now){
     if(changes.transition)delete tab.events.ready
     Object.assign(tab.events,changes)
   }
-  return total
+  return {elapsed:total,installed:changes.ready?play.modelIndex:undefined}
 }

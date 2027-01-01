@@ -7,7 +7,7 @@ import {portraitFor} from './catalogue.mjs'
 import {messageLimit} from './public/speech.mjs'
 import {discoveryOrder} from './roster.mjs'
 
-export function openCrowd(dir,portraits,schedule){
+export function openCrowd(dir,portraits,schedule,{legacyFlags=[],shared=new Set()}={},clock=Date.now){
   const byKey=new Map(portraits.map(p=>[p.key,p]))
   const byIndex=new Map(portraits.map(p=>[p.index,p]))
   function resolve(key,id){
@@ -17,10 +17,10 @@ export function openCrowd(dir,portraits,schedule){
     if(face)return {...face,decoration:true}
     throw Error('Restore the original claimed portraits')
   }
-  mkdirSync(dir,{recursive:true,mode:0o700})
-  const file=join(dir,'claims.sqlite')
+  if(dir!==null)mkdirSync(dir,{recursive:true,mode:0o700})
+  const file=dir===null?':memory:':join(dir,'claims.sqlite')
   const db=new DatabaseSync(file)
-  chmodSync(file,0o600)
+  if(dir!==null)chmodSync(file,0o600)
   db.exec('PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL')
   function transaction(fn){
     db.exec('BEGIN IMMEDIATE')
@@ -55,6 +55,11 @@ export function openCrowd(dir,portraits,schedule){
       CREATE TABLE IF NOT EXISTS roster (
         slot INTEGER PRIMARY KEY, portrait TEXT UNIQUE NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS discoveries (
+        number INTEGER PRIMARY KEY, model INTEGER UNIQUE NOT NULL,
+        finder TEXT, discovered_at INTEGER
+      ) STRICT;
+      INSERT INTO discoveries(number,model) VALUES (1,0) ON CONFLICT DO NOTHING;
       CREATE TABLE IF NOT EXISTS fan_seeds (
         id INTEGER PRIMARY KEY REFERENCES claims(id),
         seed INTEGER NOT NULL CHECK(seed BETWEEN 0 AND 4294967295)
@@ -63,6 +68,12 @@ export function openCrowd(dir,portraits,schedule){
         id INTEGER PRIMARY KEY REFERENCES claims(id),
         state TEXT NOT NULL CHECK(json_valid(state))
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS achievements (
+        seq INTEGER PRIMARY KEY, id INTEGER NOT NULL REFERENCES claims(id),
+        flag TEXT NOT NULL, shared INTEGER NOT NULL, earned_at INTEGER,
+        UNIQUE(id,flag)
+      ) STRICT;
+      CREATE UNIQUE INDEX IF NOT EXISTS shared_achievement ON achievements(flag) WHERE shared=1;
       CREATE TABLE IF NOT EXISTS interactions (
         id INTEGER REFERENCES claims(id), item TEXT, step INTEGER NOT NULL,
         PRIMARY KEY(id,item)
@@ -83,12 +94,17 @@ export function openCrowd(dir,portraits,schedule){
       INSERT INTO fan_seeds (id,seed)
         SELECT id,random() & 4294967295 FROM claims
         WHERE id NOT IN (SELECT id FROM fan_seeds);`)
+      const backfill=db.prepare(`INSERT INTO achievements(id,flag,shared)
+        SELECT id,?,0 FROM interactions WHERE item=? AND step>=?
+        ON CONFLICT(id,flag) DO NOTHING`)
+      for(const {item,step,flag} of legacyFlags.toSorted((a,b)=>a.step-b.step))
+        backfill.run(flag,item,step)
       const existing=db.prepare('SELECT salt FROM registry').get()
       if(existing)salt=existing.salt
       else{
         // Import the original append-only register once, keeping its salt and order.
-        const legacy=join(dir,'fans.txt')
-        const rows=existsSync(legacy)?readFileSync(legacy,'utf8').trimEnd().split(/\r?\n/):[randomBytes(32).toString('hex')]
+        const legacy=dir!==null&&join(dir,'fans.txt')
+        const rows=legacy&&existsSync(legacy)?readFileSync(legacy,'utf8').trimEnd().split(/\r?\n/):[randomBytes(32).toString('hex')]
         if(!rows.every(s=>/^[0-9a-f]{64}$/.test(s)))throw Error('Invalid crowd file')
         salt=rows.shift()
         db.prepare('INSERT INTO registry VALUES (1,?)').run(salt)
@@ -119,11 +135,8 @@ export function openCrowd(dir,portraits,schedule){
     })
   }catch(error){db.close();throw error}
   const lookup=db.prepare('SELECT id FROM claims WHERE fingerprint=?')
-  const advance=db.prepare(`INSERT INTO interactions(id,item,step) VALUES (?,?,0)
-    ON CONFLICT(id,item) DO UPDATE SET step=min(step+1,?) RETURNING step`)
-  const current=db.prepare('SELECT step FROM interactions WHERE id=? AND item=?')
-  const reach=db.prepare(`INSERT INTO interactions(id,item,step) VALUES (?,?,?)
-    ON CONFLICT(id,item) DO UPDATE SET step=max(step,excluded.step) RETURNING step`)
+  const flags=db.prepare('SELECT flag FROM achievements WHERE id=? OR shared=1 ORDER BY seq')
+  const award=db.prepare('INSERT INTO achievements(id,flag,shared,earned_at) VALUES (?,?,?,?) ON CONFLICT DO NOTHING')
   const face=db.prepare('SELECT portrait FROM claims WHERE id=?')
   const seed=db.prepare('SELECT seed FROM fan_seeds WHERE id=?')
   const progress=db.prepare('SELECT state FROM progress WHERE id=?')
@@ -145,6 +158,12 @@ export function openCrowd(dir,portraits,schedule){
   const firstFree=db.prepare(`SELECT roster.portrait FROM roster LEFT JOIN claims USING(portrait)
     WHERE claims.id IS NULL ORDER BY slot LIMIT 1`)
   const revealed=db.prepare('SELECT id FROM roster JOIN claims USING(portrait) ORDER BY slot')
+  const discover=db.prepare(`INSERT INTO discoveries(model,finder,discovered_at)
+    VALUES (?,?,?) ON CONFLICT(model) DO NOTHING`)
+  const installed=db.prepare('SELECT model FROM discoveries WHERE number=?')
+  const collection=db.prepare(`SELECT number,model,discovered_at AS "at",claims.id,username
+    FROM discoveries LEFT JOIN claims ON fingerprint=finder
+    LEFT JOIN usernames ON usernames.id=claims.id ORDER BY number`)
   const candidate=db.prepare('SELECT seed,state FROM applicants WHERE fingerprint=?')
   const draft=db.prepare(`INSERT INTO applicants VALUES (?,?,?)
     ON CONFLICT(fingerprint) DO UPDATE SET state=excluded.state`)
@@ -165,14 +184,19 @@ export function openCrowd(dir,portraits,schedule){
       const owner=lookup.get(cookies.resolve(cookie)??null)
       return owner&&{...this.portrait(owner.id),id:owner.id}
     },
-    interact(cookie,item,last){
+    flags(cookie,choose){
       const owner=lookup.get(cookies.resolve(cookie)??null)
-      return advance.get(owner.id,item,last).step
-    },
-    milestone(cookie,item,step){
-      const owner=lookup.get(cookies.resolve(cookie)??null)
-      if(!owner)return 0
-      return step===undefined?current.get(owner.id,item)?.step??0:reach.get(owner.id,item,step).step
+      if(!owner)return new Set()
+      const read=()=>new Set(flags.all(owner.id).map(r=>r.flag))
+      if(!choose)return read()
+      return transaction(()=>{
+        const earned=read()
+        for(const flag of choose(earned)??[]){
+          if(!earned.has(flag))award.run(owner.id,flag,Number(shared.has(flag)),clock())
+          earned.add(flag)
+        }
+        return earned
+      })
     },
     portrait(id){
       const row=face.get(id)
@@ -204,6 +228,14 @@ export function openCrowd(dir,portraits,schedule){
     saveProgress(id,state){save.run(id,JSON.stringify(state))},
     close(){db.close()},
     roster(){return revealed.all().map(row=>row.id)},
+    collection(){return collection.all()},
+    discoveredModel(number){return installed.get(number)?.model},
+    recordInstallation(model,owner,now,saveState){
+      transaction(()=>{
+        discover.run(model,owner,now)
+        saveState()
+      })
+    },
     unread(id){return Boolean(unread.get(id)?.unread)},
     acknowledge(id){acknowledge.run(id)},
     restoreDevice(device){

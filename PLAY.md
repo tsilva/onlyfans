@@ -10,7 +10,9 @@ Aim at the tagline below the title and hold until the paper peels away. Release 
 
 Aim toward the clouds or hills to move the scenery. The backdrop settles when the wind stops and stays still with reduced motion enabled.
 
-Select the fan count to open the four-column registry. Scroll through the cards and select any unlocked entry to inspect it. Personal discoveries are saved with your game.
+Select the fan count to open the four-column registry. Everyone starts with the same desk fan, marked **Standard issue**. The first player to receive a different model unlocks it for everyone. Reopen the registry to see the latest discoveries first. Each card shows its permanent number, the first player's current handle and the date. Select it for the exact time in your time zone. A player without a face appears as **Visitor** until they claim one.
+
+The shared registry starts fresh with the standard model. Older saves keep their current fan, rotation and progress. Opening a save gives no discovery credit. Only a completed replacement in regular play counts.
 
 Your face and its label appear together once the portrait loads. With reduced motion enabled, the face appears immediately without the pop animation. If your face leaves the screen, select the yellow arrow at the edge to return to it.
 
@@ -87,21 +89,43 @@ To withdraw an ordinary inbox letter, remove the entry and add its original one-
 
 Use `/typesetter` in the sample to try a standalone text screen. Type `proof` and press Enter. Up and Down recall input, Ctrl+C cancels a line, and `exit` returns to the game. This standalone sample keeps input in the page. Text screens never execute operating system commands. Each `screens` entry defines one page at a unique lowercase path. Include only presentable text in its banner, boot lines and replies. The server serves each page on demand, outside the shared HTML cache.
 
-An assigned screen may define a private `program` with a unique `id`, a list of `modes` and ordered `rules`. The server checks each submitted line against the assigned player’s saved progress and returns the selected output and current prompt. The server stores only the greatest milestone reached. A fresh page opens in mode zero. Masked input stays out of command history. Ctrl+C cancels it.
+### Permanent milestones
+
+List permanent IDs in the private catalogue's top-level `milestones` array. Use `{"id":"a1"}` for a personal outcome or `{"id":"b2","scope":"global"}` for one shared by everyone. IDs are opaque and independent of list order. Keep each published ID, scope and legacy mapping stable. Never recycle an ID for a different outcome.
+
+| Property | Meaning |
+| --- | --- |
+| `requires` | Allow the action or content once the condition holds. Omit for an open action. |
+| `until` | Hide it once this condition holds. |
+| `grants` | Record these IDs when the server accepts the action. Repeating it preserves the original credit and time. |
+
+A condition can be one ID, an array requiring every ID, or nested `{"any":["a1","b2"]}` and `{"all":[...]}` expressions. Only actions grant milestones. Pages, images, suggestions and annotations check the current set without advancing it. The server stores each personal achievement once per owner, and a shared achievement once with the first owner's credit. Earned times use server time. Old records have unknown dates and cannot establish historical winners.
+
+To insert a puzzle before an existing outcome, add a new ID, require it on the action that awards the existing outcome, and set the new puzzle's `until` to that outcome. Keep subsequent content gated on the existing outcome. Players who already earned it can continue. For an alternate solution, give the new action the same `grants`. Changing copy, assets or puzzle inputs needs no save migration.
+
+The server imports legacy interaction positions at startup, including inactive saves. Each original threshold maps to a permanent ID via its `legacy` item and step. Advancing past several old thresholds preserves them all. Numeric fields in the transition catalogue support older readers. Use named conditions and grants for new work. Do not edit the import mappings or add new prerequisites to the historical import.
+
+Run `npm run catalogue:check` before publication. It checks IDs, conditions and unreachable positive prerequisites, including cycles without an entry. Also test actual paths, choice ordering and closing conditions. Publication compares permanent IDs and earned mail against the active revision.
+
+For a private playthrough, put a JSON array of earned IDs in the ignored `.local/preview-flags.json`, in acquisition order. Use `[]` for a fresh player. Run `CATALOGUE_MODE=local npm run dev -- --port auto --story-preview`. This loopback-only process uses a synthetic face and an in-memory database. Restart to reset the preview. It never writes to the normal player database.
+
+### Screens and interactions
+
+An assigned screen may define a private `program` with a unique `id`, a list of `modes` and ordered `rules`. The server checks each submitted line against the assigned player’s saved progress and returns the selected output and current prompt. A fresh page opens in mode zero. Masked input stays out of command history. Ctrl+C cancels it.
 
 Tab completes the word at the cursor. With multiple matches it fills their common prefix or lists the choices. Shift+Tab moves focus. Built-ins and public command names are available by default. Set `complete` to true only on rules whose inputs may be suggested at the current prompt and milestone. Masked prompts never offer completions.
 
-Each mode sets a `prompt` and a minimum milestone `from`. Masked modes also set `masked` and a `failure` message. Each rule maps a list of exact inputs in `on` to `text`. Matching ignores case and repeated spaces. Optionally require a `mode` or minimum milestone `from`, set a new milestone `step`, select the `next` mode, or set a line delay `pace` in milliseconds. Only explicitly scoped rules apply to masked input. Keep all private values and progression rules out of the public interface.
+Each mode sets a `prompt` and may have a `requires` condition after mode zero. Masked modes also set `masked` and a `failure` message. Each rule maps a list of exact inputs in `on` to `text`. Matching ignores case and repeated spaces. Optionally require a `mode`, set `requires`, `until` or `grants`, select the `next` mode, or set a line delay `pace` in milliseconds. Only explicitly scoped rules apply to masked input. Keep all private values and progression rules out of the public interface.
 
 An optional `typing` object sets a literal `prefix` and an `interval` of 1 to 1000 milliseconds. Matching lines show the prefix immediately and type the rest with slight variations in speed. Other lines print whole. Press Enter or click the display to finish a reply. Reduced motion skips the animation and pauses.
 
 Set `invalidArguments` on a bare command’s rule to explain unrecognized arguments. Exact matches take priority. The error appears only when the command is available in the current unmasked mode and leaves the mode and milestone unchanged.
 
-An optional `program.views` list defines private, interactive pages. Each entry has a unique `path`, a `title`, a reachable `step` and an assigned `scene` with a single primary target and optional home exit. The server checks the owner’s saved milestone on each document, artwork and interaction request. A matching path in an eligible reply becomes a link. Entering a URL never awards progress.
+An optional `program.views` list defines private, interactive pages. Each entry has a unique `path`, a `title`, a `requires` condition and an assigned `scene` with a single primary target and optional home exit. The server checks the owner’s saved milestone on each document, artwork and interaction request. A matching path in an eligible reply becomes a link. Entering a URL never awards progress.
 
-A private scene can vary its targets with `stages`. For each one-based `slot`, the last eligible record wins. Set `from` and an optional exclusive `until`. Supply an area and accessible action for new slots. A stage may present lines, a panel, or an input field with ordered matches and choices. Only the server selects a match and awards its `step`. Player input is transient. A later interaction checks the current milestone again. An idle effect may end at `until`.
+A private scene can vary its targets with `stages`. For each one-based `slot`, the last eligible record wins. Use `requires` and an optional `until`. Supply an area and accessible action for new slots. A stage may present lines, a panel, or an input field with ordered matches and choices. The server evaluates `requires` and `until` again on submission. Put `grants` on a line, panel, sequence, match or option. Player input is transient. A later interaction checks the current milestone again. An idle effect may end at `until`.
 
-One program may append ordered letters to the inbox with `mail`. Each entry has an increasing `from` and a `letter` in the usual inbox format. Keep published entries and their order stable so old read receipts still identify the same message.
+One program may append ordered letters to the inbox with `mail`. Give each entry a permanent `id`, a `requires` condition and a `letter` in the usual inbox format. Letters arrive in the order their conditions first become true. Keep published entries, conditions and order stable. Append new earned letters with a new required milestone so older receipts cannot shift.
 
 Define an `idle` effect with `period` in milliseconds, `effectMp3` and optional `motion`. The primary target replaces this effect with a `sequence` containing a temporary WebP `image`, optional `motion`, `effectMp3`, `lines`, a `close` label and `closeMp3`. Each line uses `text`, a `mirror` flag for the player portrait and an optional `speaker`. Escape or finishing the sequence restores the original art. Audio may require a gesture. A tab remembers its sound setting across screens.
 
@@ -111,7 +135,7 @@ Set `scene.requiresFace` to true for an assigned player view. Direct links use t
 
 Add an optional `scene.exit` with an `area` and an accessible `action` to link directly to the home page. To limit the hit area, set `shape` to a polygon of at least three `[x,y]` points expressed as percentages of the area. This link does not advance an interaction.
 
-For a changing reply, add a `conversation` with a stable unique `id`, a `speaker`, an `outline` polygon of pixel coordinates in the original scene, and `exchanges`. Each exchange contains an optional player `question` followed by a `reply`. Each activation selects one exchange for the current player. The last repeats. Keep `lines` for compatibility with earlier readers.
+For a changing reply, add a `conversation` with a stable unique `id`, a `speaker`, an `outline` polygon of pixel coordinates in the original scene, and `exchanges`. Each exchange contains an optional player `question` followed by a `reply`. For multiple exchanges give each a distinct personal grant. Each activation selects the next eligible exchange after the furthest one already earned. The last repeats. Keep `lines` for compatibility with earlier readers.
 
 An interaction can include `motion` with a `box` of pixel coordinates `[x,y,width,height]` and an ordered stack of `layers`. Each layer clips the artwork with an SVG `path` in scene coordinates. Use `offset` to sample another part of the image, or `fill` for a solid color. Animated layers can define a rotation `pivot` and use `frames` of `[milliseconds,dx,dy,degrees,scale,opacity]` starting at zero. Only the selected interaction receives the animation. Reduced motion keeps the dialogue and skips the animation.
 
@@ -171,7 +195,7 @@ Use a dedicated bucket with public access disabled, no custom domain, no public 
 - The publisher uses `R2_PUBLISH_ACCESS_KEY_ID` and `R2_PUBLISH_SECRET_ACCESS_KEY` with object read and write access.
 - The server and direct pull command use `R2_READ_ACCESS_KEY_ID` and `R2_READ_SECRET_ACCESS_KEY` with object read access only.
 
-Run `npm run catalogue:publish` outside public CI for the first approved upload. Keep the verified revision privately. For an update use `npm run catalogue:publish -- PREVIOUS_REVISION`. The publisher verifies immutable objects by reading them back before conditionally switching the manifest. A conflicting revision blocks replacement. Keep the previous local files for rollback. To restore them, publish that set with the current revision. Restart the server in `CATALOGUE_MODE=r2` to load the new manifest without changing the app build. Missing or corrupt artwork fails closed.
+Run `npm run catalogue:publish` outside public CI for the first approved upload. Keep the verified revision privately. For an update use `npm run catalogue:publish -- PREVIOUS_REVISION`. The publisher verifies immutable objects by reading them back before conditionally switching the manifest. A conflicting revision blocks replacement. Keep the previous local files for rollback. To restore them, publish that set with the current revision. Hosted workers check for a changed private manifest up to once a minute on demand, outside the initial session request. Each keeps serving its previous story if loading or validation fails. Restart a local server to pick up edits. Missing or corrupt artwork fails closed.
 
 Before serving a revision, run `npm run catalogue:verify -- REVISION` with only the reader binding. This checks the published manifest against the publisher's receipt before and after reading every artwork object, including the archive. It needs no local catalogue. Verify the reader's bucket permissions separately.
 
@@ -221,7 +245,7 @@ The public R2 bundle uses a SHA-256 directory as its cache key. All relative imp
 
 Only anonymous HTTPS requests for `/` qualify for shared HTML caching. [The homepage policy](hosted/cache.json) sets a one-day Cloudflare lifetime and browser revalidation. Query strings, cookies, authorization, range and framework variants bypass the shared cache. The direct index route stays uncached. Keep state, claims and session cookies out of HTML.
 
-A private `annotation` can supply plain `text` for the document between milestones `from` (inclusive) and `until` (exclusive). The routing cookie only selects an uncached render of the same deployed HTML. The server independently checks the owner’s progress before adding any private content. Never embed personal variants in the static build or serve them from a shared cache.
+A private `annotation` can supply plain `text` for the document while its `requires` condition holds and its optional `until` condition is false. The routing cookie only selects an uncached render of the same deployed HTML. The server independently checks the owner’s progress before adding any private content. Never embed personal variants in the static build or serve them from a shared cache.
 
 The cache job checks the reviewed zone rules and previous release before promotion. On initial enrollment it checks the known uncached predecessor twice. After promotion the release job purges exactly `https://onlyfans.tsilva.eu/`. Verify the new release marker on a warm Cloudflare HIT, bypasses, manifest and a private session. A daily read-only check runs the same policy and freshness checks. Select `cache_audit` for a manual check without deploying.
 

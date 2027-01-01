@@ -1,3 +1,4 @@
+import {prepareStory} from '../milestones.mjs'
 import {execFile} from 'node:child_process'
 import {constants,copyFile,lstat,mkdir,mkdtemp,open,readFile,readdir,realpath,rename,rm,rmdir,unlink} from 'node:fs/promises'
 import {isAbsolute,join,relative,resolve,sep} from 'node:path'
@@ -31,6 +32,7 @@ function executor(path){
 async function revision(root,{staged=false,publishing=false}={}){
   const catalogue=await localCatalogue(root)
   if(publishing){
+    prepareStory(catalogue.data)
     checkNotices(catalogue.data)
     checkProfiles(catalogue.data)
     checkModels(catalogue.data)

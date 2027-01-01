@@ -22,13 +22,19 @@ export async function readContent(pool,owner,sid,now,{media,portrait,roster,port
       jsonb_build_object('credits',v.balance-$8::int,'updated',v.stamp)
     FROM visitor v WHERE p.owner=v.owner AND v.balance>=$8::int
     RETURNING p.session#>'{live,assets}' AS assets, p.progress->'messageOffset' AS offset_read,
-      p.progress->'priorityAt' AS priority_at,
-      CASE WHEN $10::boolean THEN p.session#>'{live,collection}' END AS collection
+      p.progress->'priorityAt' AS priority_at
   )
   SELECT c.assets IS NOT NULL AS allowed,
-    c.offset_read AS "messageOffset", c.priority_at AS "priorityAt", c.collection,
+    c.offset_read AS "messageOffset", c.priority_at AS "priorityAt",
+    CASE WHEN $7::boolean AND c.assets IS NOT NULL THEN
+      (SELECT json_agg(json_build_object('number',d.number,'model',d.model,
+          'at',d.discovered_at,'id',f.id,'username',u.username) ORDER BY d.number)
+       FROM fan_game.discoveries d LEFT JOIN fan_game.claims f ON f.owner=d.finder
+       LEFT JOIN fan_game.usernames u ON u.id=f.id) END AS collection,
+    CASE WHEN $10::int IS NOT NULL AND c.assets IS NOT NULL THEN
+      (SELECT model FROM fan_game.discoveries WHERE number=$10) END AS model,
     CASE WHEN $11::boolean AND c.assets IS NOT NULL THEN
-      (SELECT json_object_agg(item,step) FROM fan_game.interactions WHERE owner=$1) END AS steps,
+      (${flagsSQL()}) END AS flags,
     CASE WHEN $5::text IS NOT NULL THEN
       (SELECT entry->>1 FROM jsonb_array_elements(c.assets) entry WHERE entry->>0=$5) END AS media,
     CASE WHEN $6::int IS NOT NULL AND c.assets IS NOT NULL THEN
@@ -41,7 +47,7 @@ export async function readContent(pool,owner,sid,now,{media,portrait,roster,port
     CASE WHEN $7::boolean AND c.assets IS NOT NULL THEN
       (SELECT json_object_agg(id,username) FROM fan_game.usernames JOIN fan_game.claims USING(id)
         WHERE slot IS NOT NULL) END AS usernames
-  FROM visitor LEFT JOIN charged c ON true`,[owner,sid,now,sessionLifetime,media,portrait,roster,portraits?.length??1,portraits,Boolean(roster||collection),!!inbox])
+  FROM visitor LEFT JOIN charged c ON true`,[owner,sid,now,sessionLifetime,media,portrait,roster,portraits?.length??1,portraits,collection,!!inbox])
   return rows[0]
 }
 
@@ -58,7 +64,37 @@ export async function transaction(pool,work){
   }finally{db.release()}
 }
 
-const installed="to_regclass('fan_game.usernames') IS NOT NULL AND to_regclass('fan_game.interactions') IS NOT NULL"
+export const flagsSQL=(owner='$1')=>`SELECT array_agg(flag ORDER BY seq) FROM fan_game.achievements WHERE owner=${owner} OR shared`
+export async function storyProgress(pool,owner,shared,clock,choose){
+  if(!owner)return new Set()
+  const read=async db=>new Set((await db.query(`SELECT (${flagsSQL()}) AS flags`,[owner])).rows[0].flags)
+  if(!choose)return read(pool)
+  return transaction(pool,async db=>{
+    // Resolve the turn against the latest state under the same lock as its grants.
+    const claim=await db.query('SELECT FROM fan_game.claims WHERE owner=$1 FOR UPDATE',[owner])
+    if(!claim.rowCount)return new Set()
+    if(shared.size)await db.query('SELECT pg_advisory_xact_lock(86421895)')
+    const earned=await read(db)
+    const grants=(choose(earned)??[]).filter(id=>!earned.has(id))
+    if(grants.length)await db.query(`INSERT INTO fan_game.achievements(owner,flag,shared,earned_at)
+      SELECT $1,id,id=ANY($3::text[]),$4 FROM unnest($2::text[]) id
+      ON CONFLICT DO NOTHING`,[owner,grants,[...shared],clock()])
+    return new Set([...earned,...grants])
+  })
+}
+
+const installed=`to_regclass('fan_game.usernames') IS NOT NULL AND to_regclass('fan_game.interactions') IS NOT NULL
+  AND to_regclass('fan_game.discoveries') IS NOT NULL AND to_regclass('fan_game.achievements') IS NOT NULL`
+
+export async function discover(db,model,owner,now){
+  // Serialize new entries only. Read the next number after the lock so it
+  // includes any discoveries committed while this worker was waiting.
+  const lock=await db.query(`SELECT pg_advisory_xact_lock(86421894)
+    WHERE NOT EXISTS (SELECT FROM fan_game.discoveries WHERE model=$1)`,[model])
+  if(lock.rowCount)await db.query(`INSERT INTO fan_game.discoveries(number,model,finder,discovered_at)
+    SELECT max(number)+1,$1,$2,$3 FROM fan_game.discoveries
+    ON CONFLICT (model) DO NOTHING`,[model,owner,now])
+}
 
 // Only the read can race the catalogue. Keep schema changes behind validation.
 export async function registrySnapshot(pool){
@@ -84,6 +120,13 @@ export async function prepare(pool,data,snapshot){
     })
     rows=await registrySnapshot(pool)
   }
+  // Legacy rows remain intact for rollback. Reruns also collect advances
+  // written by the previous release during a rolling upgrade.
+  if(data.legacyFlags?.length)await pool.query(`INSERT INTO fan_game.achievements(owner,flag,shared)
+    SELECT i.owner,m.flag,false FROM fan_game.interactions i
+      JOIN jsonb_to_recordset($1) m(item text,step int,flag text) ON i.item=m.item AND i.step>=m.step
+    WHERE NOT EXISTS (SELECT FROM fan_game.achievements a WHERE a.owner=i.owner AND a.flag=m.flag)
+    ORDER BY i.owner,m.step,m.flag ON CONFLICT (owner,flag) DO NOTHING`,[JSON.stringify(data.legacyFlags)])
   const {salt}=rows[0]
   const digest=(kind,value)=>createHmac('sha256',salt).update(kind+'|'+value).digest('hex')
   const byKey=new Map(data.portraits.map(p=>[p.key,p]))
@@ -121,7 +164,7 @@ export async function player(db,owner,create,selectNearby,lastCount){
     [owner,randomBytes(4).readUInt32LE()])
   // Wait for this player's previous transition before reading their claim.
   const row=(await db.query(`SELECT *,
-    (SELECT json_object_agg(item,step) FROM fan_game.interactions WHERE owner=$1) AS steps
+    (${flagsSQL()}) AS flags
     FROM fan_game.players WHERE owner=$1 FOR UPDATE`,[owner])).rows[0]
   if(!row)return
   if(create||selectNearby){

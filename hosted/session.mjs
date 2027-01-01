@@ -2,15 +2,15 @@ import {assignmentContent} from '../roster.mjs'
 import {randomUUID} from 'node:crypto'
 import {game,playLease,settleViews} from '../game.mjs'
 import {messageText,usernameText} from '../public/speech.mjs'
-import {admit,allocate,player,sessionLifetime,transaction} from './store.mjs'
+import {admit,allocate,discover,flagsSQL,player,sessionLifetime,transaction} from './store.mjs'
 import {variantCookie} from '../screens.mjs'
 
 async function restoreDevice(db,store,data,device){
   const {rows}=await db.query(`SELECT owner,
-    (SELECT json_object_agg(item,step) FROM fan_game.interactions WHERE owner=c.owner) AS steps
+    (${flagsSQL('c.owner')}) AS flags
     FROM fan_game.claims c WHERE device=$1`,[store.digest('device',device)])
   const match=rows[0]
-  if(match)return {restoreCookie:store.cookies.issue(match.owner),variant:variantCookie(data,id=>match.steps?.[id]??0)}
+  if(match)return {restoreCookie:store.cookies.issue(match.owner),variant:variantCookie(data,new Set(match.flags))}
 }
 
 const maxTabs=8
@@ -47,10 +47,10 @@ export function sessions(pool,data,store,guard,clock){
       if(opening&&(!s||now-s.last>sessionLifetime))
         s={last:now,tabs:{},challenge:randomUUID(),credits:120,updated:now}
       requireState(s&&(opening||s.live.sid===sid&&now-s.last<=sessionLifetime))
-      const play=game(data,row.id,Number(row.seed),row.progress,undefined,s.live,item=>row.steps?.[item])
+      const play=game(data,row.id,Number(row.seed),row.progress,undefined,s.live,()=>new Set(row.flags))
       const tabs=Object.values(s.tabs)
       if(s.live?.version!==2)for(const t of tabs)t.events={}
-      settleViews(play,tabs,s.last,now)
+      const {installed}=settleViews(play,tabs,s.last,now)
       s.last=Math.max(now,s.last)
       if(opening){
         for(const [key,t] of Object.entries(s.tabs)){
@@ -154,6 +154,7 @@ export function sessions(pool,data,store,guard,clock){
           tab.events={}
         }
       }
+      if(installed!==undefined&&data.rules.rotate)await discover(db,installed,owner,now)
       s.live=play.liveSession()
       const progress=play.snapshot()
       const saved=row.id||progress.activeMs||progress.messageOffset?progress:{}

@@ -1,5 +1,5 @@
 import {styleModel} from './world.mjs'
-import {defaultUsername,letterParagraphs} from './speech.mjs'
+import {defaultUsername,displayHandle,letterParagraphs} from './speech.mjs'
 
 const $=selector=>document.querySelector(selector)
 const register=$('#roster'),sheets=$('.sheets'),notice=$('#assignment')
@@ -101,15 +101,40 @@ function modelArt(base,model,large=false){
   }
   return frame
 }
+let cardDate,fileDate
+function discoveryCredit({discovery}){
+  if(discovery===undefined)return
+  if(discovery===null)return {label:'Standard issue',detail:'Standard issue. Every player starts with this fan.'}
+  const {id,username,at}=discovery
+  const label=id?displayHandle(id,username):'Visitor'
+  cardDate??=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric'})
+  fileDate??=new Intl.DateTimeFormat('en-GB',{dateStyle:'long',timeStyle:'long'})
+  return {label,date:cardDate.format(at),detail:'Discovered by '+label+'\n'+fileDate.format(at)}
+}
 function modelCard(base,model){
   const button=document.createElement('button'),label=document.createElement('small')
   button.dataset.model=model.number
   button.setAttribute('aria-haspopup','dialog')
   label.textContent=button.title=model.displayName
   button.append(modelArt(base,model),label)
+  const credit=discoveryCredit(model)
+  if(credit){
+    const number=document.createElement('b'),by=document.createElement('small')
+    number.textContent='#'+model.number
+    by.className='finder'
+    by.textContent=credit.label
+    button.append(number,by)
+    if(credit.date){
+      const date=document.createElement('time')
+      date.dateTime=new Date(model.discovery.at).toISOString()
+      date.textContent=credit.date
+      button.append(date)
+    }
+    button.title=button.ariaLabel='#'+model.number+' '+model.displayName+'. '+credit.detail
+  }
   button.onclick=()=>{
     find.hidden=true
-    fillFile({name:model.displayName,identity:modelSpecs(model),bio:''})
+    fillFile({name:model.displayName,identity:modelSpecs(model),bio:credit?.detail??''})
     openFile(modelArt(base,model,true),'#'+model.number)
   }
   return button
@@ -225,7 +250,9 @@ export function roster(base,mine,{size,ids},handle,go,collection=[]){
   })
   for(const model of collection){
     const existing=sheets.children[slots.length]
-    slots.push(existing?.dataset.model===String(model.number)?existing:modelCard(base,model))
+    const current=existing?.dataset.model===String(model.number)&&
+      existing.querySelector('.finder')?.textContent===discoveryCredit(model)?.label
+    slots.push(current?existing:modelCard(base,model))
   }
   for(const [i,slot] of slots.entries()){
     const old=sheets.children[i]

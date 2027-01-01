@@ -6,6 +6,16 @@ CREATE TABLE IF NOT EXISTS fan_game.registry (
   salt uuid NOT NULL DEFAULT gen_random_uuid()
 );
 INSERT INTO fan_game.registry DEFAULT VALUES ON CONFLICT DO NOTHING;
+-- Start a new shared register. Personal saves have no first-discovery times.
+CREATE TABLE IF NOT EXISTS fan_game.discoveries (
+  number integer PRIMARY KEY CHECK (number>0),
+  model integer UNIQUE NOT NULL CHECK (model>=0),
+  finder text,
+  discovered_at bigint,
+  CHECK ((number=1 AND model=0 AND finder IS NULL AND discovered_at IS NULL)
+      OR (number>1 AND model>0 AND finder IS NOT NULL AND discovered_at IS NOT NULL))
+);
+INSERT INTO fan_game.discoveries(number,model) VALUES (1,0) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS fan_game.players (
   owner text PRIMARY KEY,
   seed bigint NOT NULL CHECK (seed BETWEEN 0 AND 4294967295),
@@ -35,6 +45,15 @@ CREATE TABLE IF NOT EXISTS fan_game.interactions (
   step integer NOT NULL,
   PRIMARY KEY(owner,item)
 );
+CREATE TABLE IF NOT EXISTS fan_game.achievements (
+  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  owner text NOT NULL REFERENCES fan_game.claims(owner),
+  flag text NOT NULL,
+  shared boolean NOT NULL,
+  earned_at bigint,
+  UNIQUE (owner,flag)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS shared_achievement ON fan_game.achievements(flag) WHERE shared;
 CREATE TABLE IF NOT EXISTS fan_game.limits (
   bucket text PRIMARY KEY,
   expires timestamptz NOT NULL,

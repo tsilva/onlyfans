@@ -1,3 +1,4 @@
+import {meets} from './milestones.mjs'
 import {initialSeats} from './public/layout.mjs'
 
 // One bounded cache per verified R2 snapshot. Never store responses, player
@@ -79,18 +80,22 @@ export function portraitFrame(face,bytes,metadata=''){
   return [header,decoration,bytes]
 }
 
-// The URL uses the visitor's discovery number, independent of catalogue
+// The URL uses the shared discovery number, independent of catalogue
 // indices and the number of people in the register.
 export const collectionRoute=/^collection\/([1-9]\d{0,8})(\/rotor)?$/
-export function collectionArt({models},collection,match){
-  const model=models[collection?.[Number(match[1])-1]]
+export function collectionArt({models},index,match){
+  const model=models[index]
   return match[2]?model?.rotor.src:model?.src
 }
 export function collectionCards({models},collection=[]){
-  return collection.flatMap((index,i)=>{
+  return collection.flatMap((entry,i)=>{
+    // Isolated previews pass just their own model indices.
+    const {model:index,number,at,id,username}=typeof entry==='number'?{model:entry,number:i+1}:entry
     if(!models[index])return []
     const {displayName,rpm,blades,finish,top,grille,span,tall,hub}=models[index]
-    return [{number:i+1,displayName,rpm,blades,finish,top,grille,span,tall,hub}]
+    const card={number,displayName,rpm,blades,finish,top,grille,span,tall,hub}
+    if(at!==undefined)card.discovery=at===null?null:{at,id,username}
+    return [card]
   }).reverse()
 }
 
@@ -154,8 +159,17 @@ export function checkNotices({assignment,registryNotice,inbox=[],retiredMail=[],
 export function mailFor(data,progress){
   const program=data.screens?.find(s=>s.program?.mail)?.program
   if(!program||!progress)return data
-  const step=progress(program.id)
-  const arrivals=program.mail.filter(m=>step>=m.from)
+  const earned=progress(program.id)
+  const arrivals=[]
+  if(earned instanceof Set){
+    // Deliver in acquisition order even when independent paths finish in reverse.
+    const seen=new Set()
+    for(const id of earned){
+      seen.add(id)
+      for(const m of program.mail)
+        if(!arrivals.includes(m)&&meets(m.requires,seen))arrivals.push(m)
+    }
+  }else arrivals.push(...program.mail.filter(m=>earned>=m.from))
   if(!arrivals.length)return data
   return {...data,inbox:[...data.inbox??[],...arrivals.map(m=>m.letter)]}
 }

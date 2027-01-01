@@ -91,14 +91,16 @@ function validExit(exit){
 }
 
 const rank=n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647
+// The authoring and server passes resolve references against the full story.
+const gate=n=>n&&rank(n.from??0)
+const end=n=>typeof n.until!=='number'||rank(n.until)&&n.until>(n.from??0)
 const validLine=l=>text(l?.text)&&(l.speaker===undefined||text(l.speaker))&&
   (l.mirror===undefined||typeof l.mirror==='boolean')&&(l.other===undefined||typeof l.other==='boolean')&&
   (l.anonymous===undefined||typeof l.anonymous==='boolean')
 const validTurn=t=>rank(t?.step??0)&&Array.isArray(t?.lines)&&t.lines.length>0&&t.lines.every(validLine)
 
 function validStage(s,dialogues){
-  if(!positive(s?.slot)||!rank(s.from)||!rank(s.step??0)||
-    s.until!==undefined&&(!rank(s.until)||s.until<=s.from))return false
+  if(!positive(s?.slot)||!gate(s)||!rank(s.step??0)||!end(s))return false
   if(s.slot>dialogues.length+1||s.area){
     if(!validExit(s))return false
   }else if(s.action!==undefined&&!text(s.action))return false
@@ -114,7 +116,7 @@ function validStage(s,dialogues){
     (field.effectMp3===undefined||validEffect(field.effectMp3))&&
     (!field.wheel||Array.isArray(field.wheel)&&field.wheel.length===10&&
       field.wheel.every(n=>rank(n)&&n<10)&&new Set(field.wheel).size===10&&text(field.erase))&&
-    Array.isArray(s.matches)&&s.matches.length>0&&s.matches.every(m=>rank(m?.from)&&validTurn(m)&&
+    Array.isArray(s.matches)&&s.matches.length>0&&s.matches.every(m=>gate(m)&&validTurn(m)&&
       (m.personal===undefined||typeof m.personal==='boolean')&&
       (m.value===undefined||text(m.value))&&(!m.options||Array.isArray(m.options)&&m.options.length>0&&
         new Set(m.options.map(o=>o?.key)).size===m.options.length&&
@@ -134,10 +136,10 @@ const screenPath=path=>text(path)&&/^\/[a-z][a-z0-9-]{0,62}$/.test(path)&&!['/ga
 
 function validView(view){
   const {path,title,scene,step,idle,sequence}=view??{}
-  return screenPath(path)&&text(title)&&positive(step)&&step<=2147483647&&
+  return screenPath(path)&&text(title)&&(view.requires!==undefined||positive(step)&&rank(step))&&
     validScene(scene)&&scene?.requiresFace&&!scene.frame&&!scene.dialogues?.length&&
     positive(idle?.period)&&idle.period>=1000&&idle.period<=60000&&
-    validEffect(idle.effectMp3)&&validMotion(idle.motion)&&rank(idle.until??0)&&rank(sequence?.step??0)&&
+    validEffect(idle.effectMp3)&&validMotion(idle.motion)&&(typeof idle.until!=='number'||rank(idle.until))&&rank(sequence?.step??0)&&
     validPath(sequence?.image)&&validMotion(sequence.motion)&&validEffect(sequence.effectMp3)&&
     validEffect(sequence.closeMp3)&&text(sequence.close)&&Array.isArray(sequence.lines)&&sequence.lines.length>0&&
     sequence.lines.every(l=>text(l?.text)&&(l.speaker===undefined||text(l.speaker))&&typeof l.mirror==='boolean')
@@ -146,14 +148,14 @@ function validView(view){
 function validProgram(p){
   if(p===undefined)return true
   const note=p?.annotation
-  if(note!==undefined&&(!rank(note?.from)||!note.from||!rank(note.until)||note.until<=note.from||
+  if(note!==undefined&&(!(note?.requires!==undefined||positive(note?.from)&&rank(note.from)&&rank(note.until))||!end(note)||
     !text(note.text)||/[<>]|--/.test(note.text)))return false
-  if(!text(p?.id)||!Array.isArray(p.modes)||!p.modes.length||p.modes[0]?.from!==0)return false
+  if(!text(p?.id)||!Array.isArray(p.modes)||!p.modes.length||(p.modes[0]?.from??0)!==0||p.modes[0]?.requires!==undefined)return false
   if(p.views!==undefined&&(!Array.isArray(p.views)||!p.views.every(validView)))return false
   if(p.mail!==undefined&&(!Array.isArray(p.mail)||!p.mail.every((m,i)=>
-    rank(m?.from)&&m.from>(p.mail[i-1]?.from??0)&&text(m.letter?.subject)&&lines(m.letter.lines))))return false
+    (m?.requires!==undefined||rank(m?.from)&&m.from>(p.mail[i-1]?.from??0))&&text(m.letter?.subject)&&lines(m.letter.lines))))return false
   const mode=n=>rank(n)&&n<p.modes.length
-  return p.modes.every(m=>rank(m?.from)&&text(m.prompt)&&
+  return p.modes.every(m=>rank(m?.from??0)&&text(m?.prompt)&&
     (m.masked===undefined||typeof m.masked==='boolean')&&(!m.masked||text(m.failure)))&&
     !p.modes[0].masked&&Array.isArray(p.rules)&&p.rules.every(r=>
       lines(r?.on)&&typeof r.text==='string'&&(r.mode===undefined||mode(r.mode))&&
@@ -177,7 +179,7 @@ function checkScreens({screens=[]}){
     throw Error('Invalid screen')
   const paths=new Set(screens.map(s=>s.path))
   for(const s of screens)for(const view of s.program?.views??[]){
-    if(paths.has(view.path)||!s.program.rules.some(r=>r.step===view.step))throw Error('Invalid screen')
+    if(paths.has(view.path)||view.requires===undefined&&!s.program.rules.some(r=>r.step===view.step))throw Error('Invalid screen')
     paths.add(view.path)
   }
   const ids=screens.flatMap(s=>s.scene?.dialogues??[]).map(d=>d.conversation?.id).filter(Boolean)

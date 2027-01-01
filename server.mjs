@@ -1,3 +1,4 @@
+import {prepareStory} from './milestones.mjs'
 import {gamePage,openingHash} from './opening.mjs'
 import http from 'node:http'
 import {randomUUID} from 'node:crypto'
@@ -32,24 +33,32 @@ export async function source(mode){
   throw Error('Invalid catalogue mode for this environment')
 }
 
-export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.now,
+export function createServer(catalogue,dir,{sample=false,debug=false,previewFlags,clock=Date.now,
   guard=debug?null:protection(sample?'sample':'r2',process.env)}={}){
   if(debug&&process.env.NODE_ENV==='production')throw Error('Debug mode requires local development')
-  const {data}=catalogue
+  const data=prepareStory(catalogue.data)
   checkNotices(data)
-  const crowd=debug?null:openCrowd(dir,data.portraits,data.roster)
+  if(previewFlags&&(debug||process.env.NODE_ENV==='production'||!Array.isArray(previewFlags)||
+    !previewFlags.every(id=>data.milestones.some(m=>m.id===id))))throw Error('Invalid story preview')
+  const crowd=debug?null:openCrowd(previewFlags?null:dir,data.portraits,data.roster,data,clock)
+  let synthetic
+  if(previewFlags){
+    const visitor=crowd.visit()
+    synthetic=visitor.cookie
+    crowd.assign(synthetic,visitor.seed,{},randomUUID())
+    crowd.flags(synthetic,()=>previewFlags)
+  }
   const preloads=[...routes].filter(name=>name.endsWith('.mjs')&&!['world.mjs','layout.mjs','resolution.mjs'].includes(name))
     .map(name=>'<link rel="modulepreload" href="/'+name+'">').join('\n')
   const home=gamePage(fs.readFileSync(root+'public/index.html','utf8')).replace('</head>',preloads+'\n</head>')
   const screen=screenReader(data,key=>catalogue.read(key),cookie=>crowd?.assigned(cookie),
-    (cookie,item,last)=>crowd.interact(cookie,item,last),
-    (cookie,item,step)=>crowd.milestone(cookie,item,step),
+    (cookie,choose)=>crowd.flags(cookie,choose),
     debug?undefined:home)
   const faces=debug?data.portraits:discoveryOrder(data.portraits,data.roster)
   const inspect=debugReader(data,faces,key=>catalogue.read(key),clock)
   const thumbnails=artworkReader(catalogue)
   const sessions=new Map(),visitors=new Map(),limits=new Map()
-  const cookieName=sample?'sampleFan':'fan'
+  const cookieName=synthetic?'previewFan':sample?'sampleFan':'fan'
   const cookiePattern=new RegExp('^'+cookieName+'=([a-f0-9]{64}(?:[.][a-f0-9]{64})?)$')
   const ownerCookie=value=>cookieName+'='+value+'; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax'+(process.env.NODE_ENV==='production'?'; Secure':'')
   function visitorCookie(header){
@@ -65,7 +74,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
   function checkpoint(s){
     if(!s.preview&&s.dirty){
       if(s.play.id)crowd.saveProgress(s.play.id,s.play.snapshot())
-      else if(s.play.blownMs||s.play.messageOffset||s.play.collection.length>1)crowd.saveApplicant(s.cookie,s.seed,s.play.snapshot())
+      else if(s.play.blownMs||s.play.messageOffset||s.play.activeMs)crowd.saveApplicant(s.cookie,s.seed,s.play.snapshot())
       s.dirty=false
     }
   }
@@ -93,9 +102,15 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
       nearby:peer.nearby?crowd.messages(peer.nearby):[]}
   }
   function advance(s,now){
-    if(settleViews(s.play,[...s.peers.values()],s.last,now)){
+    const {elapsed,installed}=settleViews(s.play,[...s.peers.values()],s.last,now)
+    if(elapsed){
       s.dirty=true
-      checkpoint(s)
+      if(installed!==undefined&&data.rules.rotate&&!s.preview)
+        crowd.recordInstallation(installed,s.owner,now,()=>checkpoint(s))
+      else{
+        if(s.preview&&installed!==undefined&&!s.models.includes(installed))s.models.push(installed)
+        checkpoint(s)
+      }
     }
     s.last=Math.max(now,s.last)
     s.expires=now+120000
@@ -147,11 +162,11 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
     }
     const now=clock()
     const address=req.socket.remoteAddress
-    const cookie=visitorCookie(req.headers.cookie??'')
+    const cookie=synthetic??visitorCookie(req.headers.cookie??'')
     function restore(device){
       const value=crowd.restoreDevice(device)
       if(!value)return false
-      const variant=variantCookie(data,item=>crowd.milestone(value,item))
+      const variant=variantCookie(data,crowd.flags(value))
       res.setHeader('Set-Cookie',[ownerCookie(value),variant].filter(Boolean))
       json({restored:true})
       return true
@@ -184,11 +199,12 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
           value=visitor.cookie
           const first=preview?data.models.find(m=>m.name===params.get('model')):undefined
           const play=game(data,visitor.id,visitor.seed,visitor.state,first,undefined,
-            preview?undefined:item=>crowd.milestone(visitor.cookie,item))
+            preview?undefined:()=>crowd.flags(visitor.cookie))
           s={play,preview,cookie:visitor.cookie,seed:visitor.seed,challenge:randomUUID(),
             peers:new Map(),last:now,credits:120,updated:now}
           sessions.set(play.sid,s)
-          if(!preview){
+          if(preview)s.models=[play.modelIndex]
+          else{
             s.owner=crowd.ownerKey(value)
             visitors.set(s.owner,s)
           }
@@ -362,13 +378,13 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
       if(!get)return finish(405)
       if(action==='roster'){
         const roster=registry(s.preview)
-        roster.collection=collectionCards(data,s.play.collection)
+        roster.collection=collectionCards(data,s.preview?s.models:crowd.collection())
         if(!s.preview)roster.usernames=crowd.usernames(roster.ids)
         return json(roster)
       }
       if(action==='help')return json(helpContent(data))
       if(inboxRoute.test(action)){
-        const content=inboxContent(mailFor(data,item=>crowd.milestone(s.cookie,item)),s.play.messageOffset,action,s.play.priorityAt)
+        const content=inboxContent(mailFor(data,()=>crowd.flags(s.cookie)),s.play.messageOffset,action,s.play.priorityAt)
         return content?json(content):finish(404)
       }
       // Allow a whole viewport to arrive at once, then pace further reads.
@@ -404,7 +420,10 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
           if(face.flip)res.setHeader('X-Flip','1')
           if(face.decoration)res.setHeader('X-Decoration',decorationContent(data,id))
         }
-      }else if(collection)key=collectionArt(data,s.play.collection,collection)
+      }else if(collection){
+        const number=Number(collection[1])
+        key=collectionArt(data,s.preview?s.models[number-1]:crowd.discoveredModel(number),collection)
+      }
       else if(action.startsWith('media/'))key=s.play.assets.get(action.slice(6))
       if(!key&&!profile)return finish(404)
       if(!spend(1))return finish(429)
@@ -424,7 +443,8 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
 if(import.meta.main){
   const args=process.argv.slice(2)
   const debug=args.at(-1)==='--debug'
-  if(debug)args.pop()
+  const simulate=args.at(-1)==='--story-preview'
+  if(debug||simulate)args.pop()
   const bind=args[3]??'127.0.0.1'
   const local=isIPv4(bind)&&/^(127\.0\.0\.1$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(bind)
   if(!local||args[0]!=='--port'||args[1]!=='auto'||!(args.length===2||args.length===4&&args[2]==='--host')){
@@ -432,9 +452,11 @@ if(import.meta.main){
   }
   const mode=process.env.CATALOGUE_MODE??'sample'
   const sample=mode==='sample'
-  if(debug&&(bind!=='127.0.0.1'||!['sample','local'].includes(mode)))
+  if((debug||simulate)&&(bind!=='127.0.0.1'||!['sample','local'].includes(mode)))
     throw Error('Debug mode requires loopback and a sample or local catalogue')
-  const guard=debug?null:protection(mode,process.env)
-  const server=createServer(await source(mode),root+(sample?'.local/sample':'.local'),{sample,debug,guard})
+  const previewFlags=simulate?JSON.parse(fs.readFileSync(root+'.local/preview-flags.json','utf8')):undefined
+  if(simulate&&!Array.isArray(previewFlags))throw Error('Expected an array of preview flags')
+  const guard=debug?null:protection(simulate?'sample':mode,process.env)
+  const server=createServer(await source(mode),root+(sample?'.local/sample':'.local'),{sample,debug,guard,previewFlags})
   server.listen(0,bind,()=>console.log('http://'+bind+':'+server.address().port+'/'))
 }

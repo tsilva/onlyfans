@@ -1,3 +1,4 @@
+import {storyHandler} from './runtime.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
@@ -10,7 +11,7 @@ import {Pool} from 'pg'
 import {localCatalogue} from '../catalogue.mjs'
 import {createHandler} from './handler.mjs'
 import {artworkReader} from '../roster.mjs'
-import {prepare,readContent,registrySnapshot} from './store.mjs'
+import {discover,storyProgress,prepare,readContent,registrySnapshot,transaction} from './store.mjs'
 import {portraitFrames} from '../public/resolution.mjs'
 import {sessions} from './session.mjs'
 
@@ -18,7 +19,29 @@ const sample=await localCatalogue(new URL('../sample',import.meta.url).pathname)
 const guard={siteKey:'fixture',verify:async token=>token==='ok'}
 const hostname='fans.example'
 const portrait=sample.data.portraits
-const data={...sample.data,rules:{...sample.data.rules,clock:'input'},roster:{bands:[{start:3,end:3,every:2},{start:7,every:4}],order:[portrait[3].key,portrait[1].key]}}
+const data={...sample.data,rules:{...sample.data.rules,clock:'input',rotate:true},roster:{bands:[{start:3,end:3,every:2},{start:7,every:4}],order:[portrait[3].key,portrait[1].key]}}
+
+test('warm workers coalesce checks and switch only after a new story validates',async t=>{
+  let now=0,loads=0
+  const warnings=t.mock.method(console,'error',()=>{})
+  const serve=storyHandler(1,()=>1,async current=>{loads++;return loads===1?current:loads},
+    async next=>{if(next===3)throw Error('Rejected');return ()=>next},()=>now)
+  const open=()=>serve({url:'/events'})
+  const read=()=>serve({url:'/proof'})
+  now+=60001
+  assert.equal(await open(),1)
+  assert.equal(loads,0)
+  assert.deepEqual(await Promise.all([read(),read()]),[1,1])
+  assert.equal(loads,1)
+  now+=60001
+  assert.deepEqual(await Promise.all([read(),read()]),[2,2])
+  assert.equal(await open(),2)
+  now+=60001
+  assert.equal(await read(),2)
+  assert.equal(warnings.mock.callCount(),1)
+  now+=60001
+  assert.equal(await read(),4)
+})
 
 test('artwork cache coalesces reads, retries failures and evicts by byte size',async()=>{
   const reads=[]
@@ -185,7 +208,9 @@ test('disposable PostgreSQL register across workers',async t=>{
     now+=revealed.spanMs-1
     assert.equal((await winner('sync',null,a)).events.ready,undefined)
     now+=1
-    assert.ok((await winner('sync')).events.ready)
+    const foundAt=now
+    const found=(await winner('sync')).events.ready
+    assert.notEqual(found.displayName,data.models[0].displayName)
     const idle=await connect()
     await idle('resume')
     await idle('start')
@@ -308,7 +333,10 @@ test('disposable PostgreSQL register across workers',async t=>{
         assert.match(response.headers['content-type'],/^application\/json/)
         assert.match(response.headers['cache-control'],/no-store/)
         const {collection,...people}=JSON.parse(await read(response))
-        assert.deepEqual(collection.map(m=>m.displayName),[state.model.displayName])
+        assert.equal(state.model.displayName,data.models[0].displayName)
+        assert.deepEqual(collection.map(m=>m.displayName),[found.displayName,state.model.displayName])
+        assert.deepEqual(collection[0].discovery,{id:1,username:'North',at:foundAt})
+        assert.equal(collection[1].discovery,null)
         return people
       }
       assert.equal((await request(1,'/events/'+state.sid+'/roster')).statusCode,404)
@@ -317,7 +345,8 @@ test('disposable PostgreSQL register across workers',async t=>{
       for(const roster of await Promise.all([register(0),register(1)]))
         assert.deepEqual(roster,{size:3,ids:[1],usernames:{1:'North'}})
       assert.equal((await get('portrait/2')).statusCode,404)
-      assert.equal((await get('collection/2')).statusCode,404)
+      assert.equal((await get('collection/2')).statusCode,200)
+      assert.equal((await get('collection/3')).statusCode,404)
       assert.equal((await get('collection/1',1)).statusCode,200)
       assert.equal((await get('collection/1/rotor',0)).statusCode,200)
       assert.equal((await request(1,'/events/'+state.sid+'/collection/1')).statusCode,404)
@@ -581,6 +610,42 @@ test('disposable PostgreSQL register across workers',async t=>{
       }
       await Promise.all(requests)
     }
+    // Import all old owners, including inactive ones. Two workers can upgrade together.
+    const people=(await pools[0].query('SELECT owner FROM fan_game.claims ORDER BY id LIMIT 2')).rows
+    const [left,right]=people.map(p=>p.owner)
+    await pools[0].query("INSERT INTO fan_game.interactions VALUES ($1,'binding',2),($2,'binding',1)",[left,right])
+    const previous=await storyProgress(pools[0],right,new Set(),()=>now)
+    const upgraded={...data,legacyFlags:[1,2].map(step=>({item:'binding',step,flag:'page'+step}))}
+    await Promise.all(pools.map(p=>prepare(p,upgraded)))
+    const shared=new Set(['shelf'])
+    const progress=(i,who,fn)=>storyProgress(pools[i],who,shared,()=>now,fn)
+    assert.deepEqual(await progress(0,left),new Set(['page1','page2']))
+    assert.deepEqual(await progress(1,right),new Set([...previous,'page1']))
+    await Promise.all([progress(0,left,()=>['shelf','stamp']),progress(1,right,()=>['shelf'])])
+    await Promise.all(pools.map((p,i)=>progress(i,left,()=>['stamp'])))
+    await prepare(pools[0],upgraded)
+    const awards=(await pools[0].query('SELECT flag,earned_at FROM fan_game.achievements WHERE flag=ANY($1)',
+      [['page1','page2','shelf','stamp']])).rows
+    assert.equal(awards.filter(r=>r.earned_at===null).length,3)
+    assert.equal(awards.filter(r=>Number(r.earned_at)===now).length,2)
+    assert.deepEqual(await progress(1,right),new Set([...previous,'page1','shelf']))
+    // Both workers upgrade a legacy database, then race for the same entries.
+    await pools[0].query('DROP TABLE fan_game.discoveries')
+    await Promise.all(pools.map(p=>prepare(p,data)))
+    const entries=async()=>(await pools[0].query('SELECT * FROM fan_game.discoveries ORDER BY number')).rows
+    assert.deepEqual(await entries(),[{number:1,model:0,finder:null,discovered_at:null}])
+    const install=(model,i)=>transaction(pools[i],db=>discover(db,model,'visitor'+i,now+i))
+    await Promise.all([install(2,0),install(2,1),install(1,1),install(1,0)])
+    const results=await entries()
+    assert.deepEqual(results.map(r=>r.number),[1,2,3])
+    assert.deepEqual(results.map(r=>r.model).sort(),[0,1,2])
+    for(const entry of results.slice(1)){
+      assert.match(entry.finder,/^visitor[01]$/)
+      assert.equal(Number(entry.discovered_at),now+Number(entry.finder.at(-1)))
+    }
+    now+=1000
+    await Promise.all([install(0,0),install(1,1),install(2,0)])
+    assert.deepEqual(await entries(),results)
   }finally{
     await Promise.all(pools.map(p=>p.end()))
     await Promise.all(closed)

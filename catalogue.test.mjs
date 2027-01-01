@@ -1,3 +1,4 @@
+import {available,prepareStory,migrateStory} from './milestones.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {cpSync,existsSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs'
@@ -8,10 +9,10 @@ import {once} from 'node:events'
 import {DatabaseSync} from 'node:sqlite'
 import {localCatalogue,checkArt,validate} from './catalogue.mjs'
 import {createServer,source} from './server.mjs'
-import {manifest,publish,r2,readR2,verifyR2} from './r2.mjs'
+import {checkContinuity,manifest,publish,r2,readR2,verifyR2} from './r2.mjs'
 import {sync} from './scripts/sync-catalogue.mjs'
-import {game,checkModels} from './game.mjs'
-import {characterProfile,checkNotices,checkProfiles,inboxContent,letterBody,collectionCards} from './roster.mjs'
+import {fanSequence,game,checkModels} from './game.mjs'
+import {characterProfile,checkNotices,checkProfiles,inboxContent,letterBody,mailFor,collectionCards} from './roster.mjs'
 import {letterParagraphs} from './public/speech.mjs'
 import {portraitFrames} from './public/resolution.mjs'
 import {fileInspector,privateText} from './scripts/check-private.mjs'
@@ -289,34 +290,51 @@ test('the displayed name and specs follow the installed fan through a replacemen
   check(ready)
 })
 
-test('only installed models enter the register, once each, newest discovery first',()=>{
-  const data=structuredClone(sample.data)
-  const extra=data.models.pop()
-  let play=game(data,1,42)
-  const names=[play.state().model.displayName]
-  const cards=()=>collectionCards(data,play.collection).map(m=>m.displayName)
-  for(let i=1;i<data.models.length;i++){
+test('every new player starts alike and each rotation resumes across round boundaries',()=>{
+  const {data}=sample
+  for(const seed of [0,1,7,42]){
+    const play=game(data,1,seed)
+    assert.equal(play.modelIndex,0)
+    for(let i=0;i<2*data.models.length;i++){
+      const saved=play.snapshot()
+      assert.ok(!('collection' in saved))
+      assert.ok(!('collection' in play.liveSession()))
+      const resumed=game(data,1,seed,saved)
+      assert.equal(resumed.modelIndex,play.modelIndex)
+      play.advance(period,true)
+      resumed.advance(period,true)
+      assert.equal(finishTransition(resumed).displayName,finishTransition(play).displayName)
+    }
+  }
+  assert.equal(game(data,1,7,{},data.models[1]).modelIndex,1)
+})
+
+test('old saves keep the original random draw and round size when models are added',()=>{
+  const {data}=sample
+  const size=data.models.length-1
+  const sequence=fanSequence(data.models,42,undefined,undefined,size)
+  const legacy={fans:{start:0,size,offset:0},collection:[1,0],messageOffset:1}
+  const idle=game(data,0,42,{},data.models[1]).liveSession()
+  idle.collection=[1]
+  const fresh=game(data,0,42,{},undefined,idle)
+  assert.equal(fresh.assets.get(fresh.state().model.src.split('/').at(-1)),data.models[0].src)
+  let play=game(data,1,42,legacy)
+  for(let i=0;i<size+data.models.length;i++){
+    assert.equal(play.state().model.displayName,sequence.next().value.displayName)
+    assert.equal(play.messageOffset,1)
     play.advance(period,true)
-    assert.deepEqual(cards(),names)
-    names.unshift(finishTransition(play).displayName)
-    assert.deepEqual(cards(),names)
+    finishTransition(play)
     play=game(data,1,42,play.snapshot())
   }
-  const legacy=play.snapshot()
-  delete legacy.collection
-  assert.deepEqual(game(data,1,42,legacy).collection,play.collection)
-  data.models.push(extra)
-  play=game(data,1,42,play.snapshot())
-  assert.deepEqual(cards(),names)
-  for(let i=0;i<data.models.length;i++){
-    play.advance(period,true)
-    const {displayName}=finishTransition(play)
-    if(displayName===extra.displayName)names.unshift(displayName)
-    play=game(data,1,42,play.snapshot(),undefined,play.liveSession())
-    assert.deepEqual(cards(),names)
-  }
-  assert.equal(names[0],extra.displayName)
-  assert.equal(names.length,data.models.length)
+})
+
+test('discovery cards show the latest find first and omit private owner keys',()=>{
+  const cards=collectionCards(sample.data,[{number:1,model:0,at:null},
+    {number:2,model:1,finder:'private-key',id:12,username:'Finch',at:1000}])
+  assert.deepEqual(cards.map(m=>m.number),[2,1])
+  assert.deepEqual(cards[0].discovery,{id:12,username:'Finch',at:1000})
+  assert.equal(cards[1].discovery,null)
+  assert.ok(!JSON.stringify(cards).includes('private-key'))
 })
 
 test('the server measures cumulative motor use, transition delay and event conditions',()=>{
@@ -619,7 +637,7 @@ test('invalid plans and unlisted media fail validation',()=>{
 })
 
 const pass={siteKey:'fixture-site',verify:async token=>token==='valid'}
-async function serve(t,preview=false,catalogue=sample,guard=pass,{debug=false}={}){
+async function serve(t,preview=false,catalogue=sample,guard=pass,{debug=false,previewFlags}={}){
   const dir=mkdtempSync(join(tmpdir(),'sample-game-'))
   let now=1000
   let server
@@ -629,7 +647,7 @@ async function serve(t,preview=false,catalogue=sample,guard=pass,{debug=false}={
   }
   async function restart(){
     if(server)await close()
-    server=createServer(catalogue,dir,{sample:preview,debug,clock:()=>now,guard})
+    server=createServer(catalogue,dir,{sample:preview,debug,previewFlags,clock:()=>now,guard})
     server.listen(0,'127.0.0.1')
     await once(server,'listening')
   }
@@ -1090,6 +1108,153 @@ test('staged controls keep selections and earned content private to each visitor
   assert.equal((await connect()).state.messageCount,0)
 })
 
+function proofStory(){
+  const scene={src:sample.data.portraits[0].src,alt:'Press',action:'Inspect',area:[0,0,50,50],requiresFace:true}
+  const program={id:'proof',modes:[{prompt:'Paper?'}],rules:[
+    {on:['fold'],text:'Folded.',grants:['a']},
+    {on:['stamp'],text:'Sealed.',requires:['a'],grants:['b']},
+    {on:['post'],text:'Sent.',requires:['b'],grants:['c','d']}
+  ],mail:[{id:'letter',requires:['b'],letter:{subject:'Receipt',lines:['Signed.']}}]}
+  return {...sample.data,inbox:[],milestones:[{id:'a'},{id:'b'},{id:'c'},{id:'d',scope:'global'}],
+    screens:[{...sample.data.screens[0],program,scene}]}
+}
+
+test('flags support alternatives, conjunctions and closing gates without implicit order',()=>{
+  const data=proofStory()
+  const gate={requires:{all:['a',{any:['b','c']}]},until:['d']}
+  assert.equal(available(gate,new Set(['b'])),false)
+  for(const other of ['b','c']){
+    assert.equal(available(gate,new Set(['a',other])),true)
+    assert.equal(available(gate,new Set(['a',other,'d'])),false)
+  }
+  validate(data)
+  prepareStory(data)
+  for(const requires of [['b'],['missing'],{any:[]},{all:['c']},{wrong:['a']}]){
+    const changed=structuredClone(data)
+    changed.screens[0].program.rules[0].requires=requires
+    assert.throws(()=>prepareStory(changed),/milestone/)
+  }
+  const changed=structuredClone(data)
+  changed.screens[0].program.rules[0].requires={any:['b','c']}
+  changed.screens[0].program.rules.push({on:['gift'],text:'Wrapped.',grants:['c']})
+  prepareStory(changed)
+  checkContinuity(data,changed)
+  changed.screens[0].program.mail[0].id='other'
+  assert.throws(()=>checkContinuity(data,changed),/letter/)
+  assert.throws(()=>checkContinuity(data,{...data,milestones:data.milestones.slice(1)}),/permanent/)
+})
+
+test('mail keeps the first delivery order across branches and later story additions',()=>{
+  const data=proofStory()
+  const mail=data.screens[0].program.mail
+  mail.push({id:'extra',requires:{any:['a','d']},letter:{subject:'Second',lines:['Ready.']}})
+  const arrive=(...ids)=>mailFor(data,()=>new Set(ids)).inbox.map(m=>m.subject)
+  assert.deepEqual(arrive('d','b','a'),['Second','Receipt'])
+  assert.deepEqual(arrive('b','a'),['Receipt','Second'])
+  const next=structuredClone(data)
+  const extra={id:'more',requires:['b'],letter:{subject:'Late',lines:['Later.']}}
+  next.screens[0].program.mail.push(extra)
+  assert.throws(()=>checkContinuity(data,next),/receipts/)
+  extra.requires={all:['a','new']}
+  next.milestones.push({id:'new'})
+  checkContinuity(data,next)
+})
+
+test('inserting an earlier puzzle leaves earned outcomes and deliveries intact',async t=>{
+  const data=proofStory()
+  const {connect,get,restart,dir}=await serve(t,false,{...sample,data})
+  const [{program,path}]=data.screens
+  const enter=async device=>{
+    const tab=await connect('',{},true)
+    await tab.post('resume')
+    await tab.post('start')
+    await tab.playFor(unlockMs)
+    await tab.post('stop')
+    assert.equal((await tab.claim(device.repeat(32))).status,200)
+    await tab.close()
+    return tab.cookie
+  }
+  const act=async(cookie,line)=>(await (await get(path,{method:'POST',
+    headers:{cookie,'X-Interact':'input'},body:JSON.stringify({mode:0,line})})).json()).text
+  const original=await enter('a')
+  await act(original,'fold')
+  assert.equal(await act(original,'stamp'),'Sealed.')
+  const before=await connect('',{cookie:original},true)
+  await before.post('read/1')
+  await before.close()
+  data.milestones.push({id:'extra'})
+  program.rules[1].requires=['extra']
+  program.rules.push({on:['seal'],requires:['a'],until:['b'],grants:['extra'],text:'Done.'},
+    {on:['display'],requires:['d'],text:'On display.'})
+  await restart()
+  const back=await connect('',{cookie:original})
+  assert.equal(back.state.messageOffset,1)
+  assert.notEqual(await act(original,'seal'),'Done.')
+  assert.equal(await act(original,'post'),'Sent.')
+  const fresh=await enter('b')
+  assert.equal(await act(fresh,'display'),'On display.')
+  assert.notEqual(await act(fresh,'post'),'Sent.')
+  await act(fresh,'fold')
+  assert.notEqual(await act(fresh,'stamp'),'Sealed.')
+  assert.equal(await act(fresh,'seal'),'Done.')
+  assert.equal(await act(fresh,'stamp'),'Sealed.')
+  await act(fresh,'post')
+  const db=new DatabaseSync(join(dir,'claims.sqlite'),{readOnly:true})
+  try{
+    const rows=db.prepare('SELECT id,flag,earned_at FROM achievements ORDER BY seq').all()
+    assert.deepEqual(rows.map(r=>r.flag),['a','b','c','d','a','extra','b','c'])
+    assert.ok(rows.every(r=>r.earned_at>0))
+    assert.equal(rows.find(r=>r.flag==='d').id,1)
+  }finally{db.close()}
+})
+
+test('story previews start with arbitrary achievements and never open a save file',async t=>{
+  const data=proofStory()
+  const {connect,get,restart,dir}=await serve(t,false,{...sample,data},pass,{previewFlags:['b']})
+  const tab=await connect('',{},true)
+  assert.equal(tab.state.id,1)
+  assert.equal(tab.state.messageCount,1)
+  const send=()=>get(data.screens[0].path,{method:'POST',headers:{'X-Interact':'input'},
+    body:JSON.stringify({mode:0,line:'post'})})
+  assert.equal((await (await send()).json()).text,'Sent.')
+  await tab.post('read/1')
+  await restart()
+  assert.equal((await connect()).state.messageOffset,0)
+  assert.ok(!existsSync(join(dir,'claims.sqlite')))
+})
+
+test('legacy imports preserve conversation position and use unknown achievement dates',async t=>{
+  const data=proofStory()
+  const screen=data.screens[0]
+  delete data.milestones
+  screen.program={id:'paper',modes:[{from:0,prompt:'Paper?'}],rules:[
+    {on:['fold'],step:1,text:'Folded.'},{on:['stamp'],from:1,step:2,text:'Sealed.'}]}
+  screen.scene.dialogues=[{action:'Check',area:[50,0,50,50],lines:['Proof.'],
+    conversation:{id:'seal',speaker:'Press',outline:[[0,0],[4,0],[0,4]],exchanges:[{reply:'First'},{reply:'Second'}]}}]
+  const migrated=migrateStory(data,(item,n)=>item+n)
+  validate(migrated)
+  const {connect,get,dir,restart}=await serve(t,false,{...sample,data:migrated})
+  const tab=await connect('',{},true)
+  await tab.post('resume')
+  await tab.post('start')
+  await tab.playFor(unlockMs)
+  await tab.post('stop')
+  assert.equal((await tab.claim('c'.repeat(32))).status,200)
+  await tab.close()
+  const db=new DatabaseSync(join(dir,'claims.sqlite'))
+  try{
+    db.exec("INSERT INTO interactions VALUES (1,'paper',2),(1,'seal',0)")
+    await restart()
+    await restart()
+    const rows=db.prepare('SELECT flag,earned_at FROM achievements ORDER BY flag').all()
+    assert.deepEqual(rows.map(r=>r.flag),['paper1','paper2','seal0'])
+    assert.ok(rows.every(r=>r.earned_at===null))
+    const result=await get(screen.path,{method:'POST',headers:{cookie:tab.cookie,'X-Interact':'2'}})
+    assert.equal((await result.json()).response.reply,'Second')
+    assert.ok(db.prepare("SELECT earned_at FROM achievements WHERE flag='seal1'").get().earned_at>0)
+  }finally{db.close()}
+})
+
 test('conversation progress belongs to the player and only one exchange is served',async t=>{
   const [entry]=sample.data.screens
   const outline=[[1,1],[9,1],[1,8]]
@@ -1214,6 +1379,52 @@ test('registry cards paint cached and in-flight faces once and discard offscreen
   assert.equal(cards[8].width,second.width)
   querySelector('#roster').onclose()
   assert.equal(registryPortraits(cache).size,0)
+})
+
+test('registry cards credit the finder and the profile shows the local discovery time',async t=>{
+  const nodes=new Map()
+  const element=()=>({
+    dataset:{},children:[],classList:{toggle(){}},style:{setProperty(){}},
+    cloneNode:element,querySelectorAll:()=>[],querySelector(key){
+      return key==='.finder'?this.children.find(el=>el.className==='finder'):element()
+    },
+    append(...children){this.children.push(...children)},
+    replaceWith(next){
+      const {children}=querySelector('.sheets')
+      children[children.indexOf(this)]=next
+    },
+    replaceChildren(){this.children=[]},setAttribute(){},after(){},showModal(){this.open=true}
+  })
+  const querySelector=key=>{
+    if(!nodes.has(key))nodes.set(key,element())
+    return nodes.get(key)
+  }
+  globalThis.document={querySelector,createElement:element}
+  globalThis.Image=class {dataset={}}
+  globalThis.IntersectionObserver=class {observe(){} disconnect(){}}
+  t.after(()=>{
+    delete globalThis.document
+    delete globalThis.Image
+    delete globalThis.IntersectionObserver
+  })
+  const {roster}=await import('./public/allocation.mjs?discoveries')
+  const at=Date.UTC(2026,6,6,12)
+  const show=(id,username)=>{
+    const cards=collectionCards(sample.data,[{model:0,number:1,at:null},{model:1,number:2,at,id,username}])
+    roster('/sample/',0,{size:0,ids:[]},String,()=>{},cards)
+    return querySelector('.sheets').children[0]
+  }
+  assert.equal(show(null,null).querySelector('.finder').textContent,'Visitor')
+  assert.equal(querySelector('.sheets').children[1].querySelector('.finder').textContent,'Standard issue')
+  assert.equal(show(2,null).querySelector('.finder').textContent,'@fan002')
+  const card=show(2,'Finch')
+  assert.equal(card.querySelector('.finder').textContent,'@Finch')
+  assert.equal(card.children.at(-1).dateTime,new Date(at).toISOString())
+  assert.match(card.ariaLabel,/^#2 .*Discovered by @Finch/)
+  card.onclick()
+  assert.equal(querySelector('#profile').open,true)
+  const local=new Intl.DateTimeFormat('en-GB',{dateStyle:'long',timeStyle:'long'}).format(at)
+  assert.equal(querySelector('#file-bio').textContent,'Discovered by @Finch\n'+local)
 })
 
 test('the application waits for one device check, rejoins restored saves and ignores stale replies',async t=>{
@@ -1512,30 +1723,77 @@ test('private routes gate portraits, machine media, notes and previews',{timeout
 
 })
 
-test('a collection survives a restart and new human slots without changing discovery numbers',async t=>{
+test('a shared discovery follows its finder across claims, names and restarts',async t=>{
   const data=structuredClone(sample.data)
   data.rules.clock='active'
-  const {connect,get,restart,advance}=await serve(t,false,{...sample,data})
+  const {connect,get,restart,advance}=await serve(t,true,{...sample,data})
   const tab=await connect('',{},true)
   const headers={cookie:tab.cookie}
+  const roster=async player=>(await get(player.base+'roster',{headers:{cookie:player.cookie}})).json()
   await tab.post('resume')
+  await tab.post('start')
   await tab.playFor(period)
   await tab.post('resume')
   advance(delay)
   const {state:{transition}}=await connect('',headers)
+  assert.equal((await roster(tab)).collection.length,1)
   await tab.post('shown/'+transition.ticket)
   advance(travel)
   await tab.post('pause')
-  const roster=async base=>(await get(base+'roster',{headers})).json()
-  const before=await roster(tab.base)
-  assert.deepEqual(before.collection.map(m=>m.number),[2,1])
+  const newcomer=await connect()
+  assert.equal(newcomer.state.model.displayName,tab.state.model.displayName)
+  const {collection}=await roster(newcomer)
+  assert.deepEqual(collection.map(m=>m.number),[2,1])
+  assert.deepEqual(collection[0].discovery,{at:1000+period+delay+travel,id:null,username:null})
+  assert.equal(collection[1].discovery,null)
+  for(const path of ['collection/2','collection/2/rotor','collection/3']){
+    const response=await get(newcomer.base+path,{headers:{cookie:newcomer.cookie}})
+    assert.equal(response.status,path==='collection/3'?404:200)
+  }
+  const preview=await connect('?preview=1')
+  const isolated=await (await get(preview.base+'roster')).json()
+  assert.equal(isolated.collection.length,1)
+  assert.equal(isolated.collection[0].discovery,undefined)
+  assert.equal((await tab.claim('d'.repeat(32))).status,200)
+  assert.equal((await roster(newcomer)).collection[0].discovery.id,1)
+  assert.equal((await get(tab.base+'username',{method:'POST',
+    headers:{...headers,'X-Play':tab.state.channel},body:'Finch'})).status,204)
+  const before=await roster(newcomer)
+  assert.deepEqual(before.collection[0].discovery,{at:collection[0].discovery.at,id:1,username:'Finch'})
   await tab.close()
   data.portraits.push({...data.portraits[0],index:99,key:'extra-seat'})
   await restart()
   const back=await connect('',headers)
-  const after=await roster(back.base)
+  const after=await roster(back)
   assert.equal(after.size,before.size+1)
   assert.deepEqual(after.collection,before.collection)
+})
+
+test('upgrading a personal save starts a fresh register without changing the player',async t=>{
+  const {connect,get,restart,dir,progress}=await serve(t)
+  const tab=await connect('',{},true)
+  await tab.post('resume')
+  await tab.post('start')
+  await tab.playFor(1000)
+  await tab.post('stop')
+  await tab.close()
+  const [saved]=progress()
+  delete saved.fans.first
+  saved.collection=[1,0,2]
+  const db=new DatabaseSync(join(dir,'claims.sqlite'))
+  try{
+    db.exec('DROP TABLE discoveries')
+    db.prepare('UPDATE applicants SET seed=42,state=?').run(JSON.stringify(saved))
+  }finally{db.close()}
+  await restart()
+  const headers={cookie:tab.cookie}
+  const back=await connect('',headers)
+  const original=fanSequence(sample.data.models,42).next().value
+  assert.notEqual(original,sample.data.models[0])
+  assert.equal(back.state.model.displayName,original.displayName)
+  assert.equal(back.state.allocation.blown,1000)
+  const {collection}=await (await get(back.base+'roster',{headers})).json()
+  assert.deepEqual(collection.map(m=>m.displayName),[sample.data.models[0].displayName])
 })
 
 test('tabs share one active clock and motor, pause offscreen and resume from disk',async t=>{
@@ -1753,6 +2011,8 @@ test('R2 publication signs requests, verifies reads and rejects conflicting or i
     assert.equal(request.redirect,'error')
     assert.match(request.headers.get('authorization'),/^AWS4-HMAC-SHA256 /)
     const file=files.get(key)
+    if(request.method==='GET'&&file&&request.headers.get('if-none-match')===file.etag)
+      return new Response(null,{status:304})
     if(request.method==='GET')return file?new Response(file.bytes,{headers:{etag:file.etag}}):new Response(null,{status:404})
     if(file)assert.equal(request.headers.get('if-match'),file.etag)
     else assert.equal(request.headers.get('if-none-match'),'*')
@@ -1770,6 +2030,8 @@ test('R2 publication signs requests, verifies reads and rejects conflicting or i
   await assert.rejects(readR2(reader))
   await assert.rejects(reader('catalogue/current.json',Buffer.from('x')))
   const version=await publish(sample,writer)
+  const cached=await readR2(reader)
+  assert.equal(await readR2(reader,undefined,cached),cached)
   const original=writes
   await verifyR2(reader,version)
   await assert.rejects(verifyR2(reader,'0'.repeat(64)),/Unexpected active/)
@@ -1791,7 +2053,7 @@ test('R2 publication signs requests, verifies reads and rejects conflicting or i
   assert.equal(writes,original)
   await publish(changed,writer,version)
   assert.equal(writes,original+1)
-  assert.equal((await readR2(reader)).data.phrases[0],'Edited')
+  assert.equal((await readR2(reader,undefined,cached)).data.phrases[0],'Edited')
 })
 
 test('hard refreshes restore a claimed face without spending new visitor joins',async t=>{
