@@ -218,6 +218,11 @@ export function viewConnection(connect,drop,{
   }
   return {
     activity,refresh,failed,commandReply,
+    rejoin(){
+      close()
+      retryDelay=2000
+      return open()
+    },
     playback(visible,opening=false){
       if(playing!==visible){
         playing=visible

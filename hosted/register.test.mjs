@@ -55,7 +55,7 @@ test('disposable PostgreSQL register across workers',async t=>{
   const stores=await Promise.all(pools.map(p=>prepare(p,data)))
   let now=1000
   const [a,b]=pools.map((p,i)=>sessions(p,data,stores[i],guard,()=>now))
-  const connect=async(owner=randomUUID())=>{
+  const connect=async(owner=stores[0].digest('owner',randomUUID()))=>{
     const channel=randomUUID()
     const {sid}=await a(owner,null,channel,'open','fixture')
     return (op,arg,worker=b)=>worker(owner,sid,channel,op,arg)
@@ -141,15 +141,19 @@ test('disposable PostgreSQL register across workers',async t=>{
     const device='a'.repeat(32)
     const claims=await Promise.all([first,second].map(async (visit,i)=>{
       const {challenge}=await visit('claim')
-      return (await visit('verified',{device,challenge},i?a:b)).id
+      return visit('verified',{device,challenge},i?a:b)
     }))
-    assert.deepEqual(claims.filter(Boolean),[1])
-    const [winner,other]=claims[0]?[first,second]:[second,first]
+    assert.deepEqual(claims.map(c=>c.id).filter(Boolean),[1])
+    const [winner,other]=claims[0].id?[first,second]:[second,first]
+    const restoredKey=stores[0].cookies.resolve(claims.find(c=>!c.id).restoreCookie)
+    assert.ok(restoredKey)
     const duplicate=await other('sync',0)
     assert.deepEqual(duplicate.events.roster,{size:3,ids:[1]})
     assert.equal(duplicate.id,0)
-    assert.equal(duplicate.events.ownership.id,null)
-    assert.equal(duplicate.events.ownership.allocation.duplicate,true)
+    assert.equal(duplicate.events.ownership,undefined)
+    const recovered=await connect(restoredKey)
+    assert.equal((await recovered('sync')).id,1)
+    await recovered('close')
     await assert.rejects(other('message','wrong owner'),{status:403})
     const {ownership:assigned}=(await winner('sync')).events
     assert.equal(assigned.id,1)
@@ -328,7 +332,24 @@ test('disposable PostgreSQL register across workers',async t=>{
       const lookup=await request(0,'/events/'+warm.sid+'/device',{method:'POST',
         headers:{cookie,'X-Play':warm.channel},body:device})
       assert.match(lookup.headers['cache-control'],/no-store/)
-      assert.deepEqual(JSON.parse(await read(lookup)),{duplicate:true})
+      assert.deepEqual(JSON.parse(await read(lookup)),{restored:true})
+      const restoredCookie=lookup.headers['set-cookie'][0].split(';')[0]
+      assert.match(lookup.headers['set-cookie'][0],/HttpOnly; Secure; SameSite=Lax/)
+      assert.notEqual(restoredCookie,cookie)
+      const returned=await opening(await request(1,'/events',{headers:{cookie:restoredCookie}}))
+      assert.equal(returned.id,1)
+      assert.equal(returned.username,'North')
+      assert.equal(returned.message,'Hello')
+      assert.equal(returned.total,1)
+      const altered=restoredCookie.slice(0,-1)+(restoredCookie.endsWith('0')?'1':'0')
+      await redirected({cookie:altered})
+      assert.equal((await request(0,screen.path,{headers:{cookie:restoredCookie}})).statusCode,200)
+      const recoveredPost=action=>request(0,'/events/'+returned.sid+'/'+action,{
+        method:'POST',headers:{cookie:restoredCookie,'X-Play':returned.channel}})
+      assert.equal((await recoveredPost('read/1')).statusCode,204)
+      const resumed=await opening(await request(1,'/events',{headers:{cookie:restoredCookie}}))
+      assert.equal(resumed.messageOffset,1)
+      assert.equal((await recoveredPost('close')).statusCode,204)
       assert.deepEqual(warm.opening.ids,[1])
       assert.equal(warm.opening.images.length,1)
       assert.deepEqual(Buffer.from(warm.opening.images[0].webp,'base64'),firstBytes)
@@ -545,7 +566,8 @@ test('disposable PostgreSQL register across workers',async t=>{
         assert.equal(restored.id,2)
       }
       await Promise.all(requests)
-      for(let i=0;i<11;i++)await a(randomUUID(),null,randomUUID(),'open','127.0.0.1')
+      // The guest and the resumed, previously expired owner used two admissions.
+      for(let i=0;i<10;i++)await a(randomUUID(),null,randomUUID(),'open','127.0.0.1')
       assert.equal((await request(1,'/events')).statusCode,429)
       const back=await request(0,'/events',{headers:{cookie}})
       assert.equal((await opening(back)).id,2)

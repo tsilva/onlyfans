@@ -968,7 +968,13 @@ test('interactive text validates each selection and retains only earned progress
   assert.ok((await home(cookie)).includes('<!--\nFresh print\n-->'))
   assert.ok(!(await home('__Host-variant=1')).includes('Fresh print'))
   assert.ok(!(await home((await connect()).cookie)).includes('Fresh print'))
-  const complete=await send(cookie+'; __Host-variant=1','press',1)
+  const guest=await connect('',{},true)
+  const recovery=await get(guest.base+'device',{method:'POST',
+    headers:{cookie:guest.cookie,'X-Play':guest.state.channel},body:'e'.repeat(32)})
+  const restored=recovery.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ')
+  assert.match(restored,/; __Host-variant=1$/)
+  assert.ok((await home(restored)).includes('Fresh print'))
+  const complete=await send(restored,'press',1)
   assert.match(complete.headers.get('set-cookie'),/Max-Age=0/)
   assert.equal((await complete.json()).text,'Done.')
   await send(cookie,'violet')
@@ -1210,7 +1216,7 @@ test('registry cards paint cached and in-flight faces once and discard offscreen
   assert.equal(registryPortraits(cache).size,0)
 })
 
-test('the application waits for one device check, skips duplicates and ignores stale replies',async t=>{
+test('the application waits for one device check, rejoins restored saves and ignores stale replies',async t=>{
   const nodes=new Map(),requests=[]
   const $=selector=>{
     if(!nodes.has(selector))nodes.set(selector,{})
@@ -1226,9 +1232,10 @@ test('the application waits for one device check, skips duplicates and ignores s
   const ticket=$('#application'),meter=$('.ticket progress'),status=$('.ticket span')
   const device='a'.repeat(32)
   const turn=()=>new Promise(resolve=>setImmediate(resolve))
-  const open=(channel,info={goal:10000,blown:0})=>applicationState('/',channel,info,()=>{},async()=>device)
+  const updates=[]
+  const open=(channel,info={goal:10000,blown:0})=>applicationState('/',channel,info,restored=>updates.push([channel,restored]),async()=>device)
   t.mock.method(globalThis,'fetch',(path,options)=>new Promise(resolve=>{
-    requests.push({path,options,reply:duplicate=>resolve({ok:true,json:async()=>({duplicate})})})
+    requests.push({path,options,reply:restored=>resolve({ok:true,json:async()=>({restored})})})
   }))
   open('owner',{letter:{}})
   open('preview',null)
@@ -1236,6 +1243,7 @@ test('the application waits for one device check, skips duplicates and ignores s
   await turn()
   assert.equal(requests.length,0)
   assert.equal(meter.hidden,true)
+  assert.equal($('.ticket .stamp').hidden,false)
   open('match')
   open('match')
   progress(3000)
@@ -1247,11 +1255,8 @@ test('the application waits for one device check, skips duplicates and ignores s
   assert.equal(requests[0].options.headers['X-Play'],'match')
   requests[0].reply(true)
   await turn()
-  open('match')
-  progress(10000)
-  assert.equal(ticket.hidden,false)
-  assert.equal(meter.hidden,true)
-  assert.match(status.textContent,/already has a face/)
+  assert.deepEqual(updates,[['match',true]])
+  assert.equal(ticket.hidden,true)
   assert.equal(requests.length,1)
   open('stale')
   await turn()
@@ -1263,13 +1268,14 @@ test('the application waits for one device check, skips duplicates and ignores s
   requests[2].reply(false)
   await turn()
   assert.equal(ticket.hidden,false)
+  assert.equal($('.ticket .stamp').hidden,true)
   assert.equal(meter.hidden,false)
   assert.match(status.textContent,/^7s /)
   progress(10000)
   await turn()
   assert.equal(requests[3].path,'/claim')
   assert.equal(JSON.parse(requests[3].options.body).device,device)
-  requests[3].reply(false)
+  requests[3].reply(true)
   await turn()
   applicationState('/','offline',{goal:10000,blown:4000},()=>{},async()=>{throw Error()})
   await turn()
@@ -1287,6 +1293,7 @@ test('the application waits for one device check, skips duplicates and ignores s
   await turn()
   assert.equal(meter.hidden,false)
   assert.match(status.textContent,/Blow for 10s/)
+  assert.deepEqual(updates,[['match',true],['new',true]])
 })
 
 test('mail stays closed on arrival and only a displayed unread letter reduces the badge',async t=>{
@@ -2009,7 +2016,7 @@ test('the configured cumulative input qualifies, including after a restart',asyn
   assert.equal((await connect('',headers)).state.allocation,undefined)
 })
 
-test('opening device lookup is private, limited to one per view and never grants a face',async t=>{
+test('a matching device resumes the original save after restart and shares later edits',async t=>{
   const {connect,get,restart}=await serve(t,true)
   const device='a'.repeat(32)
   const check=(tab,body,channel=tab.state.channel)=>get(tab.base+'device',{
@@ -2027,19 +2034,38 @@ test('opening device lookup is private, limited to one per view and never grants
   await owner.post('stop')
   assert.deepEqual(await (await owner.claim(device)).json(),{id:1})
   assert.equal((await check(owner,device)).status,403)
+  await owner.post('read/1')
+  const edit=(tab,action,body)=>get(tab.base+action,{method:'POST',headers:{cookie:tab.cookie,'X-Play':tab.state.channel},body})
+  assert.equal((await edit(owner,'username','Teapot')).status,204)
   await restart()
   const guest=await connect('',{},true)
   const response=await check(guest,device)
   assert.match(response.headers.get('cache-control'),/no-store/)
-  assert.deepEqual(await response.json(),{duplicate:true})
+  assert.deepEqual(await response.json(),{restored:true})
+  const cookie=response.headers.get('set-cookie').split(';')[0]
+  assert.notEqual(cookie,owner.cookie)
+  assert.match(response.headers.get('set-cookie'),/HttpOnly/)
   const state=await guest.post('sync')
   assert.equal(state.id,0)
   assert.equal(state.blown,0)
   assert.equal(state.total,1)
+  const returned=await connect('',{cookie},true)
+  assert.equal(returned.state.id,1)
+  assert.equal(returned.state.username,'Teapot')
+  assert.equal(returned.state.messageOffset,1)
+  assert.equal(returned.state.total,1)
+  assert.equal((await edit(returned,'message','Back again')).status,204)
+  const original=await connect('',{cookie:owner.cookie})
+  assert.equal(original.cookie,owner.cookie)
+  assert.equal(original.state.sid,returned.state.sid)
+  assert.equal(original.state.message,'Back again')
+  assert.equal((await connect('',{cookie})).cookie,cookie)
+  const tampered=cookie.slice(0,-1)+(cookie.endsWith('0')?'1':'0')
+  assert.equal((await connect('',{cookie:tampered})).state.id,0)
   assert.equal((await check(await connect('?preview=1',{},true),device)).status,403)
 })
 
-test('simultaneous duplicate claims never share ownership and other devices on the same IP qualify',async t=>{
+test('simultaneous duplicate claims restore one save and other devices on the same IP qualify',async t=>{
   const {connect,advance,get,restart}=await serve(t,true)
   const peers=await Promise.all([1,2,3].map(()=>connect('',{},true)))
   async function roster(tab){
@@ -2055,11 +2081,14 @@ test('simultaneous duplicate claims never share ownership and other devices on t
   await peers[0].playFor(unlockMs,...peers.slice(1))
   for(const peer of peers)await peer.post('stop')
   const device='b'.repeat(32)
-  const results=await Promise.all(peers.slice(0,2).map(async p=>(await p.claim(device)).json()))
+  const responses=await Promise.all(peers.slice(0,2).map(p=>p.claim(device)))
+  const results=await Promise.all(responses.map(r=>r.json()))
   const winner=results.findIndex(r=>r.id===1)
   assert.notEqual(winner,-1)
   const loser=peers[1-winner],owner=peers[winner],other=peers[2]
-  assert.deepEqual(results[1-winner],{id:null})
+  assert.deepEqual(results[1-winner],{restored:true})
+  const cookie=responses[1-winner].headers.get('set-cookie').split(';')[0]
+  assert.equal((await connect('',{cookie})).state.id,1)
   assert.equal((await get(loser.base+'message',{method:'POST',headers:{cookie:loser.cookie,
     'X-Play':loser.state.channel},body:'stolen'})).status,403)
   assert.equal((await get(owner.base+'portrait/1',{headers:{cookie:loser.cookie}})).status,404)
@@ -2084,16 +2113,17 @@ test('simultaneous duplicate claims never share ownership and other devices on t
   await newcomer.post('start')
   await newcomer.playFor(unlockMs)
   await newcomer.post('stop')
-  assert.deepEqual(await (await newcomer.claim(device)).json(),{id:null})
-  const refreshed=await connect('',{cookie:newcomer.cookie})
-  assert.equal(refreshed.state.id,0)
-  assert.equal(refreshed.state.allocation.duplicate,true)
+  const match=await newcomer.claim(device)
+  assert.deepEqual(await match.json(),{restored:true})
+  const refreshed=await connect('',{cookie:match.headers.get('set-cookie').split(';')[0]})
+  assert.equal(refreshed.state.id,1)
+  assert.equal(refreshed.state.total,2)
   assert.deepEqual((await roster(newcomer)).ids,[1,2])
   assert.equal((await connect('',{cookie:owner.cookie})).state.id,1)
   await newcomer.close()
   const back=await connect('',{cookie:loser.cookie},true)
   assert.equal(back.state.id,0)
-  assert.deepEqual(await (await back.claim(device)).json(),{id:null})
+  assert.deepEqual(await (await back.claim(device)).json(),{restored:true})
   await back.close()
 })
 

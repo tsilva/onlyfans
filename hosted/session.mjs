@@ -3,6 +3,15 @@ import {randomUUID} from 'node:crypto'
 import {game,playLease,settleViews} from '../game.mjs'
 import {messageText,usernameText} from '../public/speech.mjs'
 import {admit,allocate,player,sessionLifetime,transaction} from './store.mjs'
+import {variantCookie} from '../screens.mjs'
+
+async function restoreDevice(db,store,data,device){
+  const {rows}=await db.query(`SELECT owner,
+    (SELECT json_object_agg(item,step) FROM fan_game.interactions WHERE owner=c.owner) AS steps
+    FROM fan_game.claims c WHERE device=$1`,[store.digest('device',device)])
+  const match=rows[0]
+  if(match)return {restoreCookie:store.cookies.issue(match.owner),variant:variantCookie(data,id=>match.steps?.[id]??0)}
+}
 
 const maxTabs=8
 export function requireState(ok,status=404){
@@ -49,7 +58,7 @@ export function sessions(pool,data,store,guard,clock){
         }
       }
       const allocation=()=>row.id?(row.unread?{letter:assignmentContent(data)}:undefined):
-        {blown:play.blownMs,goal:data.rules.goal,siteKey:guard.siteKey,challenge:s.challenge,duplicate:s.duplicate}
+        {blown:play.blownMs,goal:data.rules.goal,siteKey:guard.siteKey,challenge:s.challenge}
       const state=()=>({...play.state(),allocation:allocation()})
       const roster=row.roster&&{size:store.order.length,ids:row.roster}
       let result
@@ -113,10 +122,8 @@ export function sessions(pool,data,store,guard,clock){
           requireState(!row.id,403)
           requireState(!tab.checkedDevice,429)
           tab.checkedDevice=true
-          const match=await db.query('SELECT 1 FROM fan_game.claims WHERE device=$1',[store.digest('device',input)])
-          result={duplicate:match.rowCount>0}
+          result=await restoreDevice(db,store,data,input)??{duplicate:false}
         }else if(action==='claim'||action==='verified'){
-          requireState(!s.duplicate,403)
           if(row.id)return {id:row.id}
           requireState(play.blownMs>=data.rules.goal,409)
           if(action==='claim'){
@@ -126,11 +133,14 @@ export function sessions(pool,data,store,guard,clock){
           }else{
             requireState(input.challenge===s.challenge,409)
             const id=await allocate(db,store,owner,input.device)
-            if(id){
-              play.assign(id)
-              row.id=id
-              row.unread=true
-            }else s.duplicate=true
+            if(!id){
+              const restore=await restoreDevice(db,store,data,input.device)
+              requireState(restore,409)
+              return restore
+            }
+            play.assign(id)
+            row.id=id
+            row.unread=true
             const {total}=(await db.query('SELECT coalesce(max(id),0) AS total FROM fan_game.claims')).rows[0]
             for(const t of Object.values(s.tabs))t.events.ownership={id,allocation:allocation(),total}
             result={id}

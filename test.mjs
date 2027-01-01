@@ -1443,6 +1443,18 @@ test('quiet pages send no heartbeats, close once and resume only on request',asy
   assert.deepEqual(calls.slice(2),['open','resume','sync','update'])
 })
 
+test('switching to a restored save discards late guest updates and resumes immediately',async t=>{
+  const {view,calls,tick}=fixtureView(t)
+  await view.visibility(false)
+  await tick(0)
+  const stale=view.commandReply()
+  calls.length=0
+  await view.rejoin()
+  stale({})
+  await tick(0)
+  assert.deepEqual(calls,['close','open','resume','sync','update'])
+})
+
 test('only active controls and timed scenes need repeated state checks',async t=>{
   let delay=0
   const {view,calls,tick}=fixtureView(t,{interval:()=>delay})

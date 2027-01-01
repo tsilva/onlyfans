@@ -8,7 +8,7 @@ import {openCrowd} from './crowd.mjs'
 import {artworkReader,openingPortraits,characterProfile,checkNotices,decorationContent,helpContent,assignmentContent,inboxRoute,inboxContent,mailFor,
   collectionRoute,collectionArt,collectionCards,discoveryOrder,portraitIds,portraitFrame} from './roster.mjs'
 import {localCatalogue} from './catalogue.mjs'
-import {screenReader} from './screens.mjs'
+import {screenReader,variantCookie} from './screens.mjs'
 import {game,playLease,settleViews} from './game.mjs'
 import {debugPath,debugReader} from './debug.mjs'
 import {protection} from './turnstile.mjs'
@@ -50,7 +50,8 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
   const thumbnails=artworkReader(catalogue)
   const sessions=new Map(),visitors=new Map(),limits=new Map()
   const cookieName=sample?'sampleFan':'fan'
-  const cookiePattern=new RegExp('^'+cookieName+'=([a-f0-9]{64})$')
+  const cookiePattern=new RegExp('^'+cookieName+'=([a-f0-9]{64}(?:[.][a-f0-9]{64})?)$')
+  const ownerCookie=value=>cookieName+'='+value+'; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax'+(process.env.NODE_ENV==='production'?'; Secure':'')
   function visitorCookie(header){
     // Local sample servers share a host across ports. A stale, narrower
     // path can precede the game cookie set at the root on every opening.
@@ -74,7 +75,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
       if(!crowd.unread(s.play.id))return
       return {letter:assignmentContent(data)}
     }
-    return {blown:s.play.blownMs,goal:data.rules.goal,siteKey:guard.siteKey,challenge:s.challenge,duplicate:s.duplicate}
+    return {blown:s.play.blownMs,goal:data.rules.goal,siteKey:guard.siteKey,challenge:s.challenge}
   }
   function state(s){return {...s.play.state(),allocation:allocation(s)}}
   function registry(preview){
@@ -103,7 +104,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
     for(const [address,limit] of limits)if(limit.until<=now)limits.delete(address)
     for(const [sid,s] of sessions)if(s.expires<=now){
       sessions.delete(sid)
-      if(!s.preview)visitors.delete(s.cookie)
+      if(!s.preview)visitors.delete(s.owner)
     }
   }
   const server=http.createServer(async(req,res)=>{
@@ -147,6 +148,14 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
     const now=clock()
     const address=req.socket.remoteAddress
     const cookie=visitorCookie(req.headers.cookie??'')
+    function restore(device){
+      const value=crowd.restoreDevice(device)
+      if(!value)return false
+      const variant=variantCookie(data,item=>crowd.milestone(value,item))
+      res.setHeader('Set-Cookie',[ownerCookie(value),variant].filter(Boolean))
+      json({restored:true})
+      return true
+    }
     try{
       if(await screen(req,res,cookie))return
       if(path.startsWith(debugPath))return await inspect(req,res,address)
@@ -159,7 +168,8 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
         if(params.has('view')){
           if(params.size!==1||!/^[a-f0-9-]{36}$/.test(viewId))return finish(404)
         }else if(params.size&&(!sample||!Number.isSafeInteger(preview)||preview<1))return finish(404)
-        let s=preview?undefined:visitors.get(cookie)
+        let s=preview?undefined:visitors.get(crowd.ownerKey(cookie))
+        let value=cookie
         const replaced=s&&[...s.peers.values()].find(peer=>peer.viewId===viewId)
         let active=0
         for(const game of sessions.values())for(const tab of game.peers.values())
@@ -171,15 +181,19 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
             if(++limit.count>12)return finish(429)
           }else limits.set(address,{count:1,until:now+60000})
           const visitor=preview?{id:Math.min(3,preview),seed:preview}:crowd.visit(cookie)
+          value=visitor.cookie
           const first=preview?data.models.find(m=>m.name===params.get('model')):undefined
           const play=game(data,visitor.id,visitor.seed,visitor.state,first,undefined,
             preview?undefined:item=>crowd.milestone(visitor.cookie,item))
           s={play,preview,cookie:visitor.cookie,seed:visitor.seed,challenge:randomUUID(),
             peers:new Map(),last:now,credits:120,updated:now}
           sessions.set(play.sid,s)
-          if(!preview)visitors.set(visitor.cookie,s)
+          if(!preview){
+            s.owner=crowd.ownerKey(value)
+            visitors.set(s.owner,s)
+          }
         }
-        if(!preview)res.setHeader('Set-Cookie',cookieName+'='+s.cookie+'; Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax'+(process.env.NODE_ENV==='production'?'; Secure':''))
+        if(!preview)res.setHeader('Set-Cookie',ownerCookie(value))
         advance(s,now)
         if(replaced)s.peers.delete(replaced.channel)
         if(s.peers.size>=8){
@@ -196,7 +210,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
       }
       const route=/^\/events\/([0-9a-f-]{36})\/(.+)$/.exec(path)
       const s=route&&sessions.get(route[1])
-      if(!s||!s.preview&&(!cookie||cookie!==s.cookie)||query!==undefined)return finish(404)
+      if(!s||!s.preview&&(!cookie||crowd.ownerKey(cookie)!==s.owner)||query!==undefined)return finish(404)
       const action=route[2]
       const count=req.headers['x-population']
       const combined=count!==undefined&&(action==='stop'||action==='nearby')
@@ -212,7 +226,8 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
           if(!s.peers.has(peer.channel)||s.play.id)return finish(403)
           if(peer.checkedDevice)return finish(429)
           peer.checkedDevice=true
-          return json({duplicate:crowd.hasDevice(device)})
+          if(!restore(device))json({duplicate:false})
+          return
         }
         if(action==='close'){
           advance(s,now)
@@ -235,7 +250,6 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
         if(s.play.id)return json({id:s.play.id})
         advance(s,now)
         if(s.play.blownMs<data.rules.goal||s.verifying)return finish(409)
-        if(s.duplicate)return finish(403)
         const length=Number(req.headers['content-length'])
         if(!Number.isInteger(length)||length>2500)return finish(413)
         let body=''
@@ -244,7 +258,7 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
         try{input=JSON.parse(body)}catch{return finish(400)}
         if(typeof input?.device!=='string'||!(/^[a-f0-9]{32}$/).test(input.device)||
           typeof input.token!=='string'||!input.token||input.token.length>2048)return finish(400)
-        if(s.verifying||s.play.id||!s.peers.has(peer.channel)||s.duplicate)return finish(409)
+        if(s.verifying||s.play.id||!s.peers.has(peer.channel))return finish(409)
         if(clock()<s.nextAttempt)return finish(429)
         s.verifying=true
         s.nextAttempt=clock()+2000
@@ -252,8 +266,11 @@ export function createServer(catalogue,dir,{sample=false,debug=false,clock=Date.
           if(!await guard.verify(input.token,s.challenge))return finish(422)
           if(!s.peers.has(peer.channel))return finish(409)
           const id=crowd.assign(s.cookie,s.seed,s.play.snapshot(),input.device)
-          if(id)s.play.assign(id)
-          else s.duplicate=true
+          if(!id){
+            if(!restore(input.device))return finish(409)
+            return
+          }
+          s.play.assign(id)
           for(const tab of s.peers.values())tab.events.ownership={id,allocation:allocation(s),total:crowd.total}
           return json({id})
         }finally{s.verifying=false}

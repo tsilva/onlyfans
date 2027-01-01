@@ -10,7 +10,7 @@ Aim at the tagline below the title and hold until the paper peels away. Release 
 
 Aim toward the clouds or hills to move the scenery. The backdrop settles when the wind stops and stays still with reduced motion enabled.
 
-Select the fan count to open the four-column registry. Scroll through the cards and select any unlocked entry to inspect it. Keep the same browser cookie to retain your personal discoveries.
+Select the fan count to open the four-column registry. Scroll through the cards and select any unlocked entry to inspect it. Personal discoveries are saved with your game.
 
 Your face and its label appear together once the portrait loads. With reduced motion enabled, the face appears immediately without the pop animation. If your face leaves the screen, select the yellow arrow at the edge to return to it.
 
@@ -33,7 +33,9 @@ For a dedicated loopback server without a visitor database, run `npm run dev -- 
 
 ## Session and privacy
 
-Keep the original browser cookie to return to the same session and edit your public message. Switching networks preserves ownership. The server stores a salted cookie digest. Neither IP addresses nor shared links grant ownership. Deleting the cookie loses access. Older registrations remain visible.
+Your browser cookie resumes your saved game. If you clear cookies or switch browsers, open the game on the same device. A matching device fingerprint automatically restores your face, game progress, inbox and editing access. Switching networks is fine. Neither IP addresses nor shared links grant ownership.
+
+Anyone using the same device may regain access, even after cookies are cleared. Fingerprints can change, collide or be spoofed. Keep the original cookie for reliable access, especially for older registrations without a device record.
 
 Select your portrait or badge to edit your public message. Tap the pencil or username in the lower left of the bubble to change your handle. Edits save automatically. Press Enter or tap outside the bubble to finish. Clearing the message removes it. Clearing the username restores your numbered handle, such as `@fan001`. Your fan number and shared links stay the same.
 
@@ -45,11 +47,11 @@ Reloading or reconnecting with a live session cookie keeps the same game and doe
 
 On reload, the browser reuses a random view label from session storage. The server replaces the previous control channel for that view under the same owner's session. The view label grants no access on its own. If tab storage is unavailable, the game relies on explicit closure and expiry.
 
-### Duplicate and bot checks
+### Device recovery and bot checks
 
-When the game opens without a recognized owner cookie, the browser loads Neoprint and sends only its `crossBrowserId` to the game server for a duplicate check. The countdown stays hidden during the check. A match displays the existing-face notice and skips the application. The visitor can still play and browse the roster. Owners and previews skip this check.
+When the game opens without a recognized owner cookie, the browser loads Neoprint and sends only its `crossBrowserId` to the game server. The countdown stays hidden during the check. A matching device digest gives the browser a signed HttpOnly cookie for the existing save. The game reconnects automatically. The original cookie remains valid and both browsers share one timeline. Recognized owners and previews skip the check.
 
-If the lookup fails or takes more than five seconds, the usual application flow remains available. A claim requires both a device ID and a Turnstile response. The server checks uniqueness again at assignment and stores a domain-separated, salted device digest for each successful new assignment. A matching digest prevents a second unlock indefinitely. Older claims have no device record. Fingerprints can change, collide or be spoofed. A matching fingerprint never restores a player.
+If the lookup fails or takes more than five seconds, the usual application flow remains available. A new claim requires both a device ID and a Turnstile response. The server checks uniqueness again at assignment and stores a domain-separated, salted device digest for each successful new assignment. A match at this stage also restores the existing save. Guest progress is never merged into a recovered game.
 
 For private catalogues, configure a managed Cloudflare Turnstile widget for the serving hostname. Supply these settings through the approved environment before startup.
 

@@ -12,7 +12,7 @@ const client=['play.js','allocation.mjs','fans.mjs','layout.mjs','motion.mjs','r
   'speech.mjs','world.mjs','crowd.css','art/of.png','art/share.png',
   ...['title-750','title-1125','sky-portrait','eye','hand','hat','sky','soot','title'].map(n=>'art/'+n+'.webp')]
 const server=['screens.mjs','screen.html','keys.wav','catalogue.mjs','debug.mjs','game.mjs','r2.mjs','roster.mjs','turnstile.mjs','public/layout.mjs',
-  'public/speech.mjs','hosted/handler.mjs','hosted/runtime.mjs','hosted/session.mjs','hosted/store.mjs','hosted/schema.sql']
+  'public/speech.mjs','identity.mjs','hosted/handler.mjs','hosted/runtime.mjs','hosted/session.mjs','hosted/store.mjs','hosted/schema.sql']
 
 async function read(path){
   const source=join(root,path)

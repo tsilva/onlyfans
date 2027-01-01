@@ -6,7 +6,7 @@ const register=$('#roster'),sheets=$('.sheets'),notice=$('#assignment')
 const file=$('#profile'),back=$('#profile .back'),find=$('#profile .dismiss')
 const mug=$('#profile img'),fileName=$('#file-name'),identity=$('#file-identity'),bio=$('#file-bio')
 const application=$('#application'),meter=$('.ticket progress'),retry=$('.ticket button')
-const status=$('.ticket span'),verify=$('#verify')
+const status=$('.ticket span'),fileStamp=$('.ticket .stamp'),verify=$('#verify')
 
 let reading
 function fillFile(profile){
@@ -446,8 +446,12 @@ async function checkDevice(view,identify){
       method:'POST',headers:{'X-Play':view.channel},body:device,signal
     })
     if(response.ok){
-      const {duplicate}=await response.json()
-      if(!signal.aborted)view.duplicate=duplicate===true
+      const {duplicate,restored}=await response.json()
+      if(signal.aborted||view!==session)return
+      if(restored){
+        view.check=null
+        view.refresh(true)
+      }else view.duplicate=duplicate===true
     }
   }catch{
     // The verified claim still enforces uniqueness if the early lookup fails.
@@ -465,7 +469,8 @@ async function claim(){
       method:'POST',headers:{'X-Play':session.channel},body:JSON.stringify({device,token}),signal
     })
     if(!response.ok)throw Error()
-    if(attempt===current)session.refresh()
+    const result=await response.json()
+    if(attempt===current)session.refresh(result.restored===true)
   }catch{
     if(attempt!==current)return
     current.abort()
@@ -481,8 +486,9 @@ export function progress(blown){
   application.hidden=false
   meter.value=blown
   meter.hidden=session.duplicate||blown>=meter.max
+  fileStamp.hidden=!session.duplicate
   if(session.duplicate){
-    status.textContent='This device already has a face. Use the original browser to manage it, or keep playing here.'
+    status.textContent='Blow here. Edit in your original browser.'
   }else if(!meter.hidden){
     const seconds=Math.ceil((meter.max-blown)/1000)
     status.textContent=blown?seconds+'s until we check your application':'One face per device. Blow for '+seconds+'s to apply.'

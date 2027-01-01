@@ -8,6 +8,12 @@ const escape=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replace
 const normalize=line=>line.trim().replace(/\s+/g,' ').toLowerCase()
 const visible=(note,step)=>note&&step>=note.from&&step<note.until
 
+// Recreate the routing hint when a browser resumes an existing save.
+export function variantCookie(data,progress){
+  if(data.screens?.some(({program:p})=>p?.annotation&&visible(p.annotation,progress(p.id))))
+    return '__Host-variant=1; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax'
+}
+
 async function readInput(req){
   const size=Number(req.headers['content-length'])
   if(!Number.isInteger(size)||size<=0||size>4096)return

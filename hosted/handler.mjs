@@ -7,6 +7,7 @@ import {artworkReader,openingPortraits,characterProfile,checkNotices,decorationC
   collectionRoute,collectionArt,collectionCards,portraitIds,portraitFrame} from '../roster.mjs'
 
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
+const ownerCookie=value=>'__Host-fan='+value+'; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax'
 async function body(req,limit){
   const size=Number(req.headers['content-length'])
   requireState(Number.isInteger(size)&&size>=0&&size<=limit,413)
@@ -27,16 +28,16 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
   const artwork=artworkReader(catalogue)
   const store=await prepare(pool,data,snapshot)
   const screen=screenReader(data,artwork,async cookie=>{
-    const {rows}=await pool.query('SELECT id,portrait FROM fan_game.claims WHERE owner=$1',[store.digest('owner',cookie)])
+    const {rows}=await pool.query('SELECT id,portrait FROM fan_game.claims WHERE owner=$1',[store.cookies.resolve(cookie)])
     const face=store.byKey.get(rows[0]?.portrait)
     return face&&{...face,id:rows[0].id}
   },async(cookie,item,last)=>{
     const {rows}=await pool.query(`INSERT INTO fan_game.interactions AS i(owner,item,step) VALUES($1,$2,0)
       ON CONFLICT(owner,item) DO UPDATE SET step=least(i.step+1,$3) RETURNING step`,
-      [store.digest('owner',cookie),item,last])
+      [store.cookies.resolve(cookie),item,last])
     return rows[0].step
   },async(cookie,item,step)=>{
-    const key=[store.digest('owner',cookie),item]
+    const key=[store.cookies.resolve(cookie),item]
     const {rows}=step===undefined
       ?await pool.query('SELECT step FROM fan_game.interactions WHERE owner=$1 AND item=$2',key)
       :await pool.query(`INSERT INTO fan_game.interactions AS i(owner,item,step) VALUES($1,$2,$3)
@@ -57,7 +58,9 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
     try{
       const get=req.method==='GET'
       requireState(req.headers.host===hostname&&(!req.headers.origin||req.headers.origin==='https://'+hostname),403)
-      const cookie=req.headers.cookie?.match(/(?:^|;\s*)__Host-fan=([a-f0-9]{64})(?:;|$)/)?.[1]
+      const token=req.headers.cookie?.match(/(?:^|;\s*)__Host-fan=([^;]+)(?:;|$)/)?.[1]
+      const ownerKey=store.cookies.resolve(token)
+      const cookie=ownerKey&&token
       if(await screen(req,res,cookie))return
       requireState(req.headers['sec-fetch-site']!=='cross-site',403)
       const address=req.headers['x-vercel-forwarded-for']?.split(',')[0].trim()||req.socket.remoteAddress
@@ -66,8 +69,13 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
       const opening=get&&(req.url==='/events'||viewId!==undefined)
       requireState(cookie||opening)
       const value=cookie||randomBytes(32).toString('hex')
-      const owner=store.digest('owner',value)
+      const owner=ownerKey??store.digest('owner',value)
       const update=(...args)=>transition(owner,...args)
+      function deviceReply(result){
+        if(!result.restoreCookie)return json(result)
+        res.setHeader('Set-Cookie',[ownerCookie(result.restoreCookie),result.variant].filter(Boolean))
+        return json({restored:true})
+      }
       if(opening){
         const view=req.headers['x-opening-view']
         const state=await update(null,randomUUID(),'open',address,viewId,(state,session)=>
@@ -75,7 +83,7 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
             const pinned=store.pinned.get(id)
             if(pinned&&state.roster.ids[pinned.slot-1]===id)return pinned.face
           },artwork.cached))
-        res.setHeader('Set-Cookie','__Host-fan='+value+'; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax')
+        res.setHeader('Set-Cookie',ownerCookie(value))
         return json({...state,portraitBatch:4})
       }
       const [,prefix,sid,...rest]=req.url.split('/')
@@ -95,7 +103,7 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
         if(action==='device'){
           const device=await body(req,32)
           requireState(/^[a-f0-9]{32}$/.test(device),400)
-          return json(await update(sid,channel,'device',device))
+          return deviceReply(await update(sid,channel,'device',device))
         }
         if(action==='claim'){
           const raw=await body(req,2500)
@@ -107,7 +115,7 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
           if(id)return json({id})
           // Never hold a row lock while waiting for the external verifier.
           requireState(await guard.verify(input.token,challenge),422)
-          return json(await update(sid,channel,'verified',{challenge,device:input.device}))
+          return deviceReply(await update(sid,channel,'verified',{challenge,device:input.device}))
         }
         if(action.startsWith('peel/')&&uuid.test(action.slice(5))){
           const next=await update(sid,channel,action)

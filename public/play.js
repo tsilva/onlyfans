@@ -856,7 +856,12 @@ assignment.addEventListener('close',()=>{
 function updateOwner(state){
   myId=state.id||0
   $('.share').setAttribute('aria-description',myId?'Share your face':'Share the game')
-  applicationState(base,channel,state.allocation,()=>connection?.refresh())
+  applicationState(base,channel,state.allocation,restored=>{
+    if(!restored)return connection.refresh()
+    // The replacement cookie no longer belongs to the guest channel.
+    channel=undefined
+    connection.rejoin()
+  })
   if(myId)present(myId,state.allocation?.letter,visible,()=>{
     visibility()
     if(sound&&ctx)facePop(ctx)

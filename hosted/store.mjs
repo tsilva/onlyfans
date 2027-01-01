@@ -1,3 +1,4 @@
+import {ownerCookies} from '../identity.mjs'
 import {randomBytes,createHmac} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {discoveryOrder} from '../roster.mjs'
@@ -91,7 +92,8 @@ export async function prepare(pool,data,snapshot){
     if(slot!==i+1||!byKey.has(portrait))throw Error('Restore the original register')
     return byKey.get(portrait)
   }))
-  return {digest,byKey,order,pinned:new Map(pinned.map(({id,slot,portrait})=>
+  const cookies=ownerCookies(salt,value=>digest('owner',value))
+  return {digest,cookies,byKey,order,pinned:new Map(pinned.map(({id,slot,portrait})=>
     [id,{slot,face:byKey.get(portrait)}]))}
 }
 

@@ -343,6 +343,15 @@ dialog .stamp{white-space:pre-line}
 #inbox .dismiss:disabled{opacity:.6;cursor:wait}
 #application{position:absolute;z-index:6;bottom:max(4dvh,env(safe-area-inset-bottom));left:50%;translate:-50% 0;pointer-events:none;text-align:center;filter:var(--shadow)}
 .ticket{margin:auto;width:max-content;max-width:90vw;text-wrap:balance;padding:.6em 1em;color:var(--ink);background:#ffcf51;rotate:-2deg;font-size:clamp(12px,1.9dvh,20px)}
+.ticket:has(.stamp:not([hidden])){
+  --wax:#9c2615;rotate:-1deg;padding:.55em .9em;
+  background:linear-gradient(95deg,#efdab2,#fff3d4 28%,#ffedcd 72%,#efdbb2);
+  outline:1px solid #79502b77;outline-offset:-.25em
+}
+.ticket [role=status]{display:inline}
+.ticket [role=status]:has(.stamp:not([hidden])){display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:.45em .85em}
+.ticket .stamp{rotate:-4deg;font-size:.95em;text-transform:uppercase;letter-spacing:.04em;opacity:1;white-space:nowrap}
+.ticket .stamp:not([hidden])+span{font:bold 1.08em/1.2 Georgia,serif}
 .ticket progress:not([hidden]){display:block;width:100%;height:.55em;margin-top:.36em;accent-color:#aa2915}
 .ticket button{text-decoration:underline;pointer-events:auto}
 #verify{pointer-events:auto}

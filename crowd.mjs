@@ -1,3 +1,4 @@
+import {ownerCookies} from './identity.mjs'
 import {createHash,randomBytes} from 'node:crypto'
 import {mkdirSync,readFileSync,existsSync,chmodSync} from 'node:fs'
 import {join} from 'node:path'
@@ -148,26 +149,28 @@ export function openCrowd(dir,portraits,schedule){
   const draft=db.prepare(`INSERT INTO applicants VALUES (?,?,?)
     ON CONFLICT(fingerprint) DO UPDATE SET state=excluded.state`)
   const clearDraft=db.prepare('DELETE FROM applicants WHERE fingerprint=?')
-  const used=db.prepare('SELECT 1 FROM devices WHERE digest=?')
+  const used=db.prepare('SELECT fingerprint FROM devices JOIN claims ON claims.id=devices.fan WHERE digest=?')
   const mark=db.prepare('INSERT INTO devices(digest,fan) VALUES (?,?)')
   const updateSeed=db.prepare('UPDATE fan_seeds SET seed=? WHERE id=?')
   const unread=db.prepare('SELECT unread FROM devices WHERE fan=?')
   const acknowledge=db.prepare('UPDATE devices SET unread=0 WHERE fan=?')
   const fingerprint=value=>createHash('sha256').update(salt+'|'+value).digest('hex')
+  const cookies=ownerCookies(salt,cookie=>fingerprint('browser:'+cookie))
   return {
+    ownerKey:cookies.resolve,
     get size(){return active.length},
     preview(id){return portraitFor(active,id)},
     get total(){return count.get().total},
     assigned(cookie){
-      const owner=lookup.get(fingerprint('browser:'+cookie))
+      const owner=lookup.get(cookies.resolve(cookie)??null)
       return owner&&{...this.portrait(owner.id),id:owner.id}
     },
     interact(cookie,item,last){
-      const owner=lookup.get(fingerprint('browser:'+cookie))
+      const owner=lookup.get(cookies.resolve(cookie)??null)
       return advance.get(owner.id,item,last).step
     },
     milestone(cookie,item,step){
-      const owner=lookup.get(fingerprint('browser:'+cookie))
+      const owner=lookup.get(cookies.resolve(cookie)??null)
       if(!owner)return 0
       return step===undefined?current.get(owner.id,item)?.step??0:reach.get(owner.id,item,step).step
     },
@@ -203,12 +206,13 @@ export function openCrowd(dir,portraits,schedule){
     roster(){return revealed.all().map(row=>row.id)},
     unread(id){return Boolean(unread.get(id)?.unread)},
     acknowledge(id){acknowledge.run(id)},
-    hasDevice(device){return Boolean(used.get(fingerprint('device:'+device)))},
-    // A cookie is the only credential. In particular, never adopt an old IP
-    // claim or return the owner of a matching device to a different browser.
+    restoreDevice(device){
+      const match=used.get(fingerprint('device:'+device))
+      if(match)return cookies.issue(match.fingerprint)
+    },
     visit(cookie){
-      if(/^[a-f0-9]{64}$/.test(cookie)){
-        const key=fingerprint('browser:'+cookie)
+      const key=cookies.resolve(cookie)
+      if(key){
         const owner=lookup.get(key)
         if(owner)return {cookie,id:owner.id,seed:this.fanSeed(owner.id),state:this.progress(owner.id)}
         const pending=candidate.get(key)
