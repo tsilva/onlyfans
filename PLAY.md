@@ -105,6 +105,10 @@ To insert a puzzle before an existing outcome, add a new ID, require it on the a
 
 The server imports legacy interaction positions at startup, including inactive saves. Each original threshold maps to a permanent ID via its `legacy` item and step. Advancing past several old thresholds preserves them all. Numeric fields in the transition catalogue support older readers. Use named conditions and grants for new work. Do not edit the import mappings or add new prerequisites to the historical import.
 
+The hosted aggregate report accepts a signed, bodyless `POST /events/report` without cookies or filters. It returns one row per personal milestone in catalogue order, including zeroes. Each row counts distinct players and the subset imported from old saves. A SHA-256 digest of the ordered IDs joined with LF lets the private client check the mapping before displaying any counts. Shared goals and individual records are excluded.
+
+Use the authorized device to sign the method, hostname, path and Unix timestamp in seconds joined with LF using P-256 and SHA-256. The `Authorization` format is `Report timestamp.publicKey.signature` with both DER values (SPKI for the public key) encoded in Base64. The server checks the pinned public key fingerprint and allows 30 seconds of clock skew. Rotate the pin through a reviewed release. Keep signing keys and results private.
+
 Run `npm run catalogue:check` before publication. It checks IDs, conditions and unreachable positive prerequisites, including cycles without an entry. Also test actual paths, choice ordering and closing conditions. Publication compares permanent IDs and earned mail against the active revision.
 
 For a private playthrough, put a JSON array of earned IDs in the ignored `.local/preview-flags.json`, in acquisition order. Use `[]` for a fresh player. Run `CATALOGUE_MODE=local npm run dev -- --port auto --story-preview`. This loopback-only process uses a synthetic face and an in-memory database. Restart to reset the preview. It never writes to the normal player database.

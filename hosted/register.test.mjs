@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {mkdtempSync,rmSync} from 'node:fs'
-import {randomUUID} from 'node:crypto'
+import {createHash,generateKeyPairSync,randomUUID,sign} from 'node:crypto'
 import {join,resolve} from 'node:path'
 import {once} from 'node:events'
 import http from 'node:http'
@@ -267,6 +267,15 @@ test('disposable PostgreSQL register across workers',async t=>{
     await b(reloader,awake.sid,awake.channel,'resume')
     assert.equal((await a(reloader,awake.sid,awake.channel,'sync')).visible,true)
     const requests=[]
+    const reporter=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
+    const publicDer=reporter.publicKey.export({format:'der',type:'spki'})
+    const reportPin=createHash('sha256').update(publicDer).digest('hex')
+    function authorization(time=now,host=hostname){
+      const stamp=String(Math.floor(time/1000)).padStart(10,'0')
+      const payload=Buffer.from(['POST',host,'/events/report',stamp].join('\n'))
+      const signature=sign('sha256',payload,reporter.privateKey)
+      return 'Report '+stamp+'.'+publicDer.toString('base64')+'.'+signature.toString('base64')
+    }
     const servers=await Promise.all(pools.map(async pool=>{
       const effectMp3=Buffer.from('ID3 test sound').toString('base64')
       const program={id:'proofs',modes:[{from:0,prompt:'Ink?'}],rules:[
@@ -280,7 +289,7 @@ test('disposable PostgreSQL register across workers',async t=>{
         requiresFace:true,dialogues:[{action:'Proofread',area:[50,0,50,50],lines:['A missing comma.']},
           {action:'Inspect',area:[0,50,50,50],lines:['Proof.'],conversation:{id:'sheet',speaker:'Press',
             outline:[[0,0],[4,0],[0,4]],exchanges:[{question:'Ink?',reply:'Red.'},{reply:'Blue.'}]}}]}}))
-      const handle=await createHandler({pool,guard,hostname,home:'<head></head>',snapshot:await registrySnapshot(pool),
+      const handle=await createHandler({pool,guard,hostname,reportPin,home:'<head></head>',snapshot:await registrySnapshot(pool),
         catalogue:{...sample,data:{...data,screens}},clock:()=>now})
       const server=http.createServer((req,res)=>requests.push(handle(req,res)))
       server.listen(0,'127.0.0.1')
@@ -327,6 +336,28 @@ test('disposable PostgreSQL register across workers',async t=>{
       const headers={cookie,'X-Play':state.channel}
       const get=(path,worker=1)=>request(worker,'/events/'+state.sid+'/'+path,{headers})
       const read=async r=>{const chunks=[];for await(const c of r)chunks.push(c);return Buffer.concat(chunks)}
+      const report=async()=>{
+        const res=await request(0,'/events/report',{method:'POST',headers:{authorization:authorization()}})
+        assert.equal(res.statusCode,200)
+        assert.equal(res.headers['cache-control'],'private, no-store')
+        assert.equal(res.headers['set-cookie'],undefined)
+        const value=JSON.parse(await read(res))
+        assert.deepEqual(Object.keys(value).sort(),['order','rows'])
+        assert.match(value.order,/^[a-f0-9]{64}$/)
+        return value.rows
+      }
+      const valid={authorization:authorization()}
+      for(const options of [
+        {},{method:'GET',headers:valid},{headers:{...valid,cookie}},{headers:valid,body:'extra'},
+        {headers:{authorization:authorization(now-32000)}},{headers:{authorization:authorization(now+32000)}},
+        {headers:{authorization:authorization(now,'other.example')}}
+      ]){
+        const denied=await request(0,'/events/report',{method:'POST',...options})
+        assert.equal(denied.statusCode,404)
+        assert.equal((await read(denied)).length,0)
+      }
+      assert.notEqual((await request(0,'/events/report?filter=1',{method:'POST',headers:valid})).statusCode,200)
+      assert.deepEqual(await report(),[0,0,0,0].map(players=>({players,migrated:0})))
       const register=async worker=>{
         const response=await get('roster',worker)
         assert.equal(response.statusCode,200,'Register HTTP status on worker '+worker)
@@ -476,6 +507,7 @@ test('disposable PostgreSQL register across workers',async t=>{
       assert.equal((await post('read/2')).statusCode,204)
       assert.equal((await get('inbox/3')).statusCode,404)
       assert.equal((await input(1,'roll')).text,'Printed.')
+      assert.deepEqual(await report(),[1,1,0,0].map(players=>({players,migrated:0})))
       assert.equal(JSON.parse(await read(await get('inbox/3',0))).subject,'Invoice proof')
       assert.equal(JSON.parse(await read(await post('sync'))).events.mailbox.messageCount,3)
       assert.equal((await post('read/3')).statusCode,204)
@@ -491,6 +523,12 @@ test('disposable PostgreSQL register across workers',async t=>{
       const answers=await Promise.all([ask(0),ask(1)])
       assert.deepEqual(answers.map(a=>a.response.reply).sort(),['Blue.','Red.'])
       assert.equal((await ask(0)).response.reply,'Blue.')
+      assert.deepEqual(await report(),[1,1,1,1].map(players=>({players,migrated:0})))
+      // Simulate an earlier save for another player without changing the active session.
+      await pools[0].query(`INSERT INTO fan_game.achievements(owner,flag,shared)
+        SELECT c.owner,a.flag,false FROM fan_game.claims c CROSS JOIN fan_game.achievements a
+        WHERE c.id=1 ORDER BY a.seq LIMIT 1`)
+      assert.deepEqual(await report(),[2,1,1,1].map(players=>({players,migrated:players-1})))
       for(const roster of await Promise.all([register(0),register(1)]))
         assert.deepEqual(roster,{size:3,ids:[1,2],usernames:{1:'North'}})
       assert.equal((await post('username','north')).statusCode,409)
@@ -614,12 +652,13 @@ test('disposable PostgreSQL register across workers',async t=>{
     const people=(await pools[0].query('SELECT owner FROM fan_game.claims ORDER BY id LIMIT 2')).rows
     const [left,right]=people.map(p=>p.owner)
     await pools[0].query("INSERT INTO fan_game.interactions VALUES ($1,'binding',2),($2,'binding',1)",[left,right])
+    const earlier=await storyProgress(pools[0],left,new Set(),()=>now)
     const previous=await storyProgress(pools[0],right,new Set(),()=>now)
     const upgraded={...data,legacyFlags:[1,2].map(step=>({item:'binding',step,flag:'page'+step}))}
     await Promise.all(pools.map(p=>prepare(p,upgraded)))
     const shared=new Set(['shelf'])
     const progress=(i,who,fn)=>storyProgress(pools[i],who,shared,()=>now,fn)
-    assert.deepEqual(await progress(0,left),new Set(['page1','page2']))
+    assert.deepEqual(await progress(0,left),new Set([...earlier,'page1','page2']))
     assert.deepEqual(await progress(1,right),new Set([...previous,'page1']))
     await Promise.all([progress(0,left,()=>['shelf','stamp']),progress(1,right,()=>['shelf'])])
     await Promise.all(pools.map((p,i)=>progress(i,left,()=>['stamp'])))

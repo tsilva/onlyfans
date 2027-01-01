@@ -1,5 +1,5 @@
 import {prepareStory} from '../milestones.mjs'
-import {randomBytes,randomUUID} from 'node:crypto'
+import {createHash,randomBytes,randomUUID,verify} from 'node:crypto'
 import {screenReader} from '../screens.mjs'
 import {sessions,requireState} from './session.mjs'
 import {prepare,storyProgress,readContent} from './store.mjs'
@@ -23,7 +23,35 @@ async function body(req,limit){
   catch{requireState(false,400)}
 }
 
-export async function createHandler({pool,catalogue,guard,hostname,home,clock=Date.now,snapshot}){
+// SHA-256 of the authorized reporter's public P-256 SPKI. Rotation requires
+// a reviewed release. No report key or signing material ships to browsers.
+const reporterPin='b307c694753802c8e5316a3c7ebafe58fe32fb3787b752713c75be1056bb0521'
+const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
+
+function signedReport(req,hostname,now,pin){
+  if(req.method!=='POST'||req.headers.cookie||req.headers['transfer-encoding']||
+    Number(req.headers['content-length']??0)!==0)return false
+  const match=/^Report (\d{10})\.([A-Za-z0-9+/]{122}==)\.([A-Za-z0-9+/]{88,96}={0,2})$/.exec(req.headers.authorization??'')
+  if(!match||Math.abs(now-Number(match[1])*1000)>30000)return false
+  const key=Buffer.from(match[2],'base64')
+  if(digest(key)!==pin)return false
+  const payload=Buffer.from([req.method,hostname,req.url,match[1]].join('\n'))
+  return verify('sha256',payload,{key,format:'der',type:'spki'},Buffer.from(match[3],'base64'))
+}
+
+async function counts(pool,data){
+  const flags=data.milestones.filter(m=>m.scope!=='global').map(m=>m.id)
+  // One achievement per owner and flag. Keep the join inside PostgreSQL
+  // so even the application receives only counts, including empty slots.
+  const {rows}=await pool.query(`SELECT count(a.flag)::int AS players,
+      count(a.flag) FILTER (WHERE a.earned_at IS NULL)::int AS migrated
+    FROM unnest($1::text[]) WITH ORDINALITY AS m(flag,position)
+    LEFT JOIN fan_game.achievements a ON a.flag=m.flag AND NOT a.shared
+    GROUP BY m.position ORDER BY m.position`,[flags])
+  return {order:digest(flags.join('\n')),rows}
+}
+
+export async function createHandler({pool,catalogue,guard,hostname,home,clock=Date.now,snapshot,reportPin=reporterPin}){
   const data=prepareStory(catalogue.data)
   checkNotices(data)
   const artwork=artworkReader(catalogue)
@@ -47,6 +75,10 @@ export async function createHandler({pool,catalogue,guard,hostname,home,clock=Da
     try{
       const get=req.method==='GET'
       requireState(req.headers.host===hostname&&(!req.headers.origin||req.headers.origin==='https://'+hostname),403)
+      if(req.url==='/events/report'){
+        if(!signedReport(req,hostname,clock(),reportPin))return finish(404)
+        return json(await counts(pool,data))
+      }
       const token=req.headers.cookie?.match(/(?:^|;\s*)__Host-fan=([^;]+)(?:;|$)/)?.[1]
       const ownerKey=store.cookies.resolve(token)
       const cookie=ownerKey&&token
